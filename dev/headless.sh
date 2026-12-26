@@ -168,10 +168,12 @@ eventually "the hotkey did not come back after a click" windows $((count + 1))
 
 if [[ -n $screenshot ]]; then grim "$screenshot"; fi
 
-for count in 5 4 3 2 1 0; do
+for count in 5 4 3; do
 	bspc node -c
 	eventually "a window did not close" windows "$count"
 done
+bspc node @/ -c
+eventually "the windows below the root did not close" windows 0
 [[ $(tree | jq .root) == null ]] || fail "the tree is not empty"
 bspc quit
 gone() { ! kill -0 "$river"; }
