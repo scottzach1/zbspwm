@@ -121,6 +121,8 @@ const ACTIONS: &[&str] = &[
 const OTHERS: &[&str] = &[
     "node NODE -c",
     "node NODE -k",
+    "scratchpad a",
+    "scratchpad b",
     "desktop -f DESKTOP",
     "desktop -f DESKTOP",
     "desktop DESKTOP -s DESKTOP",

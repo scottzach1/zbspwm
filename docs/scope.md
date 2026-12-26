@@ -71,6 +71,15 @@ week, without missing anything.
   `rectangle`, `center`, `follow`, `focus` and the flags. As in bspwm, anything
   else has no effect, which here includes `monitor`, `layer`, `border`, `manage`
   and `honor_size_hints`.
+- `bspc scratchpad NAME` is not in bspwm. It brings the windows with that name to
+  the desktop on screen and focuses the top one, or hides them if one is there
+  already. They leave their own desktops, so use a name of their own, as in
+  `foot --app-id dropdown`. The name can also be `class:instance:title`, as for
+  `bspc rule -a`. There are two ways to open one:
+  - in `bspwmrc`, after `bspc rule -a dropdown state=floating sticky=on hidden=on`,
+    so that it waits out of sight
+  - on first use, with `bspc scratchpad dropdown || foot --app-id dropdown` as the
+    hotkey, and a rule without `hidden=on`
 - Rules survive a restart of zbspwm, unless there is a `bspwmrc` to add them
   again. There can be 500, with 500 bytes each, and a longer one is an
   error. bspwm cuts it.

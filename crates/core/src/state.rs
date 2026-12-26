@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use crate::command::is_desktop_name;
 use crate::desktop::MAX_DESKTOPS;
 use crate::history::{History, Place};
-use crate::rule::{self, Rule, Wishes};
+use crate::rule::{self, Pattern, Rule, Wishes};
 use crate::{
     Axis, Command, ConfigKey, ConfigName, Desktop, DesktopId, Direction, Effect, Flag, Kind,
     Layout, Mode, Modifier, NodeAction, NodeId, Outcome, PointerAction, Presel, Query, Rect,
@@ -465,6 +465,29 @@ impl State {
                 self.refocus(desktop, None);
             }
         }
+    }
+
+    /// Hides the windows that fit if one of them is on screen. Otherwise brings
+    /// all of them there and focuses the top one. Returns whether it shows them.
+    fn toggle_scratchpad(&mut self, pattern: &Pattern) -> Result<bool, String> {
+        let fits = |id: &NodeId| self.tree.window(*id).is_some_and(|w| pattern.matches(w));
+        let ids: Vec<_> = self.stack.iter().copied().filter(fits).collect();
+        let Some(&top) = ids.last() else {
+            return Err("scratchpad: There is no such window.\n".into());
+        };
+        let show = !ids.iter().any(|&id| self.is_on_screen(id));
+        for &id in &ids {
+            if show && self.tree.desktop_of(id) != Some(self.shown) {
+                self.transfer(id, self.here(), false);
+            }
+            self.set_flag(id, Flag::Hidden, !show);
+        }
+        if show {
+            ids.iter().for_each(|&id| self.restack(id, true));
+            self.focus(top);
+        }
+        self.arrange();
+        Ok(show)
     }
 
     /// Returns false if nothing changes. The layout has to be worked out after it.
@@ -1253,7 +1276,10 @@ impl State {
     }
 
     fn run(&mut self, command: Command) -> Result<Outcome, String> {
-        let mut outcome = Outcome::default();
+        let mut outcome = Outcome {
+            chose_focus: command.chooses_focus(),
+            ..Outcome::default()
+        };
         match command {
             Command::Node { target, actions } => {
                 let from = self.here();
@@ -1283,6 +1309,9 @@ impl State {
                 for action in actions {
                     self.act_on_desktop(id, from, action)?;
                 }
+            }
+            Command::Scratchpad(pattern) => {
+                outcome.chose_focus = self.toggle_scratchpad(&pattern)?;
             }
             Command::Rule(action) => outcome.reply = self.act_on_rules(action)?,
             Command::Monitor(action) => self.act_on_monitor(action)?,

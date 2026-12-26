@@ -6,7 +6,7 @@
 use std::str::FromStr;
 
 use crate::desktop::{DesktopAction, DesktopFilter, DesktopSelector, Layout, MonitorAction};
-use crate::rule::{self, RuleAction};
+use crate::rule::{self, Pattern, RuleAction};
 use crate::selector::{Filter, Selector};
 use crate::{Axis, Color, Direction, Mode, Modifier, NodeId, PointerAction};
 
@@ -24,6 +24,8 @@ pub enum Command {
     },
     Monitor(MonitorAction),
     Rule(RuleAction),
+    /// Shows the windows that fit, or hides them if one is on screen.
+    Scratchpad(Pattern),
     QueryTree(Target),
     QueryNodes(Query),
     QueryDesktops {
@@ -171,6 +173,8 @@ pub enum Effect {
 pub struct Outcome {
     pub reply: String,
     pub effect: Option<Effect>,
+    /// Whether it asked for the focus somewhere, even if it was already there.
+    pub chose_focus: bool,
 }
 
 pub(crate) fn direction(word: &str) -> Result<Direction, String> {
@@ -664,8 +668,8 @@ fn config(rest: &[&str]) -> Result<Command, String> {
 }
 
 impl Command {
-    /// Whether it asks for the focus somewhere, even if it is already there.
-    pub fn chooses_focus(&self) -> bool {
+    /// See `Outcome::chose_focus`.
+    pub(crate) fn chooses_focus(&self) -> bool {
         match self {
             Self::Node { actions, .. } => {
                 let mut actions = actions.iter();
@@ -686,6 +690,13 @@ impl Command {
             ["desktop", rest @ ..] => desktop(rest),
             ["monitor", rest @ ..] => monitor(rest),
             ["rule", rest @ ..] => rule::parse(rest),
+            ["scratchpad", name] => {
+                // Otherwise it would gather all windows.
+                let pattern = Some(Pattern::parse(name)).filter(Pattern::has_class);
+                let error = || format!("scratchpad: Invalid name: '{name}'.\n");
+                pattern.map(Self::Scratchpad).ok_or_else(error)
+            }
+            ["scratchpad", ..] => Err("scratchpad: Expected the name of a window.\n".into()),
             ["query", rest @ ..] => query(rest),
             ["config", rest @ ..] => config(rest),
             ["subscribe", rest @ ..] => subscribe(rest),

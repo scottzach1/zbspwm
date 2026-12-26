@@ -72,7 +72,7 @@ pub(crate) fn are_valid(rules: &[Rule]) -> bool {
 
 impl Pattern {
     /// Parses `class:instance:title`, where a backslash allows a colon in a part.
-    fn parse(text: &str) -> Self {
+    pub(crate) fn parse(text: &str) -> Self {
         let mut parts = [String::new(), String::new(), String::new()];
         let mut part = 0;
         let mut chars = text.chars();
@@ -100,7 +100,11 @@ impl Pattern {
         }
     }
 
-    fn matches(&self, window: &Window) -> bool {
+    pub(crate) fn has_class(&self) -> bool {
+        !matches!(self.class.as_str(), "" | ANY)
+    }
+
+    pub(crate) fn matches(&self, window: &Window) -> bool {
         let fits = |part: &str, text: &str| part == ANY || part == text;
         fits(&self.class, &window.app_id)
             && fits(&self.instance, &window.app_id)

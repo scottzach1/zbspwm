@@ -314,9 +314,8 @@ impl River {
                 | Command::Subscribe(_)
                 | Command::Rule(RuleAction::List)
         );
-        let chooses = command.chooses_focus();
         let result = self.state.apply(command);
-        if chooses && result.is_ok() {
+        if result.as_ref().is_ok_and(|outcome| outcome.chose_focus) {
             self.seats.iter_mut().for_each(|seat| seat.chosen = true);
         }
         let Some(manager) = &self.manager else {

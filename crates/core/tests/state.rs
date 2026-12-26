@@ -1240,3 +1240,108 @@ fn resizing_respects_the_limits_of_a_window() {
         assert_eq!(shape.floating, Some(expected), "{handle} {by}");
     }
 }
+
+#[test]
+fn a_scratchpad_comes_to_the_screen_and_goes() {
+    let (mut state, ids) = state(2);
+    run(&mut state, "monitor -d a b").unwrap();
+    run(
+        &mut state,
+        "rule -a sticky sticky=on state=floating hidden=on",
+    )
+    .unwrap();
+    for name in ["sticky", "plain"] {
+        run(&mut state, "desktop -f a").unwrap();
+        let id = open(&mut state, name, "");
+        let command = format!("scratchpad {name}");
+        run(&mut state, "node -f last").ok();
+        run(&mut state, "desktop -f b").unwrap();
+        run(&mut state, &command).unwrap();
+        assert_eq!(state.focused(), Some(id), "{name}");
+        assert_eq!(state.placements().len(), 1, "{name}");
+        // Without the focus it hides as well.
+        let other = open(&mut state, "other", "");
+        run(&mut state, &command).unwrap();
+        assert_eq!(state.focused(), Some(other), "{name}");
+        assert_eq!(state.placements().len(), 1, "{name}");
+        // The window that it was opened over gets the focus back.
+        run(&mut state, &command).unwrap();
+        assert_eq!(state.focused(), Some(id), "{name}");
+        run(&mut state, &command).unwrap();
+        assert_eq!(state.focused(), Some(other), "{name}");
+        state.remove_window(other);
+        state.remove_window(id);
+    }
+    run(&mut state, "desktop -f a").unwrap();
+    assert!(ids.contains(&state.focused().unwrap()));
+}
+
+#[test]
+fn a_scratchpad_can_have_several_windows() {
+    let (mut state, ids) = state(1);
+    let (first, second) = (
+        open(&mut state, "pad", "one"),
+        open(&mut state, "pad", "two"),
+    );
+    run(&mut state, "node -g hidden").unwrap();
+    // One of them is on screen, so the others do not appear.
+    run(&mut state, "scratchpad pad").unwrap();
+    assert_eq!(state.focused(), Some(ids[0]));
+    assert_eq!(state.placements().len(), 1);
+    run(&mut state, "scratchpad pad").unwrap();
+    assert_eq!(state.placements().len(), 3);
+    // It had the focus after the second one was hidden.
+    assert_eq!(state.focused(), Some(first));
+    run(&mut state, "scratchpad pad").unwrap();
+    assert_eq!(state.placements().len(), 1);
+    // They come above other windows on another desktop, in the order they had.
+    run(&mut state, "monitor -d a b").unwrap();
+    for id in [first, second] {
+        run(&mut state, &format!("node 0x{:X} -t floating", id.0)).unwrap();
+    }
+    run(&mut state, "desktop -f b").unwrap();
+    let other = open(&mut state, "other", "");
+    run(&mut state, "node -t floating").unwrap();
+    run(&mut state, "scratchpad pad").unwrap();
+    let shown: Vec<_> = state.placements().iter().map(|p| p.node).collect();
+    assert_eq!(shown, [other, second, first]);
+    assert_eq!(state.focused(), Some(first));
+    // Hiding leaves those on another desktop there.
+    run(&mut state, &format!("node 0x{:X} -d a", first.0)).unwrap();
+    run(&mut state, "scratchpad pad").unwrap();
+    assert_ne!(state.tree().desktop_of(first), Some(state.shown()));
+    run(&mut state, "scratchpad pad").unwrap();
+    run(&mut state, "scratchpad pad:pad:one").unwrap();
+    assert_eq!(state.placements().len(), 2);
+    let missing = ["scratchpad missing", "scratchpad", "scratchpad pad pad"];
+    // These would gather every window.
+    for command in missing
+        .into_iter()
+        .chain(["scratchpad *", "scratchpad ", "scratchpad :pad"])
+    {
+        assert!(run(&mut state, command).is_err(), "{command}");
+    }
+}
+
+#[test]
+fn only_some_commands_choose_the_focus() {
+    let (mut state, _) = state(2);
+    open(&mut state, "pad", "");
+    let mut chooses = |command: &str| {
+        let args: Vec<_> = command.split(' ').collect();
+        let outcome = state.apply(Command::parse(&args).unwrap()).unwrap();
+        outcome.chose_focus
+    };
+    for (command, expected) in [
+        ("scratchpad pad", false),
+        ("scratchpad pad", true),
+        ("node -f west", true),
+        ("node -g marked -f", true),
+        ("node -g marked", false),
+        ("desktop -f", true),
+        ("desktop -l monocle", false),
+        ("query -N", false),
+    ] {
+        assert_eq!(chooses(command), expected, "{command}");
+    }
+}

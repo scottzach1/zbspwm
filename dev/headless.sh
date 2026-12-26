@@ -368,8 +368,16 @@ foot --app-id dropdown 2>/dev/null &
 eventually "the dropdown window did not open" windows $((count + 1))
 [[ $(tree | jq .focusedNodeId) == "$before" ]] || fail "a hidden window took the focus"
 bspc desktop -f II
-bspc node any.hidden.window -g hidden=off -f
+bspc scratchpad dropdown
 eventually "the dropdown window does not float in the middle" floats 0
+read -r x y <<<"$(focused_window | jq -r '.client.floatingRectangle | "\(.x) \(.y)"')"
+bspc scratchpad dropdown
+hidden_one || fail "the dropdown window is not hidden"
+is_empty() { grim -t ppm "$dir/screen" && [[ $(at "$x" "$y") != 00ff00 ]]; }
+eventually "the dropdown window is still on screen" is_empty
+bspc scratchpad dropdown
+eventually "the dropdown window did not come back" floats 0
+! bspc scratchpad missing 2>/dev/null || fail "a missing scratchpad is no error"
 bspc node -c
 eventually "the dropdown window did not close" windows 0
 bspc desktop -f I
