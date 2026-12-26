@@ -416,6 +416,36 @@ mod tests {
     }
 
     #[test]
+    fn a_blocked_subscriber_gets_whole_reports_in_order() {
+        let mut socket = temporary("blocked");
+        let mut once = subscribe(&mut socket, b"subscribe\x001\0");
+        let mut forever = subscribe(&mut socket, b"subscribe\0");
+        let big = "x".repeat(1 << 20) + "\n";
+        let (mut first, mut second) = (String::new(), String::new());
+        // The state goes back to an earlier one while the big report is unsent.
+        for report in ["a\n", &big, "a\n"] {
+            socket.report(|| report.into());
+        }
+        while !second.ends_with("x\na\n") {
+            first += &received(&mut once);
+            second += &received(&mut forever);
+            socket.report(|| "a\n".into());
+        }
+        assert!(first.starts_with("a\n(end)"));
+        assert_eq!(second, format!("a\n{big}a\n"));
+
+        let mut once = subscribe(&mut socket, b"subscribe\x001\0");
+        socket.report(|| big.clone());
+        assert_eq!(socket.subscribers.len(), 2);
+        let mut text = String::new();
+        while !text.ends_with("(end)") {
+            text += &received(&mut once);
+            socket.report(|| "b\n".into());
+        }
+        assert_eq!(text, big + "(end)");
+    }
+
+    #[test]
     fn subscribers_leave_room_for_commands() {
         let mut socket = temporary("many");
         let mut subscribers: Vec<_> = (0..=MAX_SUBSCRIBERS)
