@@ -2,6 +2,7 @@
 
 mod protocol;
 mod river;
+mod saved;
 mod socket;
 mod spawn;
 
@@ -15,6 +16,7 @@ use wayland_client::Connection;
 use wayland_client::backend::WaylandError;
 
 use river::{River, Status};
+use saved::Saved;
 use socket::Socket;
 
 /// Also set on hangup, when reading reports the error.
@@ -28,15 +30,19 @@ fn would_block<T>(result: Result<T, WaylandError>) -> Result<bool, WaylandError>
     }
 }
 
-fn run() -> Result<(), Box<dyn Error>> {
+/// Returns when a new zwm should replace this one, and whether the session is
+/// certainly unlocked.
+fn run() -> Result<bool, Box<dyn Error>> {
     let variable = |name| std::env::var_os(name);
     let path = socket::path(
         variable("XDG_RUNTIME_DIR").as_deref(),
         variable("WAYLAND_DISPLAY").as_deref(),
     )?;
+    let mut saved = Saved::new(path.with_extension("json"));
+    let maybe_locked = saved.exists() && !spawn::was_unlocked();
     let connection = Connection::connect_to_env()?;
     let mut queue = connection.new_event_queue();
-    let mut river = River::new(queue.handle(), path.clone());
+    let mut river = River::new(queue.handle(), path.clone(), saved.load(), maybe_locked);
     connection.display().get_registry(&queue.handle(), ());
     queue.roundtrip(&mut river)?;
     if !river.is_supported() {
@@ -49,11 +55,19 @@ fn run() -> Result<(), Box<dyn Error>> {
         match river.status() {
             Status::Waiting => {}
             Status::Refused => return Err("another window manager is already running".into()),
-            Status::Finished => return Ok(()),
+            Status::Finished => return Ok(!river.is_locked()),
             Status::Running if socket.is_none() => socket = Some(Socket::bind(path.clone())?),
             Status::Running => {}
         }
-        river.children.reap();
+        if river.is_quitting() {
+            saved.delete();
+        } else if let Some(state) = river.take_unsaved() {
+            // Losing the layout later is better than losing the session now.
+            if let Err(error) = state.and_then(|s| saved.save(s).map_err(|e| e.to_string())) {
+                eprintln!("zwm: cannot save the layout: {error}");
+            }
+        }
+        spawn::reap();
         // River may be too busy to take everything at once.
         let unsent = would_block(queue.flush())?;
         let Some(events) = queue.prepare_read() else {
@@ -97,11 +111,7 @@ fn run() -> Result<(), Box<dyn Error>> {
 }
 
 fn main() -> ExitCode {
-    match run() {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(error) => {
-            eprintln!("zwm: {error}");
-            ExitCode::FAILURE
-        }
-    }
+    let error = run().map_or_else(|error| error, |unlocked| spawn::restart(unlocked).into());
+    eprintln!("zwm: {error}");
+    ExitCode::FAILURE
 }

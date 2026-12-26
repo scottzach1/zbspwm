@@ -147,6 +147,15 @@ impl State {
         self.arrange();
     }
 
+    /// Finds a window from a saved state by river's identifier.
+    pub fn find_window(&self, identifier: &str) -> Option<NodeId> {
+        let same = |id: &NodeId| {
+            let window = self.tree.window(*id);
+            window.is_some_and(|w| !w.identifier.is_empty() && w.identifier == identifier)
+        };
+        self.tree.leaves().into_iter().find(same)
+    }
+
     /// Makes sure that a window has the focus, if there is one.
     fn focus_something(&mut self) {
         if self.history.is_empty() {

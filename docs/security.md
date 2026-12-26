@@ -22,7 +22,13 @@ No socket command may start a program. Only hotkeys and the startup script do.
 manager's key and pointer bindings active. It leaves that to zwm, which must:
 
 - start with every binding off, and turn them on only in a manage sequence that
-  has not reported a lock, including after a restart
+  has not reported a lock
+- not rely on that report after a restart or crash. River marks a lock as reported
+  even when no window manager is connected, so a new zwm may never hear of it.
+  Bindings then stay off until river reports an unlock or a window is clicked,
+  which cannot happen on the lock screen. After `bspc wm -r` they stay on if the
+  old zwm knew that the session was unlocked. A lock in the few milliseconds
+  between the two would be missed
 - turn them off when the session locks
 - cancel a half-finished chord, or river swallows the next key typed into the
   lock screen

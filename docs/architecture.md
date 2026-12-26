@@ -88,10 +88,13 @@ River accepts one window manager at a time. To restart, zwm sends `stop`, waits
 for `finished`, and only then replaces itself. A zwm that river refuses exits
 without touching the socket or the saved state.
 
-River guarantees that identifiers are unique and never reused. That they stay
-the same for a new zwm process is **an assumption to prove in M1**. River 0.5.2
-takes them from an object that belongs to the window rather than to zwm, which
-suggests it holds. If not, matching falls back to app id and title.
+River guarantees that identifiers are unique and never reused. They also stay the
+same for a new zwm process in river 0.5.2, which `dev/headless.sh` checks for a
+restart and a crash. If no saved window is found, the file is from an earlier
+river and zwm starts afresh.
+
+River 0.5.2 does not tell a new zwm that the session is locked if it locked
+earlier. [Security](security.md#what-we-defend-against) describes what zwm does instead.
 
 ## Socket
 
@@ -112,7 +115,7 @@ a running bspwm or another zwm. zwm opens it only after river accepts it.
 
 | Risk | Response |
 |---|---|
-| Identifiers change on restart | Proved or refuted in M1, with a fallback above |
+| Identifiers change on restart in a later river | `dev/headless.sh` fails, and matching can fall back to app id and title |
 | river lacks something bspwm needs | `core` is independent, so only the adapter would be replaced |
 | Trouble with NVIDIA | Real session test in M1, before most of the work |
 | XWayland popups and focus (JetBrains) | Tested in M1 and again in M3 |

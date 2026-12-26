@@ -17,7 +17,7 @@ use crate::protocol::window_management::river_window_v1::{
 };
 use crate::protocol::xkb_bindings::river_xkb_binding_v1::{self, RiverXkbBindingV1};
 use crate::protocol::xkb_bindings::river_xkb_bindings_v1::RiverXkbBindingsV1;
-use crate::spawn::Children;
+use crate::spawn;
 
 /// The versions in river 0.5.2.
 const WINDOW_MANAGER_VERSION: u32 = 6;
@@ -44,6 +44,14 @@ struct ManagedWindow {
     closed: bool,
 }
 
+impl ManagedWindow {
+    fn prepare(&self) {
+        self.proxy.use_ssd();
+        self.proxy.set_tiled(Edges::all());
+        self.proxy.set_capabilities(Capabilities::empty());
+    }
+}
+
 struct Output {
     proxy: RiverOutputV1,
     area: Rect,
@@ -62,7 +70,11 @@ pub struct River {
     manager: Option<RiverWindowManagerV1>,
     bindings: Option<RiverXkbBindingsV1>,
     status: Status,
+    quitting: bool,
+    /// Also true while it is not certain that the session is unlocked.
     locked: bool,
+    /// Whether `locked` comes from river.
+    lock_reported: bool,
     state: State,
     windows: Vec<ManagedWindow>,
     outputs: Vec<Output>,
@@ -72,28 +84,41 @@ pub struct River {
     shown: Vec<Placement>,
     /// The focus river knows about. Outer `None` when that is uncertain.
     sent_focus: Option<Option<NodeId>>,
+    /// The state may have changed since `take_unsaved`.
+    unsaved: bool,
+    /// The state is from an earlier zwm, whose windows are not matched yet.
+    restored: bool,
     /// Windows to close in the next manage sequence.
     closing: Vec<NodeId>,
-    pub children: Children,
     socket: PathBuf,
 }
 
 impl River {
-    pub fn new(queue: QueueHandle<Self>, socket: PathBuf) -> Self {
+    /// River 0.5.2 does not tell a new window manager about a lock from before it
+    /// connected, so `maybe_locked` keeps hotkeys off until it is certain.
+    pub fn new(
+        queue: QueueHandle<Self>,
+        socket: PathBuf,
+        saved: Option<State>,
+        maybe_locked: bool,
+    ) -> Self {
         Self {
             queue,
             manager: None,
             bindings: None,
             status: Status::Waiting,
-            locked: false,
-            state: State::default(),
+            quitting: false,
+            locked: maybe_locked,
+            lock_reported: false,
+            restored: saved.is_some(),
+            state: saved.unwrap_or_default(),
+            unsaved: false,
             windows: Vec::new(),
             outputs: Vec::new(),
             seats: Vec::new(),
             shown: Vec::new(),
             sent_focus: None,
             closing: Vec::new(),
-            children: Children::default(),
             socket,
         }
     }
@@ -106,12 +131,23 @@ impl River {
         self.status
     }
 
+    pub fn is_locked(&self) -> bool {
+        self.locked
+    }
+
+    /// The state as JSON, if it may have changed since the last call.
+    pub fn take_unsaved(&mut self) -> Option<Result<String, String>> {
+        std::mem::take(&mut self.unsaved).then(|| self.state.to_json())
+    }
+
+    /// Whether the user ended the session, so nothing should be restored.
+    pub fn is_quitting(&self) -> bool {
+        self.quitting
+    }
+
     /// Runs a `bspc` command.
     pub fn command(&mut self, args: &[&str]) -> Result<String, String> {
         let command = Command::parse(args)?;
-        if command == Command::Restart {
-            return Err("wm: Restarting is not supported yet.\n".into());
-        }
         let changes = !matches!(command, Command::QueryTree | Command::QueryNodes);
         let outcome = self.state.apply(command)?;
         let Some(manager) = &self.manager else {
@@ -119,10 +155,19 @@ impl River {
         };
         match outcome.effect {
             Some(Effect::Close(node)) => self.closing.push(node),
-            Some(Effect::Quit) => manager.exit_session(),
-            Some(Effect::Restart) | None => {}
+            Some(Effect::Quit) => {
+                self.quitting = true;
+                manager.exit_session();
+            }
+            // River only accepts the next zwm once it has let go of this one.
+            Some(Effect::Restart) => {
+                manager.stop();
+                return Ok(outcome.reply);
+            }
+            None => {}
         }
         if changes {
+            self.unsaved = true;
             manager.manage_dirty();
         }
         Ok(outcome.reply)
@@ -170,6 +215,7 @@ impl River {
         }
         self.update_focus();
         manager.manage_finish();
+        self.unsaved = true;
     }
 
     fn update_outputs(&mut self) {
@@ -201,11 +247,36 @@ impl River {
         if self.outputs.is_empty() {
             return;
         }
+        if std::mem::take(&mut self.restored) {
+            self.match_windows();
+        }
+        let state = &mut self.state;
         for window in self.windows.iter_mut().filter(|w| w.node.is_none()) {
             window.node = Some(state.add_window(window.info.clone()));
-            window.proxy.use_ssd();
-            window.proxy.set_tiled(Edges::all());
-            window.proxy.set_capabilities(Capabilities::empty());
+            window.prepare();
+        }
+    }
+
+    /// Finds the windows of a saved state again, and forgets those that are gone.
+    fn match_windows(&mut self) {
+        let saved = self.state.tree().leaves();
+        for window in &mut self.windows {
+            window.node = self.state.find_window(&window.info.identifier);
+            if let Some(known) = window.node.and_then(|node| self.state.window_mut(node)) {
+                *known = window.info.clone();
+                window.prepare();
+            }
+        }
+        if !saved.is_empty() && self.windows.iter().all(|w| w.node.is_none()) {
+            // Left by an earlier river that did not end cleanly.
+            self.state = State::default();
+            self.update_outputs();
+            return;
+        }
+        for node in saved {
+            if self.windows.iter().all(|w| w.node != Some(node)) {
+                self.state.remove_window(node);
+            }
         }
     }
 
@@ -241,7 +312,7 @@ impl River {
 
     fn update_focus(&mut self) {
         let focused = self.state.focused();
-        if self.locked || self.sent_focus == Some(focused) {
+        if self.sent_focus == Some(focused) {
             return;
         }
         let window = self
@@ -331,7 +402,7 @@ impl Dispatch<RiverWindowManagerV1, ()> for River {
             Event::Finished => river.status = Status::Finished,
             Event::ManageStart => river.manage(),
             Event::RenderStart => river.render(),
-            Event::SessionLocked => river.locked = true,
+            Event::SessionLocked => (river.locked, river.lock_reported) = (true, true),
             Event::SessionUnlocked => {
                 river.locked = false;
                 river.sent_focus = None;
@@ -440,6 +511,11 @@ impl Dispatch<RiverSeatV1, ()> for River {
             }
             // A click, or the same by touch or pen.
             Event::WindowInteraction { window } => {
+                // Windows cannot be reached on the lock screen. The first
+                // sequence may still report a click from before a lock.
+                if !river.lock_reported && river.status == Status::Running {
+                    river.locked = false;
+                }
                 if let Some(node) = river.window_mut(&window).and_then(|w| w.node) {
                     river.state.focus(node);
                 }
@@ -461,7 +537,7 @@ impl Dispatch<RiverXkbBindingV1, ()> for River {
         // The key may have been on its way when the session locked.
         if matches!(event, river_xkb_binding_v1::Event::Pressed) && !river.locked {
             let terminal = std::env::var("TERMINAL").unwrap_or_else(|_| "foot".into());
-            river.children.start(&terminal, &river.socket);
+            spawn::start(&terminal, &river.socket);
         }
     }
 }
