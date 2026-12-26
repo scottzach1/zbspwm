@@ -6,12 +6,13 @@ use std::ffi::OsStr;
 use std::fs;
 use std::io::{ErrorKind, Read, Write};
 use std::os::fd::{AsFd, BorrowedFd};
-use std::os::unix::fs::{FileTypeExt, PermissionsExt};
+use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
+use rustix::process::getuid;
 
 const FAILURE: u8 = 7;
 /// What bspc can send at most.
@@ -68,6 +69,16 @@ pub fn path(runtime_dir: Option<&OsStr>, display: Option<&OsStr>) -> Result<Path
         .filter(|name| !name.is_empty() && !name.contains('/'))
         .ok_or("WAYLAND_DISPLAY is not a plain name")?;
     Ok(dir.join(format!("zbspwm-{display}.sock")))
+}
+
+/// Refuses a directory that others can write to, where the socket and the saved
+/// state could be theirs.
+pub fn check_private(dir: &Path) -> Result<(), String> {
+    let is_private = fs::metadata(dir).is_ok_and(|found| {
+        found.is_dir() && found.uid() == getuid().as_raw() && found.mode() & 0o077 == 0
+    });
+    let error = || format!("{} is not a directory for you alone", dir.display());
+    is_private.then_some(()).ok_or_else(error)
 }
 
 impl Socket {
@@ -311,6 +322,20 @@ mod tests {
             reply.extend(b"(waiting)");
         }
         reply
+    }
+
+    #[test]
+    fn needs_a_private_directory() {
+        let dir = std::env::temp_dir().join(format!("zbspwm-dir-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        for (mode, is_private) in [(0o700, true), (0o750, false), (0o702, false)] {
+            fs::set_permissions(&dir, fs::Permissions::from_mode(mode)).unwrap();
+            assert_eq!(check_private(&dir).is_ok(), is_private, "{mode:o}");
+        }
+        fs::remove_dir(&dir).unwrap();
+        assert!(check_private(&dir).is_err());
+        // It belongs to root.
+        assert!(check_private(Path::new("/")).is_err());
     }
 
     #[test]

@@ -1,7 +1,7 @@
 //! The state on disk, which lets the layout survive a restart or a crash.
 
 use std::fs::{self, OpenOptions};
-use std::io::{self, Write};
+use std::io::{self, ErrorKind, Write};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
@@ -36,13 +36,21 @@ impl Saved {
     /// What an earlier zbspwm saved in this river, if there was one. The state in it is
     /// missing when the file is damaged.
     pub fn load(&self) -> Option<Option<State>> {
-        let file = fs::symlink_metadata(&self.path).ok()?;
-        if !file.is_file() || file.len() > MAX_SIZE {
+        let found = fs::symlink_metadata(&self.path);
+        if found
+            .as_ref()
+            .is_err_and(|e| e.kind() == ErrorKind::NotFound)
+        {
             return None;
         }
-        let text = fs::read_to_string(&self.path).ok()?;
-        let (river, state) = text.split_once('\n')?;
-        (river == self.river).then(|| State::from_json(state))
+        // Anything but another river's file may be left by an earlier zbspwm.
+        let is_usable = found.is_ok_and(|file| file.is_file() && file.len() <= MAX_SIZE);
+        let text = is_usable.then(|| fs::read_to_string(&self.path).ok());
+        match text.flatten().as_deref().and_then(|t| t.split_once('\n')) {
+            Some((river, _)) if river != self.river => None,
+            Some((_, state)) => Some(State::from_json(state)),
+            None => Some(None),
+        }
     }
 
     /// Replaces the file in one step, so a crash cannot leave half of it.
@@ -67,5 +75,37 @@ impl Saved {
         self.last.clear();
         // There may be none.
         let _ = fs::remove_file(&self.path);
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, reason = "a test may panic")]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn knows_that_there_was_an_earlier_zbspwm() {
+        let name = format!("zbspwm-saved-{}.json", std::process::id());
+        let path = std::env::temp_dir().join(name);
+        let mut saved = Saved::new(path.clone(), Path::new("/")).unwrap();
+        assert!(saved.load().is_none());
+        saved.save(State::default().to_json().unwrap()).unwrap();
+        assert!(saved.load().unwrap().is_some());
+        let first = format!("{}\n", saved.river);
+        for damaged in ["", "no line break", &format!("{first}{{}}"), &first] {
+            fs::write(&path, damaged).unwrap();
+            assert!(saved.load().is_some(), "{damaged}");
+        }
+        fs::write(&path, b"\xff\n").unwrap();
+        assert!(saved.load().unwrap().is_none());
+        fs::write(&path, "another river\n{}").unwrap();
+        assert!(saved.load().is_none());
+        let file = OpenOptions::new().write(true).open(&path).unwrap();
+        file.set_len(MAX_SIZE + 1).unwrap();
+        assert!(saved.load().unwrap().is_none());
+        saved.delete();
+        fs::create_dir(&path).unwrap();
+        assert!(saved.load().unwrap().is_none());
+        fs::remove_dir(&path).unwrap();
     }
 }

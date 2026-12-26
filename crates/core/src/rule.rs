@@ -310,7 +310,7 @@ impl State {
     }
 
     /// Adds a window as the rules say: normally next to the focused one, with the
-    /// focus.
+    /// focus. Only call this if the state is not full.
     pub fn open_window(&mut self, window: Window, wishes: Wishes) -> NodeId {
         let effects = self.effects(&window, wishes);
         let here = self.here();

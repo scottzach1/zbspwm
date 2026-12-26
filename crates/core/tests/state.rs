@@ -1,8 +1,8 @@
 //! Cases that cannot be recorded from bspwm.
 
 use zbspwm_core::{
-    Color, Command, Direction, Drag, Effect, MAX_SAVED, Mode, NodeId, PointerAction, Rect, State,
-    Window, Wishes,
+    Color, Command, Direction, Drag, Effect, MAX_SAVED, MAX_WINDOWS, Mode, NodeId, PointerAction,
+    Rect, State, Window, Wishes,
 };
 
 fn state(windows: usize) -> (State, Vec<NodeId>) {
@@ -398,7 +398,7 @@ fn rejects_damaged_saved_state() {
     }
     assert!(State::from_json(&good[..good.len() / 2]).is_none());
 
-    assert!(State::from_json(&self::state(600).0.to_json().unwrap()).is_some());
+    assert!(State::from_json(&self::state(400).0.to_json().unwrap()).is_some());
 
     // The same single window as node 1, which is fine, and as node 0.
     let mut state = State::default();
@@ -1397,4 +1397,22 @@ fn every_preselection_on_the_desktop_has_a_place() {
     // None for a node without any room.
     run(&mut state, "config -d a window_gap 400").unwrap();
     assert!(state.preselected().0.is_empty());
+}
+
+#[test]
+fn as_many_windows_as_possible_do_no_harm() {
+    // Tests have a smaller stack than programs.
+    let thread = std::thread::Builder::new().stack_size(8 << 20);
+    let test = thread.spawn(|| {
+        let (mut state, _) = state(MAX_WINDOWS - 1);
+        assert!(!state.is_full());
+        let last = state.add_window(Window::default());
+        assert!(state.is_full());
+        run(&mut state, "node -z left 10 0").unwrap();
+        run(&mut state, "query -T -m").unwrap();
+        assert!(State::from_json(&state.to_json().unwrap()).is_some());
+        state.remove_window(last);
+        assert!(!state.is_full());
+    });
+    test.unwrap().join().unwrap();
 }

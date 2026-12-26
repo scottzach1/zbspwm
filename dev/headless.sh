@@ -42,6 +42,7 @@ lock() {
 }
 unlock() {
 	exec {locker}>&-
+	locker=
 	eventually "the session did not unlock" grep -q unlocked "$dir/lock"
 }
 mouse() { target/debug/examples/pointer 1280 720 "$@"; }
@@ -589,10 +590,16 @@ eventually "the hotkey did not survive a restart" windows 6
 bspc node -c
 eventually "a window did not close after a restart" windows 5
 before=$(tree)
+meanwhile=(true)
 crash() {
 	old=$(socket_id)
 	kill -9 "$(cat "$dir/pid")"
-	(cd "$dir" && echo "$BASHPID" >pid && exec "$zbspwm" "$@" 2>>"$dir/log") &
+	"${meanwhile[@]}"
+	(
+		# Or the lock screen would stay for as long as zbspwm.
+		[[ -z ${locker:-} ]] || exec {locker}>&-
+		cd "$dir" && echo "$BASHPID" >pid && exec "$zbspwm" "$@" 2>>"$dir/log"
+	) &
 	eventually "zbspwm did not start after a crash" replaced
 }
 # River tells the free area just after the monitor. Nothing is laid out before.
@@ -637,7 +644,52 @@ eventually "a click did not focus the window" focused "$node"
 wtype -M alt -k Return -m alt
 eventually "the hotkey did not come back after a click" windows $((count + 1))
 
+# On the lock screen that does not depend on the saved state, which is gone, too
+# long or not from this river.
+state=${BSPWM_SOCKET%.sock}.json
+all() { bspc query -N -n .window | wc -l; }
+before=$(tree)
+count=$(all)
+cp "$state" "$dir/kept"
+lock
+other_river() { echo another >"$state"; }
+for damage in "rm $state" "truncate -s 20M $state" other_river; do
+	read -ra meanwhile <<<"$damage"
+	crash
+	wtype -M alt -k Return -m alt
+	sleep 0.5
+	[[ $(all) == "$count" ]] || fail "the hotkey works on the lock screen after '$damage'"
+done
+unlock
+wtype -M alt -k Return -m alt
+same_count() { [[ $(all) == "$count" ]]; }
+one_more() { [[ $(all) == $((count + 1)) ]]; }
+eventually "the hotkey did not come back after the lock screen" one_more
+bspc node -c
+eventually "the window from after the lock screen did not close" same_count
+meanwhile=(cp "$dir/kept" "$state")
+crash
+meanwhile=(true)
+eventually "the kept layout did not come back" same_tree
+read -r x y <<<"$(focused_window | jq -r '.rectangle | "\(.x + 40) \(.y + 40)"')"
+mouse "$x,$y" +left -left
+count=$(tree | jq '[.. | select(.client? != null)] | length')
+((count -= 1))
+
 if [[ -n $screenshot ]]; then grim "$screenshot"; fi
+
+# More windows than fit. The rest have to close, and only they.
+bspc desktop -f II
+exec {crowd}> >(target/debug/examples/crowd 520 >"$dir/crowd")
+all_windows() { [[ $(bspc query -N -n .window | wc -l) == "$1" ]]; }
+others=$(bspc query -N -n .window | wc -l)
+eventually "there is not the most possible number of windows" all_windows 500
+refusals() { [[ $(wc -l <"$dir/crowd") == $((others + 20)) ]]; }
+eventually "the windows without room did not close" refusals
+all_windows 500 || fail "a window with room has closed"
+exec {crowd}>&-
+eventually "the many windows did not close" all_windows "$others"
+bspc desktop -f I
 
 # This one is stuck, and ignores being asked to close.
 foot --app-id stubborn 2>/dev/null &

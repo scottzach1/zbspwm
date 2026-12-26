@@ -22,4 +22,6 @@ pub use pointer::{Drag, Modifier, PointerAction};
 pub use rule::{Rule, RuleAction, Wishes};
 pub use selector::{Filter, Selector};
 pub use state::{Color, Config, MAX_SAVED, Placement, State};
-pub use tree::{Axis, DesktopId, Flags, Kind, Mode, Node, NodeId, Presel, Shape, Tree, Window};
+pub use tree::{
+    Axis, DesktopId, Flags, Kind, MAX_WINDOWS, Mode, Node, NodeId, Presel, Shape, Tree, Window,
+};

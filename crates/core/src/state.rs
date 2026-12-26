@@ -589,6 +589,11 @@ impl State {
         self.arrange();
     }
 
+    /// Whether there are already so many windows that no other can be added.
+    pub fn is_full(&self) -> bool {
+        self.tree.is_full()
+    }
+
     /// Adds a window that has no wishes of its own.
     pub fn add_window(&mut self, window: Window) -> NodeId {
         self.open_window(window, Wishes::default())

@@ -140,6 +140,7 @@ fn run() -> Result<bool, Box<dyn Error>> {
     let mut bspwmrc = files.bspwmrc.or(own);
     let display = variable("WAYLAND_DISPLAY").unwrap_or_default();
     let path = socket::path(variable("XDG_RUNTIME_DIR").as_deref(), Some(&display))?;
+    path.parent().map_or(Ok(()), socket::check_private)?;
     let mut saved = Saved::new(path.with_extension("json"), &path.with_file_name(&display))?;
     let earlier = saved.load();
     let maybe_locked = spawn::was_locked().unwrap_or(earlier.is_some());

@@ -10,8 +10,9 @@ use crate::{Direction, Flag, Rect};
 /// The smallest cell bspwm gives a window.
 const MIN_CELL: i32 = 32;
 
-/// The most nodes accepted from a file, for over 4000 windows.
-const MAX_LOADED: usize = 8192;
+/// Any program can open windows. Each can make the tree deeper by one, and layout
+/// and queries are recursive, so without a limit they could exhaust the stack.
+pub const MAX_WINDOWS: usize = 500;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct NodeId(pub u32);
@@ -385,6 +386,10 @@ impl Tree {
         root.map_or_else(Vec::new, |root| self.leaves_below(root))
     }
 
+    pub(crate) fn is_full(&self) -> bool {
+        self.windows().count() >= MAX_WINDOWS
+    }
+
     /// The windows of all desktops, in no useful order.
     pub fn windows(&self) -> impl Iterator<Item = (NodeId, &Window)> {
         let nodes = self.nodes.iter();
@@ -396,8 +401,8 @@ impl Tree {
 
     /// Whether the links form one tree for each desktop, for data that comes from a file.
     pub(crate) fn is_valid(&self) -> bool {
-        // Layout is recursive, so a very deep tree could exhaust the stack.
-        if self.nodes.len() > MAX_LOADED {
+        // A split for each window but the first of its desktop.
+        if self.nodes.len() > 2 * MAX_WINDOWS {
             return false;
         }
         let mut seen = BTreeSet::new();

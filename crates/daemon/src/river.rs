@@ -88,6 +88,9 @@ struct ManagedWindow {
     /// Its smallest size is also its largest.
     /// Unknown at first, because an earlier zbspwm may have hidden it.
     visible: Option<bool>,
+    /// There was no room for it, so it was asked to close. It stays hidden if it
+    /// does not.
+    refused: bool,
     closed: bool,
 }
 
@@ -250,8 +253,8 @@ pub struct River {
 }
 
 impl River {
-    /// River 0.5.2 does not tell a new window manager about a lock from before it
-    /// connected, so `maybe_locked` keeps hotkeys off until it is certain.
+    /// River is not documented to tell a new window manager about a lock from before
+    /// it connected, so `maybe_locked` keeps hotkeys off until it is certain.
     pub fn new(
         queue: QueueHandle<Self>,
         socket: PathBuf,
@@ -382,7 +385,7 @@ impl River {
         let mut result = Ok(());
         for (name, process) in programs {
             let killed = process.and_then(|process| process.kill().map_err(|e| e.to_string()));
-            let explain = |error| format!("node -k: Cannot end '{name}': {error}.\n");
+            let explain = |error| format!("node -k: Cannot end {name:?}: {error}.\n");
             result = result.and(killed.map_err(explain));
         }
         result
@@ -523,7 +526,16 @@ impl River {
             return;
         }
         let state = &mut self.state;
-        for window in self.windows.iter_mut().filter(|w| w.node.is_none()) {
+        let is_new = |window: &&mut ManagedWindow| window.node.is_none() && !window.refused;
+        for window in self.windows.iter_mut().filter(is_new) {
+            if state.is_full() {
+                eprintln!("zbspwm: there are too many windows, so a new one has to close");
+                window.refused = true;
+                // River keeps the request to itself until the window has a size.
+                window.proxy.propose_dimensions(0, 0);
+                window.proxy.close();
+                continue;
+            }
             let Window {
                 min_size, max_size, ..
             } = window.info;
@@ -821,7 +833,7 @@ impl River {
                     None => window.proxy.hide(),
                 }
             }
-            // The others are on another desktop, or new and without a place yet.
+            // The others are on another desktop, or without a place yet.
             let Some(placement) = placement else { continue };
             let Rect {
                 x,
@@ -871,6 +883,12 @@ impl Dispatch<WlRegistry, ()> for River {
         };
         if interface == RiverWindowManagerV1::interface().name && version >= WINDOW_MANAGER_VERSION
         {
+            // River only tells about a lock once, even if nobody listens. It starts
+            // over when a window manager stops, so let one do that first. Both go
+            // in one message, and river has nothing to say in between.
+            let probe: RiverWindowManagerV1 =
+                registry.bind(name, WINDOW_MANAGER_VERSION, queue, Probe);
+            probe.stop();
             river.manager = Some(registry.bind(name, WINDOW_MANAGER_VERSION, queue, ()));
         } else if interface == RiverXkbBindingsV1::interface().name
             && version >= XKB_BINDINGS_VERSION
@@ -887,6 +905,32 @@ impl Dispatch<WlRegistry, ()> for River {
             river.painter.viewporter = Some(registry.bind(name, 1, queue, ()));
         }
     }
+}
+
+/// The window manager that only stops.
+struct Probe;
+
+impl Dispatch<RiverWindowManagerV1, Probe> for River {
+    fn event(
+        _: &mut Self,
+        probe: &RiverWindowManagerV1,
+        event: river_window_manager_v1::Event,
+        _: &Probe,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        use river_window_manager_v1::Event;
+        // The second one is told about another window manager too.
+        if matches!(event, Event::Finished | Event::Unavailable) {
+            probe.destroy();
+        }
+    }
+
+    event_created_child!(River, RiverWindowManagerV1, [
+        river_window_manager_v1::EVT_WINDOW_OPCODE => (RiverWindowV1, ()),
+        river_window_manager_v1::EVT_OUTPUT_OPCODE => (RiverOutputV1, ()),
+        river_window_manager_v1::EVT_SEAT_OPCODE => (RiverSeatV1, ()),
+    ]);
 }
 
 impl Dispatch<RiverWindowManagerV1, ()> for River {
@@ -923,6 +967,7 @@ impl Dispatch<RiverWindowManagerV1, ()> for River {
                 wants_fullscreen: None,
                 has_parent: false,
                 visible: None,
+                refused: false,
                 closed: false,
             }),
             Event::Output { id } => {
