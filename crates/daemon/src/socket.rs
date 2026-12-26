@@ -1,0 +1,195 @@
+//! The control socket, in bspwm's wire format: arguments that each end in a zero
+//! byte, answered with text that starts with byte 7 on failure.
+
+use std::ffi::OsStr;
+use std::fs;
+use std::io::{ErrorKind, Read, Write};
+use std::os::fd::{AsFd, BorrowedFd};
+use std::os::unix::fs::{FileTypeExt, PermissionsExt};
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+const FAILURE: u8 = 7;
+/// What bspc can send at most.
+const MAX_MESSAGE: usize = 8192;
+const MAX_CLIENTS: usize = 32;
+const PATIENCE: Duration = Duration::from_secs(2);
+
+struct Client {
+    stream: UnixStream,
+    message: Vec<u8>,
+    deadline: Instant,
+}
+
+pub struct Socket {
+    listener: UnixListener,
+    clients: Vec<Client>,
+    path: PathBuf,
+}
+
+/// The socket path for a session. `display` has to be a plain name, because an
+/// absolute path would put the socket outside the private runtime directory.
+pub fn path(runtime_dir: Option<&OsStr>, display: Option<&OsStr>) -> Result<PathBuf, String> {
+    let dir = runtime_dir.map(Path::new).filter(|dir| dir.is_absolute());
+    let dir = dir.ok_or("XDG_RUNTIME_DIR is not set to an absolute path")?;
+    let display = display
+        .and_then(OsStr::to_str)
+        .filter(|name| !name.is_empty() && !name.contains('/'))
+        .ok_or("WAYLAND_DISPLAY is not a plain name")?;
+    Ok(dir.join(format!("zwm-{display}.sock")))
+}
+
+impl Socket {
+    /// Replaces a socket left by a crash. Only call this once river has accepted
+    /// zwm, because until then the old socket may be in use.
+    pub fn bind(path: PathBuf) -> std::io::Result<Self> {
+        if fs::symlink_metadata(&path).is_ok_and(|found| found.file_type().is_socket()) {
+            fs::remove_file(&path)?;
+        }
+        let listener = UnixListener::bind(&path)?;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
+        listener.set_nonblocking(true)?;
+        Ok(Self {
+            listener,
+            clients: Vec::new(),
+            path,
+        })
+    }
+
+    pub fn fds(&self) -> impl Iterator<Item = BorrowedFd<'_>> {
+        let clients = self.clients.iter().map(|client| client.stream.as_fd());
+        std::iter::once(self.listener.as_fd()).chain(clients)
+    }
+
+    /// When the first unfinished client runs out of time.
+    pub fn deadline(&self) -> Option<Instant> {
+        self.clients.iter().map(|client| client.deadline).min()
+    }
+
+    /// Answers every client that has sent a whole message.
+    pub fn serve(&mut self, mut run: impl FnMut(&[&str]) -> Result<String, String>) {
+        while let Ok((stream, _)) = self.listener.accept() {
+            if self.clients.len() < MAX_CLIENTS && stream.set_nonblocking(true).is_ok() {
+                self.clients.push(Client {
+                    stream,
+                    message: Vec::new(),
+                    deadline: Instant::now() + PATIENCE,
+                });
+            }
+        }
+        self.clients.retain_mut(|client| {
+            let open = client.read();
+            if client.message.last() == Some(&0) && client.message.len() <= MAX_MESSAGE {
+                // A client that does not read its answer only loses it.
+                let _ = client.stream.write_all(&answer(&client.message, &mut run));
+                return false;
+            }
+            open && client.message.len() <= MAX_MESSAGE && Instant::now() < client.deadline
+        });
+    }
+}
+
+impl Client {
+    /// Reads what has arrived. Returns false when no more can follow.
+    fn read(&mut self) -> bool {
+        let mut buffer = [0; 1024];
+        while self.message.len() <= MAX_MESSAGE {
+            match self.stream.read(&mut buffer) {
+                Ok(0) => return false,
+                Ok(count) => self.message.extend_from_slice(&buffer[..count]),
+                Err(error) if error.kind() == ErrorKind::Interrupted => {}
+                Err(error) => return error.kind() == ErrorKind::WouldBlock,
+            }
+        }
+        false
+    }
+}
+
+fn answer(message: &[u8], run: &mut impl FnMut(&[&str]) -> Result<String, String>) -> Vec<u8> {
+    let text = std::str::from_utf8(message).map_err(|_| "Arguments must be UTF-8.\n".to_owned());
+    let result = text.and_then(|text| {
+        let args: Vec<_> = text
+            .strip_suffix('\0')
+            .unwrap_or(text)
+            .split('\0')
+            .collect();
+        run(&args)
+    });
+    match result {
+        Ok(reply) => reply.into_bytes(),
+        Err(reply) => [&[FAILURE], reply.as_bytes()].concat(),
+    }
+}
+
+impl Drop for Socket {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.path);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn echo(args: &[&str]) -> Result<String, String> {
+        match args {
+            ["fail"] => Err("no\n".into()),
+            _ => Ok(args.join("|")),
+        }
+    }
+
+    fn ask(name: &str, parts: &[&[u8]]) -> Vec<u8> {
+        let file = format!("zwm-test-{}-{name}", std::process::id());
+        let path = std::env::temp_dir().join(file);
+        let mut socket = Socket::bind(path.clone()).unwrap();
+        let mode = fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+        let mut client = UnixStream::connect(&path).unwrap();
+        for part in parts {
+            client.write_all(part).unwrap();
+            socket.serve(echo);
+        }
+        let waiting = socket.clients.len();
+        drop(socket);
+        assert!(!path.exists());
+        let mut reply = Vec::new();
+        client.read_to_end(&mut reply).unwrap_or_default();
+        if waiting > 0 {
+            reply.extend(b"(waiting)");
+        }
+        reply
+    }
+
+    #[test]
+    fn answers_like_bspwm() {
+        assert_eq!(ask("ok", &[b"node\0-f\0west\0"]), b"node|-f|west");
+        assert_eq!(ask("fail", &[b"fail\0"]), b"\x07no\n");
+        assert_eq!(ask("utf8", &[b"\xff\0"])[0], FAILURE);
+    }
+
+    #[test]
+    fn waits_for_the_rest_of_a_message() {
+        assert_eq!(ask("split", &[b"node\0-", b"c\0"]), b"node|-c");
+        assert_eq!(ask("partial", &[b"node"]), b"(waiting)");
+    }
+
+    #[test]
+    fn drops_oversized_messages() {
+        assert_eq!(ask("huge", &[&[b'a'; MAX_MESSAGE + 1]]), b"");
+    }
+
+    #[test]
+    fn stays_inside_the_runtime_directory() {
+        let path = |dir: &str, display: &str| {
+            super::path(Some(OsStr::new(dir)), Some(OsStr::new(display)))
+        };
+        let good = path("/run/user/1", "wayland-1").unwrap();
+        assert_eq!(good, Path::new("/run/user/1/zwm-wayland-1.sock"));
+        for display in ["", "/tmp/x", "../x"] {
+            assert!(path("/run/user/1", display).is_err(), "{display}");
+        }
+        assert!(path("relative", "wayland-1").is_err());
+        assert!(super::path(None, Some(OsStr::new("wayland-1"))).is_err());
+    }
+}

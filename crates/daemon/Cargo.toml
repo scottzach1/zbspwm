@@ -1,0 +1,19 @@
+[package]
+name = "zwm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+bitflags = "2"
+rustix = { version = "1", features = ["event"] }
+wayland-backend = "0.3"
+wayland-client = "0.31"
+wayland-scanner = "0.31"
+zwm-core = { path = "../core", version = "0.1.0" }
+
+[dev-dependencies]
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+
+[lints]
+workspace = true
