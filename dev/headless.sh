@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Runs zwm in a private river without a screen and checks it from outside.
 # Needs river, foot, wtype, grim, jq and bspc. Usage: dev/headless.sh [screenshot.png]
+# Set ZWM_BUILT to use the programs in target/debug as they are.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-cargo build --quiet --locked --bins --examples
+[[ -n ${ZWM_BUILT:-} ]] || cargo build --quiet --locked --bins --examples
 zwm=$PWD/target/debug/zwm
 screenshot=${1:-}
 dir=$(mktemp -d)

@@ -20,7 +20,7 @@ rules() { ast-grep test --skip-snapshot-tests && ast-grep scan; }
 dependencies() { cargo-deny --locked --all-features check; }
 scripts() { shellcheck dev/*.sh dev/hooks/*; }
 workflows() { actionlint && zizmor --offline --quiet .github; }
-# Not on GitHub yet, see issue #9.
+# GitHub runs this in a container instead, see dev/headless.Dockerfile.
 session() {
 	if type river foot wtype grim jq bspc &>/dev/null; then dev/headless.sh; else echo skip; fi
 }
