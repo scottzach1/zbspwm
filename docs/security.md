@@ -28,7 +28,8 @@ manager's key and pointer bindings active. It leaves that to zwm, which must:
   Bindings then stay off until river reports an unlock or a window is clicked,
   which cannot happen on the lock screen. After `bspc wm -r` they stay on if the
   old zwm knew that the session was unlocked. A lock in the few milliseconds
-  between the two would be missed
+  between the two would be missed. After a crash without any window, there is
+  nothing to click until some program opens one
 - turn them off when the session locks
 - cancel a half-finished chord, or river swallows the next key typed into the
   lock screen

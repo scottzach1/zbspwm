@@ -90,8 +90,8 @@ without touching the socket or the saved state.
 
 River guarantees that identifiers are unique and never reused. They also stay the
 same for a new zwm process in river 0.5.2, which `dev/headless.sh` checks for a
-restart and a crash. If no saved window is found, the file is from an earlier
-river and zwm starts afresh.
+restart and a crash. The file also names the river that it belongs to, by the inode
+and time of its socket, and zwm ignores a file from an earlier one.
 
 River 0.5.2 does not tell a new zwm that the session is locked if it locked
 earlier. [Security](security.md#what-we-defend-against) describes what zwm does instead.

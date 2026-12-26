@@ -264,12 +264,6 @@ impl River {
                 window.prepare();
             }
         }
-        if !saved.is_empty() && self.windows.iter().all(|w| w.node.is_none()) {
-            // Left by an earlier river that did not end cleanly.
-            self.state = State::default();
-            self.update_outputs();
-            return;
-        }
         for node in saved {
             if self.windows.iter().all(|w| w.node != Some(node)) {
                 self.state.remove_window(node);

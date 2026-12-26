@@ -2,32 +2,35 @@
 
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
-use std::os::unix::fs::OpenOptionsExt;
-use std::path::PathBuf;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::path::{Path, PathBuf};
 
 use zwm_core::State;
 
 pub struct Saved {
     path: PathBuf,
+    /// Tells this river from an earlier one with the same display name.
+    river: String,
     last: String,
 }
 
 impl Saved {
-    pub fn new(path: PathBuf) -> Self {
-        Self {
+    /// `display` is river's socket, which is new each time river starts.
+    pub fn new(path: PathBuf, display: &Path) -> io::Result<Self> {
+        let display = fs::metadata(display)?;
+        Ok(Self {
             path,
+            river: format!("{}-{}", display.ino(), display.mtime_nsec()),
             last: String::new(),
-        }
+        })
     }
 
-    /// Whether an earlier zwm left a file, damaged or not.
-    pub fn exists(&self) -> bool {
-        self.path.exists()
-    }
-
-    /// The saved state, or nothing if it is missing or damaged.
-    pub fn load(&self) -> Option<State> {
-        State::from_json(&fs::read_to_string(&self.path).ok()?)
+    /// What an earlier zwm saved in this river, if there was one. The state in it is
+    /// missing when the file is damaged.
+    pub fn load(&self) -> Option<Option<State>> {
+        let text = fs::read_to_string(&self.path).ok()?;
+        let (river, state) = text.split_once('\n')?;
+        (river == self.river).then(|| State::from_json(state))
     }
 
     /// Replaces the file in one step, so a crash cannot leave half of it.
@@ -38,7 +41,8 @@ impl Saved {
         let new = self.path.with_extension("new");
         let mut options = OpenOptions::new();
         options.write(true).create(true).truncate(true).mode(0o600);
-        options.open(&new)?.write_all(state.as_bytes())?;
+        let text = format!("{}\n{state}", self.river);
+        options.open(&new)?.write_all(text.as_bytes())?;
         fs::rename(&new, &self.path)?;
         self.last = state;
         Ok(())

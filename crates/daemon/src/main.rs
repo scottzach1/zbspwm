@@ -34,15 +34,19 @@ fn would_block<T>(result: Result<T, WaylandError>) -> Result<bool, WaylandError>
 /// certainly unlocked.
 fn run() -> Result<bool, Box<dyn Error>> {
     let variable = |name| std::env::var_os(name);
-    let path = socket::path(
-        variable("XDG_RUNTIME_DIR").as_deref(),
-        variable("WAYLAND_DISPLAY").as_deref(),
-    )?;
-    let mut saved = Saved::new(path.with_extension("json"));
-    let maybe_locked = saved.exists() && !spawn::was_unlocked();
+    let display = variable("WAYLAND_DISPLAY").unwrap_or_default();
+    let path = socket::path(variable("XDG_RUNTIME_DIR").as_deref(), Some(&display))?;
+    let mut saved = Saved::new(path.with_extension("json"), &path.with_file_name(&display))?;
+    let earlier = saved.load();
+    let maybe_locked = earlier.is_some() && !spawn::was_unlocked();
     let connection = Connection::connect_to_env()?;
     let mut queue = connection.new_event_queue();
-    let mut river = River::new(queue.handle(), path.clone(), saved.load(), maybe_locked);
+    let mut river = River::new(
+        queue.handle(),
+        path.clone(),
+        earlier.flatten(),
+        maybe_locked,
+    );
     connection.display().get_registry(&queue.handle(), ());
     queue.roundtrip(&mut river)?;
     if !river.is_supported() {
