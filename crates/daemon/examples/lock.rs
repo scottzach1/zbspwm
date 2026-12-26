@@ -12,7 +12,8 @@ use wayland_protocols::ext::session_lock::v1::client::ext_session_lock_v1::{
 };
 
 struct Locker {
-    locked: bool,
+    /// River's answer.
+    locked: Option<bool>,
 }
 
 impl Dispatch<ExtSessionLockV1, ()> for Locker {
@@ -24,7 +25,7 @@ impl Dispatch<ExtSessionLockV1, ()> for Locker {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        locker.locked = matches!(event, Event::Locked);
+        locker.locked = Some(matches!(event, Event::Locked));
     }
 }
 
@@ -47,9 +48,11 @@ fn main() -> Result<(), Box<dyn Error>> {
     let (globals, mut queue) = registry_queue_init::<Locker>(&connection)?;
     let manager: ExtSessionLockManagerV1 = globals.bind(&queue.handle(), 1..=1, ())?;
     let lock = manager.lock(&queue.handle(), ());
-    let mut locker = Locker { locked: false };
-    queue.blocking_dispatch(&mut locker)?;
-    if !locker.locked {
+    let mut locker = Locker { locked: None };
+    while locker.locked.is_none() {
+        queue.blocking_dispatch(&mut locker)?;
+    }
+    if locker.locked == Some(false) {
         return Err("the lock was refused".into());
     }
     println!("locked");

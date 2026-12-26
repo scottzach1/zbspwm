@@ -54,7 +54,8 @@ grep -q "already running" "$dir/second" || fail "a second zwm failed for another
 [[ -S $BSPWM_SOCKET ]] || fail "a second zwm removed the socket"
 
 for count in 1 2 3; do
-	foot sh -c "stty size >$dir/size-$count; exec sleep 60" 2>/dev/null &
+	# Each notes what is typed into it.
+	foot --app-id "w$count" sh -c "while read -r line; do echo \"\$line\" >>$dir/w$count; done" 2>/dev/null &
 	eventually "window $count was not added" windows "$count"
 done
 wtype -M alt -k Return -m alt
@@ -79,25 +80,40 @@ wtype -M alt -k Return -m alt
 eventually "the hotkey did not come back after unlocking" windows 5
 
 refused node -f nonsense || fail "a wrong command was accepted"
-bspc node -f west
-bspc node -s east
-
-# Two opposite corners of every window's border have to be where the tree says.
-bspc config focused_border_color "#ff0000"
+# Two opposite corners of every window's border have to be where the tree says,
+# and only the focused window is green.
+bspc config focused_border_color "#00ff00"
 bspc config normal_border_color "#ff0000"
+tree() { bspc query -T -d | jq 'del(.. | .title?)'; }
 in_place() {
-	local gap=$1 corner corners
-	corners=$(bspc query -T -d | jq -r --argjson gap "$gap" '.. | select(.client? != null)
-		| .rectangle | "\(.x),\(.y)", "\(.x + .width - $gap - 1),\(.y + .height - $gap - 1)"')
+	local gap=$1 corner color corners
+	corners=$(tree | jq -r --argjson gap "$gap" '.focusedNodeId as $f
+		| .. | select(.client? != null) | (if .id == $f then "00ff00" else "ff0000" end) as $c
+		| .rectangle | "\(.x),\(.y) \($c)", "\(.x + .width - $gap - 1),\(.y + .height - $gap - 1) \($c)"')
 	[[ $(wc -l <<<"$corners") == 10 ]] || return 1
-	while read -r corner; do
-		[[ $(grim -t ppm -g "$corner 1x1" - | tail -c 3 | od -An -tx1) == " ff 00 00" ]] || return 1
+	while read -r corner color; do
+		[[ $(grim -t ppm -g "$corner 1x1" - | tail -c 3 | od -An -tx1 | tr -d ' ') == "$color" ]] || return 1
 	done <<<"$corners"
 }
+class() { tree | jq -r '.focusedNodeId as $f | .. | select(.client? != null and .id == $f).client.className'; }
+# Types a word and checks that only the focused window gets it.
+keyboard() {
+	wtype "$1" -k Return
+	eventually "the keyboard is not on $(class)" grep -qx "$1" "$dir/$(class)"
+	[[ $(grep -lx "$1" "$dir"/w[123] | wc -l) == 1 ]] || fail "several windows got the keyboard"
+}
 eventually "windows are not where the tree says" in_place 6
+bspc node -f west
+[[ $(class) == w* ]] || fail "the focus is on $(class)"
+eventually "the borders do not show the focus" in_place 6
+keyboard first
+before=$(tree)
+bspc node -s east
+[[ $(tree) != "$before" ]] || fail "the swap did nothing"
+eventually "the swap is not on screen" in_place 6
+keyboard second
 
 # A new zwm has to find the same tree, focus and settings.
-tree() { bspc query -T -d | jq 'del(.. | .title?)'; }
 same_tree() { [[ $(tree) == "$before" ]]; }
 bspc config window_gap 20
 bspc node -f west
@@ -139,8 +155,10 @@ for count in 5 4 3 2 1 0; do
 	bspc node -c
 	eventually "a window did not close" windows "$count"
 done
+[[ $(tree | jq .root) == null ]] || fail "the tree is not empty"
 bspc quit
-eventually "river did not exit" refused query -N
+gone() { ! kill -0 "$river"; }
+eventually "river did not exit" gone
 eventually "the saved layout was not deleted" test ! -e "${BSPWM_SOCKET%.sock}.json"
 if grep -iE 'panic|protocol error|invalid' "$dir/log"; then fail "errors in the log"; fi
 echo "headless: ok"
