@@ -70,8 +70,11 @@ week, without missing anything.
   `rectangle`, `center`, `follow`, `focus` and the flags. As in bspwm, anything
   else has no effect, which here includes `monitor`, `layer`, `border`, `manage`
   and `honor_size_hints`.
-- Rules survive a restart of zbspwm. There can be 500, with 500 bytes each,
-  and a longer one is an error. bspwm cuts it.
+- Rules survive a restart of zbspwm, unless there is a `bspwmrc` to add them
+  again. There can be 500, with 500 bytes each, and a longer one is an
+  error. bspwm cuts it.
+- The start script is `~/.config/zbspwm/bspwmrc`. It gets `0` at first, `3` after
+  `bspc wm -r` and `1` after a crash, as from bspwm.
 - `bspc rule -r foot` removes the rule that `bspc rule -a foot …` added. bspwm
   needs `foot:*:*`.
 - A window that would float but opens fullscreen stays fullscreen. bspwm lets it

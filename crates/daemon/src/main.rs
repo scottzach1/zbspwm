@@ -7,7 +7,6 @@ mod socket;
 mod spawn;
 
 use std::error::Error;
-use std::ffi::OsString;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -46,22 +45,33 @@ fn save(river: &mut River, saved: &mut Saved) {
     }
 }
 
-/// The file given with `--sxhkdrc`, or nothing for the usual one.
-fn arguments() -> Result<Option<PathBuf>, String> {
-    let args: Vec<_> = std::env::args_os().skip(1).collect();
-    match args.as_slice() {
-        [] => Ok(None),
-        [option, file] if option == "--sxhkdrc" => Ok(Some(file.into())),
-        _ => Err("usage: zbspwm [--sxhkdrc FILE]".into()),
-    }
+/// The user's files.
+#[derive(Default)]
+struct Files {
+    bspwmrc: Option<PathBuf>,
+    sxhkdrc: Option<PathBuf>,
 }
 
-/// Where sxhkd looks for its config.
-fn usual_sxhkdrc(variable: impl Fn(&str) -> Option<OsString>) -> PathBuf {
-    let set = |name| variable(name).filter(|value| !value.is_empty());
+/// The files given as arguments, or nothing for the usual ones.
+fn arguments() -> Result<Files, String> {
+    let mut files = Files::default();
+    let mut args = std::env::args_os().skip(1);
+    while let Some(option) = args.next() {
+        let file = match option.to_str() {
+            Some("-c") => &mut files.bspwmrc,
+            Some("--sxhkdrc") => &mut files.sxhkdrc,
+            _ => return Err("usage: zbspwm [-c BSPWMRC] [--sxhkdrc FILE]".into()),
+        };
+        *file = Some(args.next().ok_or("zbspwm: a file is missing")?.into());
+    }
+    Ok(files)
+}
+
+/// Where the user keeps settings, as for bspwm and sxhkd.
+fn config_home() -> PathBuf {
+    let set = |name| std::env::var_os(name).filter(|value| !value.is_empty());
     let home = || PathBuf::from(set("HOME").unwrap_or_default()).join(".config");
-    let config = set("XDG_CONFIG_HOME").map_or_else(home, PathBuf::from);
-    config.join("sxhkd/sxhkdrc")
+    set("XDG_CONFIG_HOME").map_or_else(home, PathBuf::from)
 }
 
 /// Reads a file like sxhkd, which does not mind bytes that are not text. Refuses
@@ -99,12 +109,22 @@ fn hotkeys(file: &Path) -> Hotkeys {
 /// locked.
 fn run() -> Result<bool, Box<dyn Error>> {
     let variable = |name: &str| std::env::var_os(name);
-    let sxhkdrc = arguments()?.unwrap_or_else(|| usual_sxhkdrc(variable));
+    let files = arguments()?;
+    let usual = |file: &str| config_home().join(file);
+    let sxhkdrc = files.sxhkdrc.unwrap_or_else(|| usual("sxhkd/sxhkdrc"));
+    // Not bspwm's own, which may start programs for X11.
+    let mut bspwmrc = Some(files.bspwmrc.unwrap_or_else(|| usual("zbspwm/bspwmrc")));
     let display = variable("WAYLAND_DISPLAY").unwrap_or_default();
     let path = socket::path(variable("XDG_RUNTIME_DIR").as_deref(), Some(&display))?;
     let mut saved = Saved::new(path.with_extension("json"), &path.with_file_name(&display))?;
     let earlier = saved.load();
     let maybe_locked = spawn::was_locked().unwrap_or(earlier.is_some());
+    // As bspwm tells its start script.
+    let run_level = match (spawn::was_locked(), &earlier) {
+        (Some(_), _) => "3",
+        (None, Some(_)) => "1",
+        (None, None) => "0",
+    };
     let connection = Connection::connect_to_env()?;
     let mut queue = connection.new_event_queue();
     let mut river = River::new(
@@ -130,7 +150,14 @@ fn run() -> Result<bool, Box<dyn Error>> {
                 save(&mut river, &mut saved);
                 return Ok(river.is_locked());
             }
-            Status::Running if socket.is_none() => socket = Some(Socket::bind(path.clone())?),
+            Status::Running if socket.is_none() => {
+                socket = Some(Socket::bind(path.clone())?);
+                if let Some(script) = bspwmrc.take().filter(|script| script.exists()) {
+                    // It adds the saved ones again.
+                    let _ = river.command(&["rule", "-r", "*:*:*"]);
+                    spawn::start(&script, run_level, &path);
+                }
+            }
             Status::Running | Status::Stopping => {}
         }
         if river.is_quitting() {

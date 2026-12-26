@@ -42,6 +42,11 @@ falls back to `Alt+Return` for `$TERMINAL` (default `foot`) if you don't have
 one. Inside the nested session, `bspc` talks to zbspwm instead of your host
 window manager.
 
+Once running, zbspwm runs `~/.config/zbspwm/bspwmrc`, if there is one and it's
+executable. It works like bspwm's, and so does `-c FILE`. Your existing
+`~/.config/bspwm/bspwmrc` is left alone, since it probably starts X11 programs.
+Copy the `bspc` lines you want to keep.
+
 ## Licence
 
 BSD-2-Clause, the same as bspwm. Parts of zbspwm are ported from

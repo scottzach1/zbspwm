@@ -8,13 +8,24 @@ use std::process::{Command, Stdio};
 use rustix::process::{WaitOptions, wait};
 
 /// Runs a command from `sxhkdrc` in the shell that sxhkd would use.
-#[allow(clippy::zombie_processes, reason = "reap() collects them")]
 pub fn run(command: &str, socket: &Path) {
     let variable = |name| std::env::var_os(name).filter(|value| !value.is_empty());
     let shell = variable("SXHKD_SHELL").or_else(|| variable("SHELL"));
-    let child = Command::new(shell.unwrap_or_else(|| "/bin/sh".into()))
-        .arg("-c")
-        .arg(command)
+    let mut shell = Command::new(shell.unwrap_or_else(|| "/bin/sh".into()));
+    shell.arg("-c").arg(command);
+    detach(shell, socket, command);
+}
+
+/// Runs the user's start script, which has to be executable as in bspwm.
+pub fn start(script: &Path, run_level: &str, socket: &Path) {
+    let mut command = Command::new(script);
+    command.arg(run_level);
+    detach(command, socket, &script.to_string_lossy());
+}
+
+#[allow(clippy::zombie_processes, reason = "reap() collects them")]
+fn detach(mut command: Command, socket: &Path, name: &str) {
+    let child = command
         // A signal to zbspwm's group, such as Ctrl+C in a terminal, is not for it.
         .process_group(0)
         .env("BSPWM_SOCKET", socket)
@@ -22,7 +33,7 @@ pub fn run(command: &str, socket: &Path) {
         .stdin(Stdio::null())
         .spawn();
     if let Err(error) = child {
-        eprintln!("zbspwm: cannot run '{command}': {error}");
+        eprintln!("zbspwm: cannot run '{name}': {error}");
     }
 }
 

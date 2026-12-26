@@ -49,7 +49,15 @@ echo "\$\$" >"$dir/pid"
 exec "$zbspwm"
 INIT
 chmod +x "$dir/init"
-mkdir -p "$dir/config/sxhkd" "$dir/config/foot"
+mkdir -p "$dir/config/sxhkd" "$dir/config/foot" "$dir/config/zbspwm"
+cat >"$dir/config/zbspwm/bspwmrc" <<BSPWMRC
+#!/bin/sh
+bspc rule -a from-bspwmrc state=floating
+bspc config split_ratio 0.51
+bspc config split_ratio 0.5
+echo "\$1" >>"$dir/levels"
+BSPWMRC
+chmod +x "$dir/config/zbspwm/bspwmrc"
 printf '[key-bindings]\nfullscreen=F11\n' >"$dir/config/foot/foot.ini"
 cat >"$dir/config/sxhkd/sxhkdrc" <<SXHKDRC
 alt + Return
@@ -340,7 +348,7 @@ windows "$count" || fail "hiding a window closed one"
 # Rules, with a hidden window that is on whichever desktop is shown. The windows
 # that follow have wishes instead.
 bspc rule -a dropdown sticky=on state=floating hidden=on
-[[ $(bspc rule -l) == "dropdown:*:* => sticky=on state=floating hidden=on" ]] || fail "the rule is not listed"
+[[ $(bspc rule -l | tail -n 1) == "dropdown:*:* => sticky=on state=floating hidden=on" ]] || fail "the rule is not listed"
 before=$(tree | jq .focusedNodeId)
 foot --app-id dropdown 2>/dev/null &
 eventually "the dropdown window did not open" windows $((count + 1))
@@ -372,6 +380,10 @@ floating=$(focused_window | jq .client)
 bspc desktop -f I
 eventually "the third desktop is still on screen" in_place 6
 
+# The start script learns what kind of start it is, and its rules are not doubled.
+levels() { [[ $(tr '\n' ' ' <"$dir/levels") == "$1" && $(bspc rule -l) == "from-bspwmrc:*:* => state=floating" ]]; }
+# The tests above restarted it twice.
+levels "0 3 3 " || fail "bspwmrc did not run at each start"
 # A new zbspwm has to find the same tree, focus and settings.
 same_tree() { [[ $(tree) == "$before" ]]; }
 bspc config window_gap 20
@@ -392,6 +404,7 @@ wait "$restart" || fail "the restart was refused"
 if wait "$late"; then fail "a command was accepted and lost by the restart"; fi
 eventually "zbspwm did not restart" replaced
 eventually "the layout did not survive a restart" same_tree
+eventually "bspwmrc did not run after a restart" levels "0 3 3 3 "
 wtype -M alt -k Return -m alt
 eventually "the hotkey did not survive a restart" windows 6
 bspc node -c
@@ -402,6 +415,7 @@ kill -9 "$(cat "$dir/pid")"
 "$zbspwm" 2>>"$dir/log" &
 eventually "zbspwm did not start after a crash" replaced
 eventually "the layout did not survive a crash" same_tree
+eventually "bspwmrc did not run after a crash" levels "0 3 3 3 1 "
 eventually "the restored windows are not where the tree says" in_place 20
 
 # River does not say whether it locked meanwhile, so hotkeys wait for a click.
