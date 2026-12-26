@@ -70,6 +70,8 @@ eventually "the session did not lock" grep -q locked "$dir/lock"
 wtype -M alt -k Return -m alt
 sleep 0.5
 windows 4 || fail "the hotkey works on the lock screen"
+# Even when the layout could not be saved. The windows come back in another order.
+rm "${BSPWM_SOCKET%.sock}.json"
 old=$(socket_id)
 bspc wm -r
 eventually "zwm did not restart" replaced
