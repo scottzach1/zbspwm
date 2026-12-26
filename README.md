@@ -9,7 +9,8 @@ window tree, layout, focus and commands.
 
 **Status:** early prototype. Not ready for daily use.
 
-See [scope](docs/scope.md) and [architecture](docs/architecture.md).
+See [scope](docs/scope.md), [architecture](docs/architecture.md) and
+[security](docs/security.md).
 
 ## Licence
 
