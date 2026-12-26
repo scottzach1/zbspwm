@@ -154,8 +154,9 @@ struct Seat {
     layer_focus: LayerFocus,
     /// What was last given the keyboard.
     focused: Option<NodeId>,
-    /// The user clicked a window, which takes the keyboard back from a bar.
-    clicked: bool,
+    /// The user chose a window, which takes the keyboard back from a bar even if
+    /// that window already had the focus.
+    chosen: bool,
     keys: Option<RiverXkbBindingsSeatV1>,
     /// Each with whether it is enabled.
     bindings: BTreeMap<Key, (RiverXkbBindingV1, bool)>,
@@ -276,7 +277,11 @@ impl River {
                 | Command::Subscribe(_)
                 | Command::Rule(RuleAction::List)
         );
+        let chooses = command.chooses_focus();
         let result = self.state.apply(command);
+        if chooses && result.is_ok() {
+            self.seats.iter_mut().for_each(|seat| seat.chosen = true);
+        }
         let Some(manager) = &self.manager else {
             return result.map(|outcome| Answer::Text(outcome.reply));
         };
@@ -331,11 +336,11 @@ impl River {
         let Some(manager) = self.manager.clone() else {
             return;
         };
+        self.update_outputs();
         // The first commands should already find the area.
         if self.status == Status::Waiting && !self.is_waiting() {
             self.status = Status::Running;
         }
-        self.update_outputs();
         self.update_windows();
         self.update_seats();
         for node in std::mem::take(&mut self.closing) {
@@ -595,10 +600,10 @@ impl River {
             .iter()
             .find(|w| focused.is_some() && w.node == focused);
         for seat in &mut self.seats {
-            let clicked = std::mem::take(&mut seat.clicked);
+            let chosen = std::mem::take(&mut seat.chosen);
             let is_new = focused.is_some() && seat.focused != focused;
             // A bar or menu keeps it until there is a reason to take it back.
-            if seat.layer_focus == LayerFocus::Shared && !is_new && !clicked {
+            if seat.layer_focus == LayerFocus::Shared && !is_new && !chosen {
                 continue;
             }
             seat.focused = focused;
@@ -749,7 +754,7 @@ impl Dispatch<RiverWindowManagerV1, ()> for River {
                     layers: shell.map(|shell| shell.get_seat(&id, queue, id.clone())),
                     layer_focus: LayerFocus::None,
                     focused: None,
-                    clicked: false,
+                    chosen: false,
                     proxy: id,
                     keys: None,
                     bindings: BTreeMap::new(),
@@ -877,7 +882,7 @@ impl Dispatch<RiverSeatV1, ()> for River {
                     river.state.focus(node);
                 }
                 if let Some(seat) = river.seats.iter_mut().find(|s| s.proxy == *proxy) {
-                    seat.clicked = true;
+                    seat.chosen = true;
                 }
             }
             _ => {}

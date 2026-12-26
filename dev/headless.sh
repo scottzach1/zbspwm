@@ -397,7 +397,6 @@ typed 2 || fail "the bar and a window got the same keys"
 old=$(socket_id)
 bspc wm -r
 eventually "zbspwm did not restart" replaced
-# River gives the area before the windows are laid out.
 padding 30 || fail "the bar has no space after a restart"
 eventually "windows are below the bar after a restart" in_place 6
 exec {bar_input}>&-
@@ -406,6 +405,11 @@ eventually "the windows did not take the space of the bar" in_place 6
 open_bar shared
 wtype -s 100 x
 eventually "the bar did not get the keyboard again" typed 1
+bspc node -f focused
+keyboard same-window
+exec {bar_input}>&-
+eventually "the bar did not close" padding 0
+open_bar shared
 # A click counts even on the window that would have the focus.
 read -r x y < <(focused_window | jq -r '"\(.rectangle.x + 40) \(.rectangle.y + 40)"')
 target/debug/examples/click "$x" "$y" 1280 720
@@ -471,8 +475,11 @@ crash() {
 	(cd "$dir" && echo "$BASHPID" >pid && exec "$zbspwm" "$@" 2>>"$dir/log") &
 	eventually "zbspwm did not start after a crash" replaced
 }
-crash
+# River tells the free area just after the monitor. Nothing is laid out before.
+WAYLAND_DEBUG=client crash
+first() { grep -anm 1 "$1" "$dir/log" | cut -d: -f1; }
 eventually "the layout did not survive a crash" same_tree
+[[ $(first non_exclusive_area) -lt $(first propose_dimensions) ]] || fail "the layout did not wait for the free area"
 eventually "bspwmrc did not run after a crash" levels "0 3 3 3 3 1 "
 eventually "the restored windows are not where the tree says" in_place 20
 

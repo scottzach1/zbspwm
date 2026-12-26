@@ -640,6 +640,21 @@ fn config(rest: &[&str]) -> Result<Command, String> {
 }
 
 impl Command {
+    /// Whether it asks for the focus somewhere, even if it is already there.
+    pub fn chooses_focus(&self) -> bool {
+        match self {
+            Self::Node { actions, .. } => {
+                let mut actions = actions.iter();
+                actions.any(|action| matches!(action, NodeAction::Focus(_)))
+            }
+            Self::Desktop { actions, .. } => {
+                let mut actions = actions.iter();
+                actions.any(|action| matches!(action, DesktopAction::Focus(_)))
+            }
+            _ => false,
+        }
+    }
+
     /// Parses the arguments that follow `bspc`.
     pub fn parse(args: &[&str]) -> Result<Self, String> {
         match args {

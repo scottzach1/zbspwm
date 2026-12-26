@@ -117,6 +117,8 @@ week, without missing anything.
   it differs from the last one, and a reader that is slow skips to the newest.
 - Bars reserve space by themselves, which shows as the `padding` of the monitor.
   `top_padding` and the other three do not exist.
+- A bar that shares the keyboard loses it to the focused window when zbspwm
+  restarts, because river does not tell the new one about it.
 - `bspc subscribe` ends when zbspwm restarts, so a bar has to run it again.
   bspwm keeps the connection.
 - `query -N -d last` lists every node of that desktop. bspwm lists only the one
