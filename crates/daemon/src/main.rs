@@ -139,6 +139,9 @@ fn run() -> Result<bool, Box<dyn Error>> {
             save(&mut river, &mut saved);
         }
         spawn::reap();
+        if let Some(socket) = &mut socket {
+            socket.report(|| river.report());
+        }
         // River may be too busy to take everything at once.
         let unsent = would_block(queue.flush())?;
         let Some(events) = queue.prepare_read() else {

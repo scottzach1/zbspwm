@@ -160,6 +160,9 @@ fn rejects_bad_commands() {
         "query -T -n .window",
         "query -N -n .nonsense",
         "config -d a:b window_gap",
+        "subscribe -c",
+        "subscribe -c 0",
+        "subscribe all",
         "desktop",
         "desktop -f a:b",
         "desktop -f next.nonsense",
@@ -482,6 +485,29 @@ fn the_newest_desktop_can_be_one_that_was_just_emptied() {
     assert_eq!(run(&mut state, newest).unwrap(), "II\n");
     run(&mut state, "node -d II --follow -d I --follow").unwrap();
     assert_eq!(run(&mut state, newest).unwrap(), "I\n");
+}
+
+#[test]
+fn reports_desktops_for_bars() {
+    let (mut state, ids) = state(2);
+    run(&mut state, "monitor -d I II III").unwrap();
+    assert_eq!(state.report(), "WMMONITOR:OI:fII:fIII:LT:TT:G\n");
+    run(&mut state, "node -g locked -g private -g marked").unwrap();
+    assert_eq!(state.report(), "WMMONITOR:OI:fII:fIII:LT:TT:GPLM\n");
+    run(&mut state, "node @/ -f").unwrap();
+    assert_eq!(state.report(), "WMMONITOR:OI:fII:fIII:LT:T@:G\n");
+    run(&mut state, "desktop -f III").unwrap();
+    assert_eq!(state.report(), "WMMONITOR:oI:fII:FIII:LT\n");
+    for (command, count) in [
+        ("subscribe", None),
+        ("subscribe report", None),
+        ("subscribe -c 2 report", Some(2)),
+    ] {
+        let args: Vec<_> = command.split(' ').collect();
+        let outcome = state.apply(Command::parse(&args).unwrap()).unwrap();
+        assert_eq!(outcome.effect, Some(Effect::Report(count)));
+    }
+    assert_eq!(state.tree().leaves(state.desktops()[0].id), ids);
 }
 
 #[test]

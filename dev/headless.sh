@@ -214,6 +214,11 @@ black() {
 on() { [[ $(bspc query -D -d --names) == "$1" ]]; }
 bspc monitor -d I II III
 [[ $(bspc query -D --names | tr '\n' ' ') == "I II III " ]] || fail "the desktops have the wrong names"
+# What a bar reads. It ends by itself after the fifth report.
+bspc subscribe report -c 5 >"$dir/reports" &
+bar=$!
+reports() { [[ $(cut -d: -f2-5 "$dir/reports" | tr '\n' ' ') == "$1" ]]; }
+eventually "there was no first report" reports "OI:fII:fIII:LT "
 before=$(tree)
 bspc desktop -f ^2
 eventually "the windows of the first desktop are still on screen" black
@@ -240,6 +245,10 @@ bspc node -d I --follow
 eventually "the window did not come back" in_place 6
 # This one has to stay hidden through the restart and the crash below.
 bspc desktop -f III
+# Not all bspc commands change it.
+all="OI:fII:fIII:LT oI:FII:fIII:LT OI:fII:fIII:LT oI:OII:fIII:LT OI:fII:fIII:LT "
+eventually "the bar has the wrong reports" reports "$all"
+wait "$bar" || fail "the bar did not end well"
 foot 2>/dev/null &
 eventually "the window was not added to the third desktop" windows 1
 bspc desktop -f I

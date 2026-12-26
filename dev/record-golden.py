@@ -314,6 +314,8 @@ class Session:
         if any(d["root"] and not d["focusedNodeId"] for d in desktops):
             # A focused split was dissolved from outside. zbspwm focuses a window.
             raise Stop
+        # Without the name of the monitor.
+        entry["report"] = self.bspc("subscribe", "-c", "1")[1].partition(":")[2]
         entry["desktops"] = [{
             "name": d["name"],
             "gap": d["windowGap"],

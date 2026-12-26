@@ -87,6 +87,10 @@ week, without missing anything.
   where nothing uses them.
 - Desktops have no layout yet (`-l`), and there is one monitor, called `MONITOR`.
   So `bspc desktop -m` and most `bspc monitor` options are unknown.
+- `bspc subscribe` only knows `report`, without `--fifo`. A report is sent when
+  it differs from the last one, and a reader that is slow skips to the newest.
+- `bspc subscribe` ends when zbspwm restarts, so a bar has to run it again.
+  bspwm keeps the connection.
 - `query -N -d last` lists every node of that desktop. bspwm lists only the one
   that had the focus there.
 - Losing one place from the focus history never loses others. A mistake in bspwm

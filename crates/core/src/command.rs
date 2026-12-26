@@ -32,6 +32,8 @@ pub enum Command {
     GetConfig(Option<DesktopSelector>, ConfigName),
     SetConfig(Option<DesktopSelector>, ConfigKey),
     RecordHistory(bool),
+    /// Follow the reports, for so many of them if there is a number.
+    Subscribe(Option<u32>),
     Restart,
     Quit,
 }
@@ -131,6 +133,8 @@ pub enum ConfigName {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Effect {
     Close(Vec<NodeId>),
+    /// Send `State::report` now and when it changes, this many times or forever.
+    Report(Option<u32>),
     Restart,
     Quit,
 }
@@ -253,6 +257,26 @@ impl<'a> Words<'a> {
         }
         follow
     }
+}
+
+fn subscribe(rest: &[&str]) -> Result<Command, String> {
+    let mut words = Words {
+        source: "subscribe",
+        option: "",
+        rest,
+    };
+    let mut count = None;
+    while let Some(word) = words.next() {
+        words.option = word;
+        match word {
+            "report" => {}
+            "-c" | "--count" => {
+                count = Some(words.value(|word| word.parse().ok().filter(|&count| count > 0))?);
+            }
+            _ => return Err(format!("subscribe: Invalid argument: '{word}'.\n")),
+        }
+    }
+    Ok(Command::Subscribe(count))
 }
 
 fn node(rest: &[&str]) -> Result<Command, String> {
@@ -572,6 +596,7 @@ impl Command {
             ["monitor", rest @ ..] => monitor(rest),
             ["query", rest @ ..] => query(rest),
             ["config", rest @ ..] => config(rest),
+            ["subscribe", rest @ ..] => subscribe(rest),
             ["wm", "-h" | "--record-history", value] => {
                 let error = || format!("wm -h: Invalid argument: '{value}'.\n");
                 boolean(value).map(Self::RecordHistory).ok_or_else(error)

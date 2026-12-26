@@ -11,13 +11,30 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use rustix::event::PollFlags;
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
 
 const FAILURE: u8 = 7;
 /// What bspc can send at most.
 const MAX_MESSAGE: usize = 8192;
 const MAX_CLIENTS: usize = 32;
 const PATIENCE: Duration = Duration::from_secs(2);
+/// Apart from the clients, so that bars never keep a command waiting.
+const MAX_SUBSCRIBERS: usize = 32;
+
+/// What a command leads to.
+pub enum Answer {
+    Text(String),
+    /// Reports, this many or until the client leaves.
+    Reports(Option<u32>),
+}
+
+/// A client that gets a report whenever there is a new one.
+struct Subscriber {
+    stream: UnixStream,
+    last: String,
+    unsent: VecDeque<u8>,
+    left: Option<u32>,
+}
 
 struct Client {
     stream: UnixStream,
@@ -30,7 +47,15 @@ struct Client {
 pub struct Socket {
     listener: UnixListener,
     clients: Vec<Client>,
+    subscribers: Vec<Subscriber>,
     path: PathBuf,
+}
+
+/// How far a client has come.
+enum Progress {
+    Waiting,
+    Done,
+    Subscribed(Option<u32>),
 }
 
 /// The socket path for a session. `display` has to be a plain name, because an
@@ -58,6 +83,7 @@ impl Socket {
         Ok(Self {
             listener,
             clients: Vec::new(),
+            subscribers: Vec::new(),
             path,
         })
     }
@@ -75,7 +101,13 @@ impl Socket {
         });
         let listener = self.has_room().then(|| self.listener.as_fd());
         let listener = listener.map(|fd| (fd, PollFlags::IN));
-        listener.into_iter().chain(clients)
+        let subscribers = self.subscribers.iter().map(|subscriber| {
+            let mut flags = PollFlags::empty();
+            flags.set(PollFlags::OUT, !subscriber.unsent.is_empty());
+            // Hangups are reported anyway.
+            (subscriber.stream.as_fd(), flags)
+        });
+        listener.into_iter().chain(clients).chain(subscribers)
     }
 
     /// Others wait in the kernel's queue until there is.
@@ -89,9 +121,9 @@ impl Socket {
     }
 
     /// Answers every client that has sent a whole message.
-    pub fn serve(&mut self, mut run: impl FnMut(&[&str]) -> Result<String, String>) {
+    pub fn serve(&mut self, mut run: impl FnMut(&[&str]) -> Result<Answer, String>) {
         // First, to make room for new ones.
-        self.clients.retain_mut(|client| client.advance(&mut run));
+        self.advance(&mut run);
         while self.has_room()
             && let Ok((stream, _)) = self.listener.accept()
         {
@@ -104,23 +136,83 @@ impl Socket {
                 });
             }
         }
-        self.clients.retain_mut(|client| client.advance(&mut run));
+        self.advance(&mut run);
+    }
+
+    fn advance(&mut self, run: &mut impl FnMut(&[&str]) -> Result<Answer, String>) {
+        for mut client in std::mem::take(&mut self.clients) {
+            match client.advance(run) {
+                Progress::Waiting => self.clients.push(client),
+                Progress::Done => {}
+                Progress::Subscribed(left) if self.subscribers.len() < MAX_SUBSCRIBERS => {
+                    self.subscribers.push(Subscriber {
+                        stream: client.stream,
+                        last: String::new(),
+                        unsent: VecDeque::new(),
+                        left,
+                    });
+                }
+                Progress::Subscribed(_) => {
+                    client.reply = Some(failure("There are too many subscribers.\n").into());
+                    self.clients.push(client);
+                }
+            }
+        }
+    }
+
+    /// Sends the newest report to every subscriber that does not have it yet.
+    pub fn report(&mut self, report: impl FnOnce() -> String) {
+        if !self.subscribers.is_empty() {
+            let report = report();
+            self.subscribers.retain_mut(|s| s.advance(&report));
+        }
+    }
+}
+
+impl Subscriber {
+    /// Returns false when the subscriber has all it wanted, or is gone. One that
+    /// is slow misses the reports in between, so nothing piles up.
+    fn advance(&mut self, report: &str) -> bool {
+        let mut fds = [PollFd::new(&self.stream, PollFlags::empty())];
+        let is_gone = PollFlags::HUP | PollFlags::ERR;
+        if poll(&mut fds, Some(&Timespec::default())).is_ok()
+            && fds[0].revents().intersects(is_gone)
+        {
+            return false;
+        }
+        loop {
+            match send(&mut self.stream, &mut self.unsent) {
+                Err(error) => return error.kind() == ErrorKind::WouldBlock,
+                Ok(()) if self.left == Some(0) => return false,
+                Ok(()) if self.last == report => return true,
+                Ok(()) => {
+                    self.last = report.into();
+                    self.unsent = report.as_bytes().to_vec().into();
+                    self.left = self.left.map(|left| left - 1);
+                }
+            }
+        }
     }
 }
 
 impl Client {
-    /// Goes on reading or replying. Returns false when the client is done or late.
-    fn advance(&mut self, run: &mut impl FnMut(&[&str]) -> Result<String, String>) -> bool {
+    /// Goes on reading or replying. The client is also done when it is late.
+    fn advance(&mut self, run: &mut impl FnMut(&[&str]) -> Result<Answer, String>) -> Progress {
         if self.reply.is_none() {
             let open = self.read();
             if self.message.len() > MAX_MESSAGE {
-                return false;
+                return Progress::Done;
             }
             if self.message.last() == Some(&0) {
-                self.reply = Some(answer(&self.message, run).into());
+                let reply = match answer(&self.message, run) {
+                    Ok(Answer::Text(reply)) => reply.into_bytes(),
+                    Ok(Answer::Reports(count)) => return Progress::Subscribed(count),
+                    Err(reply) => failure(&reply),
+                };
+                self.reply = Some(reply.into());
                 self.deadline = Instant::now() + PATIENCE;
             } else if !open {
-                return false;
+                return Progress::Done;
             }
         }
         let sent = self.reply.as_mut().is_some_and(|reply| {
@@ -128,7 +220,11 @@ impl Client {
             let result = send(&mut self.stream, reply);
             !matches!(result, Err(error) if error.kind() == ErrorKind::WouldBlock)
         });
-        !sent && Instant::now() < self.deadline
+        if sent || Instant::now() >= self.deadline {
+            Progress::Done
+        } else {
+            Progress::Waiting
+        }
     }
 
     /// Reads what has arrived. Returns false when no more can follow.
@@ -159,20 +255,21 @@ fn send(stream: &mut UnixStream, reply: &mut VecDeque<u8>) -> std::io::Result<()
     Ok(())
 }
 
-fn answer(message: &[u8], run: &mut impl FnMut(&[&str]) -> Result<String, String>) -> Vec<u8> {
-    let text = std::str::from_utf8(message).map_err(|_| "Arguments must be UTF-8.\n".to_owned());
-    let result = text.and_then(|text| {
-        let args: Vec<_> = text
-            .strip_suffix('\0')
-            .unwrap_or(text)
-            .split('\0')
-            .collect();
-        run(&args)
-    });
-    match result {
-        Ok(reply) => reply.into_bytes(),
-        Err(reply) => [&[FAILURE], reply.as_bytes()].concat(),
-    }
+fn answer(
+    message: &[u8],
+    run: &mut impl FnMut(&[&str]) -> Result<Answer, String>,
+) -> Result<Answer, String> {
+    let text = std::str::from_utf8(message).map_err(|_| "Arguments must be UTF-8.\n")?;
+    let args: Vec<_> = text
+        .strip_suffix('\0')
+        .unwrap_or(text)
+        .split('\0')
+        .collect();
+    run(&args)
+}
+
+fn failure(reply: &str) -> Vec<u8> {
+    [&[FAILURE], reply.as_bytes()].concat()
 }
 
 impl Drop for Socket {
@@ -185,10 +282,12 @@ impl Drop for Socket {
 mod tests {
     use super::*;
 
-    fn echo(args: &[&str]) -> Result<String, String> {
+    fn echo(args: &[&str]) -> Result<Answer, String> {
         match args {
             ["fail"] => Err("no\n".into()),
-            _ => Ok(args.join("|")),
+            ["subscribe"] => Ok(Answer::Reports(None)),
+            ["subscribe", count] => Ok(Answer::Reports(count.parse().ok())),
+            _ => Ok(Answer::Text(args.join("|"))),
         }
     }
 
@@ -242,7 +341,7 @@ mod tests {
         let mut socket = temporary("long");
         let mut client = UnixStream::connect(&socket.path).unwrap();
         client.write_all(b"long\0").unwrap();
-        let mut run = |_: &[&str]| Ok("x".repeat(1 << 20));
+        let mut run = |_: &[&str]| Ok(Answer::Text("x".repeat(1 << 20)));
         socket.serve(&mut run);
         assert_eq!(socket.fds().last().unwrap().1, PollFlags::OUT);
         let reader = std::thread::spawn(move || {
@@ -254,6 +353,80 @@ mod tests {
             socket.serve(&mut run);
         }
         assert_eq!(reader.join().unwrap(), 1 << 20);
+    }
+
+    fn subscribe(socket: &mut Socket, message: &[u8]) -> UnixStream {
+        let mut client = UnixStream::connect(&socket.path).unwrap();
+        client.write_all(message).unwrap();
+        client.set_nonblocking(true).unwrap();
+        socket.serve(echo);
+        client
+    }
+
+    /// What has arrived, and "(end)" if the connection was closed.
+    fn received(client: &mut UnixStream) -> String {
+        let mut text = Vec::new();
+        let end = client.read_to_end(&mut text).map_or("", |_| "(end)");
+        String::from_utf8(text).unwrap() + end
+    }
+
+    #[test]
+    fn reports_changes_to_subscribers() {
+        let mut socket = temporary("report");
+        let mut forever = subscribe(&mut socket, b"subscribe\0");
+        let mut twice = subscribe(&mut socket, b"subscribe\x002\0");
+        assert!(socket.clients.is_empty() && socket.deadline().is_none());
+        for report in ["a\n", "a\n", "b\n", "c\n"] {
+            socket.report(|| report.into());
+        }
+        assert_eq!(received(&mut forever), "a\nb\nc\n");
+        assert_eq!(received(&mut twice), "a\nb\n(end)");
+        assert_eq!(socket.subscribers.len(), 1);
+        // One that only stops sending goes on receiving.
+        forever.shutdown(std::net::Shutdown::Write).unwrap();
+        socket.report(|| "d\n".into());
+        assert_eq!(received(&mut forever), "d\n");
+        drop(forever);
+        socket.report(|| "d\n".into());
+        assert!(socket.subscribers.is_empty());
+        socket.report(|| unreachable!());
+    }
+
+    #[test]
+    fn a_slow_subscriber_gets_the_newest_report() {
+        let mut socket = temporary("slow");
+        let mut slow = subscribe(&mut socket, b"subscribe\0");
+        let report = |i: usize| format!("{i}{}\n", "x".repeat(5000));
+        for i in 0..1000 {
+            socket.report(|| report(i));
+        }
+        assert!(socket.subscribers[0].unsent.len() <= report(999).len());
+        assert_eq!(socket.fds().last().unwrap().1, PollFlags::OUT);
+        let mut text = String::new();
+        while !socket.subscribers[0].unsent.is_empty() || !text.ends_with(&report(999)) {
+            text += &received(&mut slow);
+            socket.report(|| report(999));
+        }
+        assert_eq!(socket.fds().last().unwrap().1, PollFlags::empty());
+        assert!(text.lines().count() < 1000);
+        for line in text.lines() {
+            let number = line.trim_end_matches('x').parse().unwrap();
+            assert_eq!(format!("{line}\n"), report(number));
+        }
+    }
+
+    #[test]
+    fn subscribers_leave_room_for_commands() {
+        let mut socket = temporary("many");
+        let mut subscribers: Vec<_> = (0..=MAX_SUBSCRIBERS)
+            .map(|_| subscribe(&mut socket, b"subscribe\0"))
+            .collect();
+        socket.serve(echo);
+        assert_eq!(socket.subscribers.len(), MAX_SUBSCRIBERS);
+        let last = received(subscribers.last_mut().unwrap());
+        assert_eq!(last, "\x07There are too many subscribers.\n(end)");
+        let mut client = subscribe(&mut socket, b"node\0");
+        assert_eq!(received(&mut client), "node(end)");
     }
 
     #[test]

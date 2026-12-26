@@ -180,6 +180,9 @@ fn matches_bspwm() {
                 let expected = step["desktops"].as_array().unwrap();
                 assert_eq!(state.desktops().len(), expected.len(), "{at}");
                 assert_eq!(json!(position(state, state.shown())), step["shown"], "{at}");
+                let report = state.report();
+                let report = report.split_once(':').unwrap().1;
+                assert_eq!(report, step["report"], "{at}");
                 for (desktop, expected) in state.desktops().iter().zip(expected) {
                     let desktop = describe_desktop(state, desktop);
                     compare(&desktop["root"], &expected["root"], &at, "/");

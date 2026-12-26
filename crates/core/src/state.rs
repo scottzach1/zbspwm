@@ -70,6 +70,9 @@ impl Default for Config {
     }
 }
 
+/// What bspwm calls a monitor without a name.
+const MONITOR: &str = "MONITOR";
+
 /// Where a window goes on screen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Placement {
@@ -854,17 +857,45 @@ impl State {
                 }
                 self.arrange();
             }
+            Command::Subscribe(count) => outcome.effect = Some(Effect::Report(count)),
             Command::Restart => outcome.effect = Some(Effect::Restart),
             Command::Quit => outcome.effect = Some(Effect::Quit),
         }
         Ok(outcome)
     }
 
+    /// One line about the desktops and the focused node, for bars, as from
+    /// `bspc subscribe report`.
+    pub fn report(&self) -> String {
+        let mut report = format!("WM{MONITOR}");
+        for desktop in &self.desktops {
+            let status = match (self.tree.root(desktop.id), desktop.id == self.shown) {
+                (Some(_), true) => 'O',
+                (Some(_), false) => 'o',
+                (None, true) => 'F',
+                (None, false) => 'f',
+            };
+            report += &format!(":{status}{}", desktop.name);
+        }
+        report += ":LT";
+        if let Some(node) = self.focused().and_then(|id| self.tree.get(id)) {
+            let is_window = matches!(node.kind, Kind::Leaf(_));
+            report += if is_window { ":TT:G" } else { ":T@:G" };
+            let flags = [
+                (node.flags.private, 'P'),
+                (node.flags.locked, 'L'),
+                (node.flags.marked, 'M'),
+            ];
+            report.extend(flags.iter().filter(|(set, _)| *set).map(|(_, flag)| flag));
+        }
+        report + "\n"
+    }
+
     /// Everything, in the shape of `bspc query -T -m`.
     fn describe_monitor(&self) -> Value {
         let desktops = self.desktops.iter();
         json!({
-            "name": "MONITOR",
+            "name": MONITOR,
             "windowGap": self.config.window_gap,
             "borderWidth": self.config.border_width,
             "focusedDesktopId": self.shown,

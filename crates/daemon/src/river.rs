@@ -21,6 +21,7 @@ use crate::protocol::window_management::river_window_v1::{
 use crate::protocol::xkb_bindings::river_xkb_binding_v1::{self, RiverXkbBindingV1};
 use crate::protocol::xkb_bindings::river_xkb_bindings_seat_v1::{self, RiverXkbBindingsSeatV1};
 use crate::protocol::xkb_bindings::river_xkb_bindings_v1::RiverXkbBindingsV1;
+use crate::socket::Answer;
 use crate::spawn;
 
 /// The versions in river 0.5.2.
@@ -161,13 +162,18 @@ impl River {
         std::mem::take(&mut self.unsaved).then(|| self.state.to_json())
     }
 
+    /// The line for bars.
+    pub fn report(&self) -> String {
+        self.state.report()
+    }
+
     /// Whether the user ended the session, so nothing should be restored.
     pub fn is_quitting(&self) -> bool {
         self.quitting
     }
 
     /// Runs a `bspc` command.
-    pub fn command(&mut self, args: &[&str]) -> Result<String, String> {
+    pub fn command(&mut self, args: &[&str]) -> Result<Answer, String> {
         // River ignores what comes after a stop, and so would the next zbspwm.
         if self.status != Status::Running {
             return Err("zbspwm is quitting or restarting.\n".into());
@@ -179,10 +185,11 @@ impl River {
                 | Command::QueryNodes(_)
                 | Command::QueryDesktops { .. }
                 | Command::GetConfig(..)
+                | Command::Subscribe(_)
         );
         let result = self.state.apply(command);
         let Some(manager) = &self.manager else {
-            return result.map(|outcome| outcome.reply);
+            return result.map(|outcome| Answer::Text(outcome.reply));
         };
         // The actions before one that failed still count.
         if changes {
@@ -202,9 +209,10 @@ impl River {
                 manager.stop();
                 self.status = Status::Stopping;
             }
+            Some(Effect::Report(count)) => return Ok(Answer::Reports(count)),
             None => {}
         }
-        Ok(outcome.reply)
+        Ok(Answer::Text(outcome.reply))
     }
 
     fn window_mut(&mut self, proxy: &RiverWindowV1) -> Option<&mut ManagedWindow> {
