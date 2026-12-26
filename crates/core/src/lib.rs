@@ -8,7 +8,9 @@ mod selector;
 mod state;
 mod tree;
 
-pub use command::{Command, ConfigKey, ConfigName, Effect, Flag, NodeAction, Outcome, Query};
+pub use command::{
+    Command, ConfigKey, ConfigName, Effect, Flag, NodeAction, Outcome, Query, Target,
+};
 pub use geometry::{Direction, Rect};
 pub use selector::{Filter, Selector};
 pub use state::{Color, Config, Placement, State};

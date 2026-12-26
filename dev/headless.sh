@@ -97,8 +97,12 @@ in_place() {
 		| .. | select(.client? != null) | (if .id == $f then "00ff00" else "ff0000" end) as $c
 		| .rectangle | "\(.x),\(.y) \($c)", "\(.x + .width - $gap - 1),\(.y + .height - $gap - 1) \($c)"')
 	[[ $(wc -l <<<"$corners") == 10 ]] || return 1
+	# One picture, because river starts a manage sequence after each, and that
+	# would hide a missing one. Pixels follow a header of 16 bytes.
+	grim -t ppm "$dir/screen"
 	while read -r corner color; do
-		[[ $(grim -t ppm -g "$corner 1x1" - | tail -c 3 | od -An -tx1 | tr -d ' ') == "$color" ]] || return 1
+		local x=${corner%,*} y=${corner#*,}
+		[[ $(od -An -tx1 -j $((16 + 3 * (y * 1280 + x))) -N 3 "$dir/screen" | tr -d ' ') == "$color" ]] || return 1
 	done <<<"$corners"
 }
 class() { tree | jq -r '.focusedNodeId as $f | .. | select(.client? != null and .id == $f).client.className'; }
@@ -114,6 +118,12 @@ bspc node -f west
 [[ $(class) == w* ]] || fail "the focus is on $(class)"
 eventually "the borders do not show the focus" in_place 6
 keyboard first
+# What worked before a mistake is shown too. Looking repeatedly would fix it.
+sleep 0.5
+refused node @/ -R 90 -f @/1/1/1/1/1 || fail "five windows are not that deep"
+sleep 0.5
+in_place 6 || fail "half of a command is not on screen"
+bspc node @/ -R -90
 before=$(tree)
 bspc node -s east
 [[ $(tree) != "$before" ]] || fail "the swap did nothing"

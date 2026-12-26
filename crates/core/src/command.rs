@@ -15,7 +15,7 @@ pub enum Command {
         target: Option<Selector>,
         actions: Vec<NodeAction>,
     },
-    QueryTree(Query),
+    QueryTree(Target),
     QueryNodes(Query),
     GetConfig(ConfigName),
     SetConfig(ConfigKey),
@@ -25,11 +25,16 @@ pub enum Command {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub enum Query {
+pub struct Query {
+    pub target: Target,
+    pub filter: Option<Filter>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Target {
     Everything,
     Focused,
     Node(Selector),
-    Matching(Filter),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -230,16 +235,17 @@ fn node(rest: &[&str]) -> Result<Command, String> {
                 let selector = selector.map(|word| Selector::parse(&words.context(), word));
                 NodeAction::Focus(selector.transpose()?)
             }
-            "-s" | "--swap" => NodeAction::Swap(words.selector()?),
-            "-n" | "--to-node" => NodeAction::MoveTo(words.selector()?),
-            // It only matters between desktops, of which there is one.
-            "--follow"
-                if matches!(
-                    actions.last(),
-                    Some(NodeAction::Swap(_) | NodeAction::MoveTo(_))
-                ) =>
-            {
-                continue;
+            "-s" | "--swap" | "-n" | "--to-node" => {
+                let selector = words.selector()?;
+                // It only matters between desktops, of which there is one.
+                if words.rest.first() == Some(&"--follow") {
+                    words.next();
+                }
+                if matches!(option, "-s" | "--swap") {
+                    NodeAction::Swap(selector)
+                } else {
+                    NodeAction::MoveTo(selector)
+                }
             }
             "-p" | "--presel-dir" => words.value(|word| {
                 if word == "cancel" {
@@ -307,24 +313,23 @@ fn query(rest: &[&str]) -> Result<Command, String> {
         option: "",
         rest,
     };
-    let (mut tree, mut nodes, mut target) = (false, false, None);
+    let (mut trees, mut nodes, mut target, mut filter) = (0, 0, None, None);
     while let Some(option) = words.next() {
         words.option = option;
         match option {
-            "-T" | "--tree" => tree = true,
-            "-N" | "--nodes" => nodes = true,
-            "-d" | "--desktop" => target = target.or(Some(Query::Everything)),
-            "-n" | "--node" => {
-                target = Some(match words.next_value() {
-                    None => Query::Focused,
-                    Some(word) if word.starts_with('.') => {
-                        let error =
-                            || format!("query {option}: Invalid modifier found in '{word}'.\n");
-                        Query::Matching(Filter::parse_alone(word).ok_or_else(error)?)
-                    }
-                    Some(word) => Query::Node(Selector::parse(&words.context(), word)?),
-                });
-            }
+            "-T" | "--tree" => trees += 1,
+            "-N" | "--nodes" => nodes += 1,
+            "-d" | "--desktop" => target = Some(Target::Everything),
+            "-n" | "--node" => match words.next_value() {
+                None => target = Some(Target::Focused),
+                Some(word) if word.starts_with('.') => {
+                    let error = || format!("query {option}: Invalid modifier found in '{word}'.\n");
+                    filter = Some(Filter::parse_alone(word).ok_or_else(error)?);
+                }
+                Some(word) => {
+                    target = Some(Target::Node(Selector::parse(&words.context(), word)?));
+                }
+            },
             _ => {
                 return Err(format!(
                     "query: Unknown or unsupported option: '{option}'.\n"
@@ -332,12 +337,15 @@ fn query(rest: &[&str]) -> Result<Command, String> {
             }
         }
     }
-    match (tree, nodes, target) {
-        (true, true, _) => Err("query: Multiple commands given.\n".into()),
-        (false, false, _) => Err("query: No commands given.\n".into()),
-        (true, _, None | Some(Query::Matching(_))) => Err("query -T: No options given.\n".into()),
-        (true, _, Some(target)) => Ok(Command::QueryTree(target)),
-        (_, true, target) => Ok(Command::QueryNodes(target.unwrap_or(Query::Everything))),
+    match (trees, nodes, target) {
+        (0, 0, _) => Err("query: No commands given.\n".into()),
+        (1, 0, None) => Err("query -T: No options given.\n".into()),
+        (1, 0, Some(target)) => Ok(Command::QueryTree(target)),
+        (0, 1, target) => Ok(Command::QueryNodes(Query {
+            target: target.unwrap_or(Target::Everything),
+            filter,
+        })),
+        _ => Err("query: Multiple commands given.\n".into()),
     }
 }
 

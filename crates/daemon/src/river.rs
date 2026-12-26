@@ -155,10 +155,16 @@ impl River {
             command,
             Command::QueryTree(_) | Command::QueryNodes(_) | Command::GetConfig(_)
         );
-        let outcome = self.state.apply(command)?;
+        let result = self.state.apply(command);
         let Some(manager) = &self.manager else {
-            return Ok(outcome.reply);
+            return result.map(|outcome| outcome.reply);
         };
+        // The actions before one that failed still count.
+        if changes {
+            self.unsaved = true;
+            manager.manage_dirty();
+        }
+        let outcome = result?;
         match outcome.effect {
             Some(Effect::Close(nodes)) => self.closing.extend(nodes),
             Some(Effect::Quit) => {
@@ -170,13 +176,8 @@ impl River {
             Some(Effect::Restart) => {
                 manager.stop();
                 self.status = Status::Stopping;
-                return Ok(outcome.reply);
             }
             None => {}
-        }
-        if changes {
-            self.unsaved = true;
-            manager.manage_dirty();
         }
         Ok(outcome.reply)
     }

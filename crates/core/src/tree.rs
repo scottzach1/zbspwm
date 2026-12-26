@@ -202,10 +202,12 @@ impl Tree {
             ids.push(id);
             next = self.children(id).map(|(_, second)| second);
         }
-        if let Some(position) = ids.iter().position(|&other| other == id) {
-            ids.rotate_left(position);
-            ids.remove(0);
-        }
+        // An earlier action of the same command may have removed it.
+        let Some(position) = ids.iter().position(|&other| other == id) else {
+            return Vec::new();
+        };
+        ids.rotate_left(position);
+        ids.remove(0);
         ids
     }
 

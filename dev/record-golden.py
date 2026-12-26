@@ -164,7 +164,7 @@ class Session:
 
     def step(self, rng):
         count = len(self.windows)
-        op = rng.choices(["open", "close", "find", "node", "wm", "config"], [20, 9, 25, 60, 2, 8])[0]
+        op = rng.choices(["open", "close", "find", "node", "wm", "config"], [20, 9, 25, 60, 6, 8])[0]
         if count == 0 and op != "config":
             op = "open"
         if count == MOST_WINDOWS and op == "open":

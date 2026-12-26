@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use crate::{
     Axis, Command, ConfigKey, ConfigName, Direction, Effect, Filter, Kind, NodeAction, NodeId,
-    Outcome, Presel, Query, Rect, Tree, Window,
+    Outcome, Presel, Query, Rect, Target, Tree, Window,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -163,7 +163,10 @@ impl State {
         older: bool,
         filter: &Filter,
     ) -> Option<NodeId> {
-        let needle = self.needle.get().filter(|_| self.history_paused);
+        if !self.history_paused {
+            self.needle.set(None);
+        }
+        let needle = self.needle.get();
         let start = needle.and_then(|id| self.history.iter().position(|&other| other == id));
         let start = start.or(self.history.len().checked_sub(1))?;
         let fits = |id: &NodeId| Some(*id) != from && self.matches(*id, from, filter);
@@ -414,6 +417,7 @@ impl State {
         dir: Direction,
         fits: impl Fn(&NodeId) -> bool,
     ) -> Option<NodeId> {
+        self.tree.get(from)?;
         let origin = self.frame(from);
         let age = |id| {
             let mut history = self.history.iter().rev();
@@ -571,16 +575,15 @@ impl State {
 
     fn query(&self, query: &Query) -> Vec<NodeId> {
         let from = self.focus;
-        match query {
-            Query::Everything => self.tree.ids(),
-            Query::Focused => from.into_iter().collect(),
-            Query::Node(selector) => self.select(selector, from).into_iter().collect(),
-            Query::Matching(filter) => {
-                let mut ids = self.tree.ids();
-                ids.retain(|&id| self.matches(id, from, filter));
-                ids
-            }
+        let mut ids = match &query.target {
+            Target::Everything => self.tree.ids(),
+            Target::Focused => from.into_iter().collect(),
+            Target::Node(selector) => self.select(selector, from).into_iter().collect(),
+        };
+        if let Some(filter) = &query.filter {
+            ids.retain(|&id| self.matches(id, from, filter));
         }
+        ids
     }
 
     fn setting(&self, name: ConfigName) -> String {
@@ -620,7 +623,7 @@ impl State {
                 }
                 result?;
             }
-            Command::QueryTree(Query::Everything) => {
+            Command::QueryTree(Target::Everything) => {
                 outcome.reply = format!(
                     "{}\n",
                     json!({
@@ -629,8 +632,9 @@ impl State {
                     })
                 );
             }
-            Command::QueryTree(query) => {
-                let ids = self.query(&query);
+            Command::QueryTree(target) => {
+                let filter = None;
+                let ids = self.query(&Query { target, filter });
                 let id = ids.first().ok_or_else(String::new)?;
                 outcome.reply = format!("{}\n", self.describe(*id));
             }

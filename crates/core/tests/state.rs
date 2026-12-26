@@ -130,6 +130,10 @@ fn rejects_bad_commands() {
         "node -f last.",
         "node -f @/up",
         "node -f 0x",
+        "node -f 0x+1",
+        "node -s west --follow --follow",
+        "query -N -N",
+        "query -T -T -d",
         "node -f west#up",
         "node west",
         "node -s",
@@ -205,12 +209,18 @@ fn queries_only_what_was_asked_for() {
         ("query -N -n .window.!marked", id(ids[0]) + &id(ids[2])),
         ("query -N -n newest.marked.local", id(ids[1])),
         ("query -N -n @/1", id(ids[0])),
+        ("query -N -n @/2/1 -n .marked", id(ids[1])),
+        ("query -N -n .window -n @/1", id(ids[0])),
     ] {
         assert_eq!(run(&mut state, command).unwrap(), reply, "{command}");
     }
     let tree = run(&mut state, "query -T -n older").unwrap();
     assert!(tree.contains("\"marked\":true"), "{tree}");
     assert!(run(&mut state, "query -N -n .locked").is_err());
+    assert!(run(&mut state, "query -N -n @/ -n .window").is_err());
+    assert!(run(&mut state, "query -T -d -n .window").is_ok());
+    let all = run(&mut state, "query -N").unwrap();
+    assert_eq!(run(&mut state, "query -N -n -d").unwrap(), all);
 }
 
 #[test]
@@ -275,6 +285,28 @@ fn walks_through_a_paused_history() {
     run(&mut state, "wm -h on").unwrap();
     run(&mut state, "node -f last").unwrap();
     assert_eq!(state.focused(), Some(ids[3]));
+}
+
+#[test]
+fn a_search_with_history_on_starts_the_walk_again() {
+    let (mut state, ids) = state(4);
+    run(&mut state, "wm -h off").unwrap();
+    run(&mut state, "node -f older").unwrap();
+    run(&mut state, "wm -h on").unwrap();
+    run(&mut state, "query -N -n older").unwrap();
+    run(&mut state, "wm -h off").unwrap();
+    run(&mut state, "node -f older").unwrap();
+    assert_eq!(state.focused(), Some(ids[3]));
+}
+
+#[test]
+fn finds_nothing_from_a_split_that_is_gone() {
+    for selector in ["next", "prev", "west", "@"] {
+        let (mut state, _) = state(3);
+        run(&mut state, "node -f @parent").unwrap();
+        let command = format!("node @first -n @/1 -f {selector}");
+        assert!(run(&mut state, &command).is_err(), "{selector}");
+    }
 }
 
 #[test]

@@ -157,6 +157,8 @@ impl Base {
                     Self::Direction(dir)
                 } else {
                     let id = match text.strip_prefix("0x").or(text.strip_prefix("0X")) {
+                        // A sign would be accepted otherwise.
+                        Some(hex) if hex.starts_with('+') => return None,
                         Some(hex) => u32::from_str_radix(hex, 16),
                         None => text.parse(),
                     };
