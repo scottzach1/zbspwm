@@ -80,6 +80,12 @@ week, without missing anything.
     so that it waits out of sight
   - on first use, with `bspc scratchpad dropdown || foot --app-id dropdown` as the
     hotkey, and a rule without `hidden=on`
+- `bspc config lone_window_max_width 2000` is not in bspwm. The only tiled window
+  on a desktop then gets no wider than that, with its borders, and stays in the
+  middle. It takes its usual place once another one opens, and has the whole
+  width in monocle and fullscreen. The layout ignores the limit, so
+  `query -T` has the whole width as the `rectangle`, while a `node_geometry` event
+  has what is on screen. The default is 0, for no limit.
 - Rules survive a restart of zbspwm, unless there is a `bspwmrc` to add them
   again. There can be 500, with 500 bytes each, and a longer one is an
   error. bspwm cuts it.
@@ -187,8 +193,7 @@ week, without missing anything.
 
 ## Later, if still wanted
 
-Native tabs, and a maximum width for a lone window (M5). Neither may delay M1
-to M4.
+Native tabs, and emphasis for windows when balancing (M5).
 
 ## Decisions
 

@@ -42,7 +42,7 @@ impl fmt::Display for Color {
     }
 }
 
-/// Defaults are bspwm's.
+/// Defaults are bspwm's, or change nothing if it has no such setting.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -55,6 +55,9 @@ pub struct Config {
     pub active_border_color: Color,
     pub borderless_monocle: bool,
     pub gapless_monocle: bool,
+    /// Of the only tiled window on a desktop, with its borders. It is in the middle.
+    /// Zero is no limit.
+    pub lone_window_max_width: i32,
     /// Whether to colour the place that a preselection keeps for the next window.
     pub presel_feedback: bool,
     pub presel_feedback_color: Color,
@@ -88,6 +91,7 @@ impl Default for Config {
             },
             borderless_monocle: false,
             gapless_monocle: false,
+            lone_window_max_width: 0,
             presel_feedback: true,
             presel_feedback_color: Color {
                 r: 0xf4,
@@ -191,7 +195,9 @@ impl Default for State {
 
 impl Config {
     fn is_valid(&self) -> bool {
-        (0..=i32::from(u16::MAX)).contains(&self.border_width)
+        let sizes = 0..=i32::from(u16::MAX);
+        sizes.contains(&self.border_width)
+            && sizes.contains(&self.lone_window_max_width)
             && i16::try_from(self.window_gap).is_ok()
             && self.split_ratio > 0.0
             && self.split_ratio < 1.0
@@ -688,7 +694,7 @@ impl State {
             .or_else(|| biggest(&|id| chosen(id) || !private(id)))
             .unwrap_or(at);
         if !chosen(at) && near_private(at) {
-            let frame = self.frame(at);
+            let frame = self.unlimited_frame(at);
             let dir = if frame.width >= frame.height {
                 Direction::East
             } else {
@@ -920,6 +926,19 @@ impl State {
     /// with the size of the content. That decides between nodes that are nearly
     /// level or equal.
     pub(crate) fn frame(&self, id: NodeId) -> Rect {
+        let mut frame = self.unlimited_frame(id);
+        let most = self.config.lone_window_max_width;
+        if most > 0 && !self.tree.is_vacant(id) && self.is_alone(id) {
+            let width = (most - 2 * self.border(id)).max(1);
+            frame.x += (frame.width - width).max(0) / 2;
+            frame.width = frame.width.min(width);
+        }
+        frame
+    }
+
+    /// Like `frame`, as if `lone_window_max_width` was not set. For decisions about
+    /// the layout, which does not depend on it.
+    fn unlimited_frame(&self, id: NodeId) -> Rect {
         let Some(node) = self.tree.get(id) else {
             return Rect::default();
         };
@@ -949,6 +968,17 @@ impl State {
         }
     }
 
+    /// Whether a tiled window has its desktop for itself. One in monocle layout
+    /// never does, since the others are below it.
+    fn is_alone(&self, id: NodeId) -> bool {
+        let desktop = self.tree.desktop_of(id).map(|id| self.desktop(id));
+        let desktop = desktop.filter(|desktop| desktop.layout == Layout::Tiled);
+        desktop.is_some_and(|desktop| {
+            let mut leaves = self.tree.leaves(desktop.id).into_iter();
+            leaves.all(|other| other == id || self.tree.is_vacant(other))
+        })
+    }
+
     fn border(&self, id: NodeId) -> i32 {
         let shape = self.tree.get(id).map(|node| node.shape).unwrap_or_default();
         let desktop = self.tree.desktop_of(id).map(|id| self.desktop(id));
@@ -962,7 +992,7 @@ impl State {
     }
 
     pub(crate) fn area_of(&self, id: NodeId) -> i64 {
-        let frame = self.frame(id);
+        let frame = self.unlimited_frame(id);
         i64::from(frame.width) * i64::from(frame.height)
     }
 
@@ -1416,6 +1446,7 @@ impl State {
             ConfigName::ActiveBorderColor => config.active_border_color.to_string(),
             ConfigName::BorderlessMonocle => config.borderless_monocle.to_string(),
             ConfigName::GaplessMonocle => config.gapless_monocle.to_string(),
+            ConfigName::LoneWindowMaxWidth => config.lone_window_max_width.to_string(),
             ConfigName::PreselFeedback => config.presel_feedback.to_string(),
             ConfigName::PreselFeedbackColor => config.presel_feedback_color.to_string(),
             ConfigName::FocusFollowsPointer => config.focus_follows_pointer.to_string(),
@@ -1570,6 +1601,7 @@ impl State {
                     ConfigKey::ActiveBorderColor(v) => self.config.active_border_color = v,
                     ConfigKey::BorderlessMonocle(v) => self.config.borderless_monocle = v,
                     ConfigKey::GaplessMonocle(v) => self.config.gapless_monocle = v,
+                    ConfigKey::LoneWindowMaxWidth(v) => self.config.lone_window_max_width = v,
                     ConfigKey::PreselFeedback(v) => self.config.presel_feedback = v,
                     ConfigKey::PreselFeedbackColor(v) => self.config.presel_feedback_color = v,
                     ConfigKey::FocusFollowsPointer(v) => self.config.focus_follows_pointer = v,

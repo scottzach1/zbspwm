@@ -158,6 +158,8 @@ fn rejects_bad_commands() {
         "desktop -l",
         "desktop -l ~tiled",
         "config gapless_monocle maybe",
+        "config lone_window_max_width -1",
+        "config lone_window_max_width 65536",
         "node -g marked=maybe",
         "rule",
         "rule -a",
@@ -1700,4 +1702,73 @@ fn queries_can_start_elsewhere() {
     let last = format!("0x{:08X}\n", ids[2].0);
     let query = format!("query -N {first} -n east");
     assert_eq!(run(&mut state, &query).unwrap(), last);
+}
+
+#[test]
+fn a_lone_window_is_not_too_wide() {
+    let (mut state, ids) = state(1);
+    run(&mut state, "config lone_window_max_width 400").unwrap();
+    assert_eq!(
+        run(&mut state, "config lone_window_max_width").unwrap(),
+        "400\n"
+    );
+    // As far from the left edge as from the right, with borders of 1.
+    let content = |state: &State| state.placement(ids[0]).content;
+    let narrow = Rect::new(401, 57, 398, 586);
+    assert_eq!(content(&state), narrow);
+    // The other window is where it would be without a limit.
+    let other = state.add_window(Window::default());
+    let wide = Rect::new(107, 57, 489, 586);
+    assert_eq!(content(&state), wide);
+    for (command, expected) in [
+        ("node -t floating", narrow),
+        ("node -t tiled", wide),
+        ("node -g hidden=on", narrow),
+        ("desktop -l monocle", Rect::new(107, 57, 986, 586)),
+        ("desktop -l tiled", narrow),
+        (
+            "config lone_window_max_width 986",
+            Rect::new(108, 57, 984, 586),
+        ),
+        (
+            "config lone_window_max_width 5000",
+            Rect::new(107, 57, 986, 586),
+        ),
+        ("config lone_window_max_width 1", Rect::new(599, 57, 1, 586)),
+    ] {
+        run(&mut state, command).unwrap();
+        assert_eq!(content(&state), expected, "{command}");
+    }
+    state.remove_window(other);
+    state.set_fullscreen(ids[0], true);
+    assert_eq!(content(&state), Rect::new(100, 50, 1000, 600));
+    state.set_fullscreen(ids[0], false);
+
+    // Also one that is smaller than its place, and with borders wider than the limit.
+    run(&mut state, "config lone_window_max_width 400").unwrap();
+    state.set_size(ids[0], 900, 300);
+    run(&mut state, "node -t pseudo_tiled").unwrap();
+    assert_eq!(content(&state), Rect::new(401, 200, 398, 300));
+    run(&mut state, "node -t tiled").unwrap();
+    run(&mut state, "config border_width 250").unwrap();
+    assert_eq!(content(&state), Rect::new(599, 306, 1, 88));
+}
+
+#[test]
+fn the_layout_ignores_the_limit_of_a_lone_window() {
+    let (mut state, ids) = state(1);
+    run(&mut state, "monitor -d I II").unwrap();
+    run(&mut state, "config lone_window_max_width 200").unwrap();
+    run(&mut state, "node -g private=on").unwrap();
+    let other = state.add_window(Window::default());
+    let [a, b] = [ids[0], other].map(|id| state.placement(id).content);
+    assert_eq!((a.y, a.height), (b.y, b.height), "side by side");
+    // Alone again, it still counts as the biggest.
+    run(&mut state, "node -d II").unwrap();
+    run(&mut state, "desktop -f II").unwrap();
+    state.add_window(Window::default());
+    assert_eq!(state.placement(ids[0]).content.width, 198);
+    let of = |state: &mut State, command| run(state, command).unwrap();
+    let lone = of(&mut state, "query -N -d I -n .window");
+    assert_eq!(of(&mut state, "query -N -n biggest.window"), lone);
 }

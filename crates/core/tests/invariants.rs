@@ -178,6 +178,7 @@ const OTHERS: &[&str] = &[
     "wm -h off",
     "wm -h on",
     "config window_gap 30",
+    "config lone_window_max_width 500",
     "config focus_follows_pointer true",
     "config presel_feedback false",
     "config -d DESKTOP window_gap 0",

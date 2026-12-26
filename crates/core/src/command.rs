@@ -181,6 +181,7 @@ pub enum ConfigKey {
     ActiveBorderColor(Color),
     BorderlessMonocle(bool),
     GaplessMonocle(bool),
+    LoneWindowMaxWidth(i32),
     PreselFeedback(bool),
     PreselFeedbackColor(Color),
     FocusFollowsPointer(bool),
@@ -199,6 +200,7 @@ pub enum ConfigName {
     ActiveBorderColor,
     BorderlessMonocle,
     GaplessMonocle,
+    LoneWindowMaxWidth,
     PreselFeedback,
     PreselFeedbackColor,
     FocusFollowsPointer,
@@ -759,6 +761,7 @@ fn config(rest: &[&str]) -> Result<Command, String> {
         "active_border_color" => ConfigName::ActiveBorderColor,
         "borderless_monocle" => ConfigName::BorderlessMonocle,
         "gapless_monocle" => ConfigName::GaplessMonocle,
+        "lone_window_max_width" => ConfigName::LoneWindowMaxWidth,
         "presel_feedback" => ConfigName::PreselFeedback,
         "presel_feedback_color" => ConfigName::PreselFeedbackColor,
         "focus_follows_pointer" => ConfigName::FocusFollowsPointer,
@@ -786,6 +789,10 @@ fn config(rest: &[&str]) -> Result<Command, String> {
         ConfigName::ActiveBorderColor => Color::parse(value).map(ConfigKey::ActiveBorderColor),
         ConfigName::BorderlessMonocle => boolean(value).map(ConfigKey::BorderlessMonocle),
         ConfigName::GaplessMonocle => boolean(value).map(ConfigKey::GaplessMonocle),
+        ConfigName::LoneWindowMaxWidth => {
+            let width = value.parse::<u16>().ok();
+            width.map(|width| ConfigKey::LoneWindowMaxWidth(width.into()))
+        }
         ConfigName::PreselFeedback => boolean(value).map(ConfigKey::PreselFeedback),
         ConfigName::PreselFeedbackColor => Color::parse(value).map(ConfigKey::PreselFeedbackColor),
         ConfigName::FocusFollowsPointer => boolean(value).map(ConfigKey::FocusFollowsPointer),
