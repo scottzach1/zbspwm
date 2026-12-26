@@ -839,3 +839,59 @@ fn moving_a_hidden_window_never_takes_the_focus_away() {
     run(&mut state, "node @/1 -f @/ -n @/2/1").unwrap();
     assert!(ids[1..].contains(&state.focused().unwrap()));
 }
+
+#[test]
+fn a_split_loses_the_focus_with_its_last_visible_window() {
+    for command in ["node @/2 -g hidden", "node @/2 -c"] {
+        let (mut state, ids) = state(2);
+        run(&mut state, "monitor -d a b").unwrap();
+        run(&mut state, "node @/ -f").unwrap();
+        run(&mut state, "node @/1 -g hidden").unwrap();
+        assert!(state.tree().window(state.focused().unwrap()).is_none());
+        run(&mut state, command).unwrap();
+        if command.ends_with("-c") {
+            state.remove_window(ids[1]);
+        }
+        assert_eq!(state.focused(), None, "{command}");
+        run(&mut state, "desktop -f b").unwrap();
+        run(&mut state, "desktop -f a").unwrap();
+        assert_eq!(state.shown(), state.desktops()[0].id, "{command}");
+        run(&mut state, "desktop -r").unwrap();
+        assert_eq!(state.focused(), None, "{command}");
+    }
+}
+
+#[test]
+fn fails_when_an_earlier_action_dissolved_the_target() {
+    let (mut state, ids) = state(3);
+    run(&mut state, "monitor -d a b").unwrap();
+    run(&mut state, "node @/1 -d b").unwrap();
+    run(&mut state, "node @/1 -g sticky").unwrap();
+    for action in [
+        "-B",
+        "-E",
+        "-R 90",
+        "-r 0.2",
+        "-y next",
+        "-F vertical",
+        "-C forward",
+    ] {
+        run(&mut state, "node any.sticky -f").unwrap();
+        // The sticky window leaves its split to come along.
+        assert!(run(&mut state, &format!("node @parent -f @b:/ {action}")).is_err());
+        assert_eq!(state.focused(), Some(ids[0]));
+        run(&mut state, "desktop -f a").unwrap();
+    }
+}
+
+#[test]
+fn a_saved_sticky_window_is_on_screen() {
+    let (mut state, _) = state(1);
+    run(&mut state, "monitor -d a b").unwrap();
+    run(&mut state, "node -g sticky -g locked").unwrap();
+    let saved = state.to_json().unwrap();
+    let damaged = saved.replace("\"shown\":1", "\"shown\":2");
+    assert_ne!(damaged, saved);
+    let mut loaded = State::from_json(&damaged).unwrap();
+    run(&mut loaded, "node any.locked -d b --follow").unwrap();
+}

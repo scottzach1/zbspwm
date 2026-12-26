@@ -171,6 +171,14 @@ impl State {
             let is_visible = |id: &NodeId| !state.tree.is_hidden(*id);
             desktop.focus = desktop.focus.filter(is_here).filter(is_visible);
         }
+        let shown = state.tree.on_desktop(state.shown);
+        for desktop in state.tree.desktops().collect::<Vec<_>>() {
+            for id in state.tree.on_desktop(desktop) {
+                if let Some(node) = state.tree.get_mut(id) {
+                    node.flags.sticky &= shown.contains(&id);
+                }
+            }
+        }
         state.repair_stack();
         for id in state.tree.desktops().collect::<Vec<_>>() {
             if state.desktop(id).focus.is_none() && state.choose(id).is_some() {
@@ -307,7 +315,8 @@ impl State {
             })
         };
         let first = || self.tree.leaves(desktop).into_iter().find(visible);
-        self.desktop(desktop).focus.or_else(recent).or_else(first)
+        let focus = self.desktop(desktop).focus.filter(visible);
+        focus.or_else(recent).or_else(first)
     }
 
     fn set_focus(&mut self, desktop: DesktopId, node: Option<NodeId>) {
@@ -674,14 +683,16 @@ impl State {
         if !self.tree.swap(a, b) {
             return false;
         }
+        if on_a != on_b {
+            for id in [a, b] {
+                for id in self.tree.below(id) {
+                    self.forget(id);
+                }
+            }
+        }
         self.arrange();
         if on_a == on_b {
             return true;
-        }
-        for id in [a, b] {
-            for id in self.tree.below(id) {
-                self.forget(id);
-            }
         }
         // bspwm would leave the focus on a hidden window, or nowhere.
         let visible = |id: NodeId| (!self.tree.is_hidden(id)).then_some(id);
@@ -765,6 +776,14 @@ impl State {
             let rect = Rect::new(x + gap, y + gap, width - gap, height - gap);
             let is_monocle = desktop.layout == Layout::Monocle;
             self.tree.layout(desktop.id, rect, is_monocle);
+        }
+        // Unlike in bspwm, a split loses the focus with its last visible window.
+        let is_hidden =
+            |desktop: &&Desktop| desktop.focus.is_some_and(|id| self.tree.is_hidden(id));
+        let hidden = self.desktops.iter().filter(is_hidden);
+        for id in hidden.map(|desktop| desktop.id).collect::<Vec<_>>() {
+            self.desktop_mut(id).focus = None;
+            self.refocus(id, None);
         }
     }
 
@@ -902,6 +921,8 @@ impl State {
             let done = self.focus(find_node(selector)?);
             return done.then_some(false).ok_or_else(String::new);
         }
+        // An earlier action may have dissolved the split.
+        let id = id.filter(|&id| self.tree.get(id).is_some());
         let id = id.ok_or_else(String::new)?;
         match *action {
             NodeAction::Focus(_) => {

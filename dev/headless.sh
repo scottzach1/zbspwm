@@ -293,11 +293,21 @@ eventually "the window is not back in the layout" in_place 6
 foot --fullscreen 2>/dev/null &
 eventually "a window cannot open fullscreen" fullscreen
 [[ $(focused_window | jq -r .client.state) == fullscreen ]] || fail "the tree does not say fullscreen"
-# It asks for the opposite after this key. The pause is for its new keyboard.
-wtype -s 100 -k F11
-eventually "a window cannot leave fullscreen" not_fullscreen
-wtype -s 100 -k F11
-eventually "a window cannot become fullscreen again" fullscreen
+# It asks for the opposite after this key. The key can arrive before the focus of
+# its new keyboard, and is lost then.
+press_until() {
+	local tries=0
+	until "$1"; do
+		((tries++ < 10)) || return 1
+		wtype -s 100 -k F11
+		for _ in {1..10}; do
+			"$1" && break
+			sleep 0.1
+		done
+	done
+}
+press_until not_fullscreen || fail "a window cannot leave fullscreen"
+press_until fullscreen || fail "a window cannot become fullscreen again"
 bspc node -c
 eventually "the fullscreen window did not close" in_place 6
 bspc desktop -l monocle

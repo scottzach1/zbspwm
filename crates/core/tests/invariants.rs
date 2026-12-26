@@ -78,6 +78,8 @@ const NODES: &[&str] = &[
 ];
 const ACTIONS: &[&str] = &[
     "-f",
+    "-f @/",
+    "-f @parent",
     "-f NODE",
     "-s NODE",
     "-s NODE --follow",
@@ -106,6 +108,8 @@ const ACTIONS: &[&str] = &[
     "-g private",
     "-g locked",
     "-g hidden",
+    "-g hidden",
+    "-g hidden",
     "-g hidden=off",
     "-g sticky",
     "-t floating",
@@ -115,6 +119,7 @@ const ACTIONS: &[&str] = &[
     "-v 5000 -20",
 ];
 const OTHERS: &[&str] = &[
+    "node NODE -c",
     "desktop -f DESKTOP",
     "desktop -f DESKTOP",
     "desktop DESKTOP -s DESKTOP",
@@ -138,7 +143,7 @@ const OTHERS: &[&str] = &[
     "query -D -d DESKTOP",
 ];
 
-fn command(random: &mut Random) -> String {
+fn command(random: &mut Random, ids: &[NodeId]) -> String {
     let mut text = if random.below(3) == 0 {
         random.pick(OTHERS).to_owned()
     } else {
@@ -151,7 +156,10 @@ fn command(random: &mut Random) -> String {
     };
     for (word, choices) in [("NODE", NODES), ("DESKTOP", DESKTOPS)] {
         while text.contains(word) {
-            text = text.replacen(word, random.pick(choices), 1);
+            let by_id = word == "NODE" && !ids.is_empty() && random.below(3) == 0;
+            let id = by_id.then(|| format!("0x{:X}", ids[random.below(ids.len())].0));
+            let choice = id.unwrap_or_else(|| random.pick(choices).into());
+            text = text.replacen(word, &choice, 1);
         }
     }
     text
@@ -198,15 +206,18 @@ fn check(state: &State, windows: usize, at: &str) {
 
 #[test]
 fn random_commands_keep_the_state_whole() {
-    for seed in 1..=150 {
+    // More of them can be tried with ZBSPWM_SEEDS=NUMBER.
+    let seeds = std::env::var("ZBSPWM_SEEDS").map_or(150, |seeds| seeds.parse().unwrap());
+    for seed in 1..=seeds {
         let mut random = Random(seed * 0x9E37_79B9);
         let mut state = State::default();
         state.set_area(Rect::new(0, 0, 1280, 720));
         let mut windows = 0;
+        let most = 2 + random.below(8);
         for step in 0..150 {
             let at;
-            match random.below(6) {
-                0 if windows < 9 => {
+            match random.below(7) {
+                0 if windows < most => {
                     state.add_window(Window::default());
                     windows += 1;
                     at = format!("seed {seed}, step {step}: open");
@@ -217,13 +228,30 @@ fn random_commands_keep_the_state_whole() {
                     windows -= 1;
                     at = format!("seed {seed}, step {step}: close {id:?}");
                 }
+                2 if windows > 0 => {
+                    // What the compositor reports about a window.
+                    let (id, _) = state.tree().windows().nth(random.below(windows)).unwrap();
+                    let size = |random: &mut Random| 1 + random.below(2000) as i32;
+                    match random.below(5) {
+                        0 => state.set_fullscreen(id, true),
+                        1 => state.set_fullscreen(id, false),
+                        2 => _ = state.focus(id),
+                        _ => state.set_size(id, size(&mut random), size(&mut random)),
+                    }
+                    at = format!("seed {seed}, step {step}: report about {id:?}");
+                }
                 _ => {
-                    let text = command(&mut random);
+                    let desktops = state.desktops().iter();
+                    let ids = desktops.flat_map(|desktop| state.tree().on_desktop(desktop.id));
+                    let text = command(&mut random, &ids.collect::<Vec<_>>());
                     at = format!("seed {seed}, step {step}: {text}");
                     let words: Vec<_> = text.split(' ').collect();
                     let command = Command::parse(&words).unwrap_or_else(|e| panic!("{at}: {e}"));
                     let outcome = state.apply(command).unwrap_or_default();
-                    assert!(!matches!(outcome.effect, Some(Effect::Quit)));
+                    if let Some(Effect::Close(ids)) = outcome.effect {
+                        windows -= ids.len();
+                        ids.into_iter().for_each(|id| state.remove_window(id));
+                    }
                 }
             }
             check(&state, windows, &at);

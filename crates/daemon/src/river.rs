@@ -52,6 +52,8 @@ struct ManagedWindow {
     /// Where the window is in the tree, once it is there.
     node: Option<NodeId>,
     proposed: Option<(i32, i32)>,
+    /// The largest size it was told to choose, or zeros for any.
+    bounds: Option<(i32, i32)>,
     /// Whether the window has reported a size since that proposal.
     answered: bool,
     /// What the window was last told. Unknown at first, like `visible`.
@@ -81,14 +83,6 @@ impl ManagedWindow {
                 Edges::all()
             };
             self.proxy.set_tiled(edges);
-            // For the size that it chooses itself.
-            let border = 2 * placement.border;
-            let (width, height) = if is_floating {
-                (area.width - border, area.height - border)
-            } else {
-                (0, 0)
-            };
-            self.proxy.set_dimension_bounds(width.max(0), height.max(0));
             if placement.mode == Mode::Fullscreen {
                 self.proxy.fullscreen(&output.proxy);
                 self.proxy.inform_fullscreen();
@@ -97,6 +91,15 @@ impl ManagedWindow {
                 self.proxy.inform_not_fullscreen();
                 self.proposed = None;
             }
+        }
+        // For the size that a floating window chooses itself.
+        let border = 2 * placement.border;
+        let bounds = match placement.mode {
+            Mode::Floating => ((area.width - border).max(0), (area.height - border).max(0)),
+            _ => (0, 0),
+        };
+        if self.bounds.replace(bounds) != Some(bounds) {
+            self.proxy.set_dimension_bounds(bounds.0, bounds.1);
         }
         // River gives a fullscreen window its size.
         let size = (placement.content.width, placement.content.height);
@@ -641,6 +644,7 @@ impl Dispatch<RiverWindowManagerV1, ()> for River {
                 info: Window::default(),
                 node: None,
                 proposed: None,
+                bounds: None,
                 answered: false,
                 mode: None,
                 wants_fullscreen: None,
