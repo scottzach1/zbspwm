@@ -129,7 +129,7 @@ week, without missing anything.
   `any`, `lock` and `mod2` do not work.
 - `button1` to `button3`, `button8` and `button9` work in hotkeys, but the wheel
   does not, as river does not offer it. The first three need a modifier, or no
-  window would get a click. A hotkey goes before a `pointer_action` on the same
+  window would get a click, except later in a chain. A hotkey goes before a `pointer_action` on the same
   button.
 - A symbol such as `exclam` does not also name the shift that types it: write
   `super + exclam`, not `super + shift + exclam`. `super + shift + 1` works.

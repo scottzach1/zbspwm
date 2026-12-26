@@ -15,14 +15,14 @@ recorded from `bspwm` under Xvfb (and random configs and key sequences from
 
 ## Status
 
-Nobody should use this daily yet, myself included.
+It's my daily driver, on one machine with one very wide monitor. Yours will find
+bugs that mine hasn't.
 
-What works so far: the tree, node commands, selectors, focus history, `sxhkdrc`
-hotkeys and chains, desktops, floating, fullscreen and monocle, window rules,
-bars and launchers such as Waybar and fuzzel, the mouse, several monitors and
-unplugging them, and surviving a restart. bspwm has no tabs, and no way to make
-one window count for two when balancing. This does. It hasn't run on real
-hardware yet.
+Nearly everything in the `bspwm` manual works. What doesn't is mostly X11 business
+or something river has no way to do.
+**[docs/bspwm-support.md](docs/bspwm-support.md) has the full list.** There are a
+few extras too: tabs, a scratchpad command, and balancing with one window counting
+for two.
 
 The plan and design notes are in [docs/scope.md](docs/scope.md),
 [docs/architecture.md](docs/architecture.md), and
