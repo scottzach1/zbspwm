@@ -64,12 +64,17 @@ fn usual_sxhkdrc(variable: impl Fn(&str) -> Option<OsString>) -> PathBuf {
 /// Reads the hotkeys. Without a file there is still one to open a terminal, since
 /// nothing else could be started.
 fn hotkeys(file: PathBuf) -> Hotkeys {
-    let text = std::fs::read_to_string(&file).unwrap_or_else(|error| {
-        let terminal = std::env::var("TERMINAL").unwrap_or_else(|_| "foot".into());
-        eprintln!("zwm: cannot read {}: {error}", file.display());
-        eprintln!("zwm: Alt+Return opens a terminal");
-        format!("alt + Return\n\t{terminal}\n")
-    });
+    let text = match std::fs::read_to_string(&file) {
+        Ok(text) => text,
+        Err(error) => {
+            eprintln!("zwm: cannot read {}: {error}", file.display());
+            eprintln!("zwm: Alt+Return opens a terminal");
+            let terminal = std::env::var("TERMINAL").ok().filter(|t| !t.is_empty());
+            let terminal = terminal.unwrap_or_else(|| "foot".into());
+            let (hotkeys, _) = zwm_hotkeys::parse(&format!("alt + Return\n\t{terminal}\n"));
+            return Hotkeys::new(hotkeys);
+        }
+    };
     let (hotkeys, warnings) = zwm_hotkeys::parse(&text);
     for warning in warnings {
         eprintln!("zwm: {}: {warning}", file.display());
@@ -131,10 +136,9 @@ fn run() -> Result<bool, Box<dyn Error>> {
         let timeout = deadline.into_iter().chain(river.deadline()).min();
         let timeout = timeout.map(|deadline| {
             let left = deadline.saturating_duration_since(Instant::now());
-            // Round up, so the client is really late when poll returns.
             Timespec {
-                tv_sec: left.as_secs() as i64 + 1,
-                tv_nsec: 0,
+                tv_sec: left.as_secs() as i64,
+                tv_nsec: left.subsec_nanos().into(),
             }
         });
         let river_has_events = {

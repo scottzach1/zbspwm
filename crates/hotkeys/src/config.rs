@@ -1,9 +1,22 @@
 //! The `sxhkdrc` format.
 
+use std::collections::HashMap;
+use std::sync::LazyLock;
+
 use crate::expand::{Template, token};
 
 /// `name hexadecimal-keysym` lines, from sxhkd.
-const KEYSYMS: &str = include_str!("keysyms.txt");
+static KEYSYMS: LazyLock<HashMap<&str, u32>> = LazyLock::new(|| {
+    let lines = include_str!("keysyms.txt").lines();
+    let pairs = lines.filter_map(|line| {
+        let (name, hex) = line.split_once(' ')?;
+        Some((name, u32::from_str_radix(hex, 16).ok()?))
+    });
+    pairs.collect()
+});
+
+/// The most hotkeys to read. A few sequences in one entry can stand for billions.
+const LIMIT: usize = 4096;
 
 const SHIFT: u32 = 1;
 const CONTROL: u32 = 4;
@@ -35,8 +48,8 @@ pub struct Hotkey {
     pub chain: Vec<Chord>,
     /// For the user's shell.
     pub command: String,
-    /// How many hotkeys with the same keys take turns, and how many of them come
-    /// before this one.
+    /// How many hotkeys with the same keys come before this one, and how many of
+    /// them take turns.
     pub cycle: Option<(usize, usize)>,
 }
 
@@ -78,6 +91,10 @@ pub fn parse(text: &str) -> (Vec<Hotkey>, Vec<String>) {
             expand(&chain, &command, &mut hotkeys, &mut warnings);
             chain.clear();
             command.clear();
+            if hotkeys.len() + warnings.len() >= LIMIT {
+                warnings.push(format!("stopped after {LIMIT} hotkeys"));
+                break;
+            }
         }
     }
     (hotkeys, warnings)
@@ -114,7 +131,7 @@ fn expand(chain: &[u8], command: &[u8], hotkeys: &mut Vec<Hotkey>, warnings: &mu
                 warnings.push(format!("cannot use '{keys}': {error}"));
             }
         }
-        if once {
+        if once || hotkeys.len() + warnings.len() >= LIMIT {
             break;
         }
         last = keys;
@@ -172,8 +189,8 @@ fn parse_chord(text: &[u8], locks: bool) -> Result<Chord, String> {
             "super" | "hyper" | "mod4" => modifiers |= MOD4,
             "mode_switch" | "mod5" => modifiers |= MOD5,
             "any" | "lock" | "mod2" => return Err(format!("river does not support '{name}'")),
-            _ => match find_keysym(&name) {
-                Some(found) => keysym = Some(found),
+            _ => match KEYSYMS.get(&*name) {
+                Some(&found) => keysym = Some(found),
                 None if name.starts_with("button") => {
                     return Err("mouse buttons do not work yet".into());
                 }
@@ -191,12 +208,5 @@ fn parse_chord(text: &[u8], locks: bool) -> Result<Chord, String> {
         key: Key { keysym, modifiers },
         on_release,
         locks,
-    })
-}
-
-fn find_keysym(name: &str) -> Option<u32> {
-    KEYSYMS.lines().find_map(|line| {
-        let hex = line.strip_prefix(name)?.strip_prefix(' ')?;
-        u32::from_str_radix(hex, 16).ok()
     })
 }

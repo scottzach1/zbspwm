@@ -84,6 +84,8 @@ int main(int argc, char *argv[])
 	get_standard_keysyms();
 	abort_chord = named_chord(ESCAPE_KEYSYM, XCB_NONE, 0, XCB_KEY_PRESS, false, false);
 	load_config(argv[1]);
+	/* sxhkd also adds the shift that a symbol such as exclam needs when it grabs
+	 * keys. That depends on the keyboard and is not part of this. */
 	/* Per hotkey: its chords, how it takes turns with others, and its command. */
 	for (hotkey_t *hk = hotkeys_head; hk; hk = hk->next) {
 		for (chord_t *c = hk->chain->head; c; c = c->next)

@@ -47,6 +47,8 @@ super + z ; {a,b}
 	printf {a,b} >>$dir/ran
 super + r : {h,l}
 	printf {h,l} >>$dir/ran
+super + n
+	printf n >>$dir/held
 super + @c
 	printf released >>$dir/ran
 super + not_a_key
@@ -165,9 +167,23 @@ eventually "the chain does not repeat" ran bhlh
 press -k Escape
 keyboard hello
 wtype -s 100 -M logo -P c -s 500 -p c -m logo &
+released=$!
 sleep 0.4
 ran bhlh || fail "a release hotkey ran when the key went down"
 eventually "the release hotkey did not run" ran bhlhreleased
+wait "$released"
+press -M logo -P n -s 1000 -p n -m logo
+sleep 0.3
+held=$(wc -c <"$dir/held")
+((held >= 5 && held <= 30)) || fail "a held hotkey ran $held times"
+sleep 0.3
+[[ $(wc -c <"$dir/held") == "$held" ]] || fail "a hotkey still repeats"
+# A restart in a chain must not leave the next key to the old zwm.
+press -M logo -k z -m logo
+old=$(socket_id)
+bspc wm -r
+eventually "zwm did not restart in a chain" replaced
+keyboard whole
 
 # A new zwm has to find the same tree, focus and settings.
 same_tree() { [[ $(tree) == "$before" ]]; }

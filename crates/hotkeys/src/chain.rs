@@ -63,7 +63,10 @@ impl Hotkeys {
     pub fn wanted(&self) -> BTreeSet<Key> {
         let mut keys: BTreeSet<_> = self.entries.iter().map(|e| e.hotkey.chain[0].key).collect();
         if self.in_chain {
-            let begun = self.entries.iter().filter(|e| e.position > 0);
+            let begun = self.entries.iter().filter(|e| {
+                // Only the last chord is left in a locked chain.
+                e.position > 0 && (!self.is_locked || e.is_at_end())
+            });
             keys.extend(begun.map(|e| e.waits_for().key));
             keys.insert(ESCAPE);
         }
@@ -106,8 +109,10 @@ impl Hotkeys {
                     if entry.turn == 0 {
                         found = Some(index);
                     }
-                    entry.turn = entry.turn.checked_sub(1).unwrap_or(count - 1);
+                    entry.turn = entry.turn.checked_sub(1).unwrap_or(count.saturating_sub(1));
                 } else {
+                    // Outside a chain, a longer one with the same start goes on
+                    // waiting, as in sxhkd. Nothing listens for its next key.
                     if self.in_chain && !self.is_locked {
                         self.abort();
                     }

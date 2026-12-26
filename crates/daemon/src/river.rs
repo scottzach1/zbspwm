@@ -29,6 +29,10 @@ const XKB_BINDINGS_VERSION: u32 = 3;
 /// How long to wait for the next key of a chain, as in sxhkd.
 const CHAIN_TIMEOUT: Duration = Duration::from_secs(3);
 
+/// How a held key repeats. The same as river's defaults for windows.
+const REPEAT_DELAY: Duration = Duration::from_millis(400);
+const REPEAT_INTERVAL: Duration = Duration::from_millis(25);
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Status {
     /// River has not yet said whether it accepts zwm.
@@ -91,6 +95,8 @@ pub struct River {
     hotkeys: Hotkeys,
     /// When to give up on a chain of hotkeys.
     chain_ends: Option<Instant>,
+    /// The key that is held, and when to run its hotkey again.
+    repeats: Option<(Key, Instant)>,
     /// What the last manage sequence decided. Render sequences use this, because
     /// a command may have changed the state since, while windows have not.
     shown: Vec<Placement>,
@@ -129,6 +135,7 @@ impl River {
             seats: Vec::new(),
             hotkeys,
             chain_ends: None,
+            repeats: None,
             shown: Vec::new(),
             closing: Vec::new(),
             socket,
@@ -353,17 +360,30 @@ impl River {
         }
     }
 
-    fn key(&mut self, key: Key, released: bool) {
+    /// Runs what belongs to a key, and returns whether to repeat that while the key
+    /// is held.
+    fn key(&mut self, key: Key, released: bool) -> bool {
         // It may have been on its way when the session locked.
         if self.locked {
-            return;
+            return false;
         }
-        if let Some(hotkey) = self.hotkeys.key(key, released) {
+        if self.chain_ends.is_some_and(|end| end <= Instant::now()) {
+            self.abort_chain();
+        }
+        let hotkey = self.hotkeys.key(key, released);
+        let is_single = hotkey.map(|hotkey| {
             spawn::run(&hotkey.command, &self.socket);
-        }
+            hotkey.chain.len() == 1
+        });
         // A chain that repeats its last key has no end but Escape.
-        let waits = self.hotkeys.in_chain() && !self.hotkeys.is_locked();
+        let is_locked = self.hotkeys.is_locked();
+        let waits = self.hotkeys.in_chain() && !is_locked;
         self.chain_ends = waits.then(|| Instant::now() + CHAIN_TIMEOUT);
+        !released && is_single.is_some_and(|is_single| is_single || is_locked)
+    }
+
+    fn stop_repeat(&mut self, key: Key) {
+        self.repeats.take_if(|(repeated, _)| *repeated == key);
     }
 
     fn abort_chain(&mut self) {
@@ -373,15 +393,23 @@ impl River {
 
     /// When `check_time` has something to do.
     pub fn deadline(&self) -> Option<Instant> {
-        self.chain_ends
+        let repeat = self.repeats.map(|(_, next)| next);
+        self.chain_ends.into_iter().chain(repeat).min()
     }
 
     pub fn check_time(&mut self) {
-        if self.chain_ends.is_some_and(|end| end <= Instant::now()) {
+        let now = Instant::now();
+        if self.chain_ends.is_some_and(|end| end <= now) {
             self.abort_chain();
             if let Some(manager) = &self.manager {
                 manager.manage_dirty();
             }
+        }
+        if let Some((key, _)) = self.repeats.take_if(|(_, next)| *next <= now)
+            && self.status == Status::Running
+            && self.key(key, false)
+        {
+            self.repeats = Some((key, now + REPEAT_INTERVAL));
         }
     }
 
@@ -478,6 +506,7 @@ impl Dispatch<RiverWindowManagerV1, ()> for River {
             Event::SessionLocked => {
                 (river.locked, river.lock_reported) = (true, true);
                 river.abort_chain();
+                river.repeats = None;
             }
             Event::SessionUnlocked => river.locked = false,
             Event::Window { id } => river.windows.push(ManagedWindow {
@@ -498,7 +527,8 @@ impl Dispatch<RiverWindowManagerV1, ()> for River {
                     proxy: id,
                     keys: None,
                     bindings: BTreeMap::new(),
-                    eats_next: false,
+                    // An earlier zwm may have asked for it and not undone it.
+                    eats_next: true,
                     removed: false,
                 });
             }
@@ -607,10 +637,17 @@ impl Dispatch<RiverXkbBindingV1, Key> for River {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
+        use river_xkb_binding_v1::Event;
         match event {
-            river_xkb_binding_v1::Event::Pressed => river.key(*key, false),
-            river_xkb_binding_v1::Event::Released => river.key(*key, true),
-            _ => {}
+            Event::Pressed => {
+                let next = Instant::now() + REPEAT_DELAY;
+                river.repeats = river.key(*key, false).then_some((*key, next));
+            }
+            Event::StopRepeat => river.stop_repeat(*key),
+            Event::Released => {
+                river.stop_repeat(*key);
+                river.key(*key, true);
+            }
         }
     }
 }

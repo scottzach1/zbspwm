@@ -74,6 +74,11 @@ week, without missing anything.
 - `~key`, which also passes the key to the window, only runs the command. A
   leading `;`, which makes sxhkd wait for the command, is ignored. Mouse
   buttons do not work yet, nor do the modifiers `any`, `lock` and `mod2`.
+- A symbol such as `exclam` does not also name the shift that types it: write
+  `super + exclam`, not `super + shift + exclam`. `super + shift + 1` works.
+- `@key` runs when the key goes up, even if its modifiers went up before.
+- A held hotkey repeats 40 times a second after 0.4 seconds, whatever the
+  keyboard is set to. The end of a chain only repeats if it was made with `:`.
 - Environment settings for X11, such as `wmname`, have no equivalent.
 - Nothing in a command runs unless all of it can be understood. bspwm runs the
   words before a mistake.

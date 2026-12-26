@@ -20,10 +20,19 @@ else
 	exit 1
 fi
 unset BSPWM_SOCKET
-# The desktop takes keys with super, so use alt here, and ctrl + alt for both.
-hotkeys=$(mktemp)
-sed '/^[^#[:space:]]/ { s/super + alt/ctrl + alt/; s/super/alt/ }' \
-	"${XDG_CONFIG_HOME:-$HOME/.config}/sxhkd/sxhkdrc" >"$hotkeys" 2>/dev/null ||
-	printf 'alt + Return\n\t%s\n' "${TERMINAL:-foot}" >"$hotkeys"
-trap 'rm "$hotkeys"' EXIT
-river -c "exec '$PWD/target/debug/zwm' --sxhkdrc '$hotkeys'"
+# The desktop takes keys with super, so use alt instead of it, ctrl + alt for
+# super + alt, and ctrl + shift for super + ctrl. Nothing is left for the few with
+# super and two others.
+ZWM_HOTKEYS=$(mktemp)
+trap 'rm "$ZWM_HOTKEYS"' EXIT
+export ZWM_HOTKEYS ZWM=$PWD/target/debug/zwm
+sed '/^[^#[:space:]]/ {
+	/super + ctrl + \(alt\|shift\)/b
+	s/super + alt/ctrl + alt/g
+	s/super + ctrl/ctrl + shift/g
+	s/super/alt/g
+}' "${XDG_CONFIG_HOME:-$HOME/.config}/sxhkd/sxhkdrc" >"$ZWM_HOTKEYS" 2>/dev/null ||
+	printf 'alt + Return\n\t%s\n' "${TERMINAL:-foot}" >"$ZWM_HOTKEYS"
+# The shell that river starts expands these.
+# shellcheck disable=SC2016
+river -c 'exec "$ZWM" --sxhkdrc "$ZWM_HOTKEYS"'
