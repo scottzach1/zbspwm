@@ -10,8 +10,8 @@ use crate::command::is_desktop_name;
 use crate::desktop::MAX_DESKTOPS;
 use crate::history::{History, Place};
 use crate::{
-    Axis, Command, ConfigKey, ConfigName, Desktop, DesktopId, Direction, Effect, Kind, Layout,
-    Mode, NodeAction, NodeId, Outcome, Presel, Query, Rect, Target, Tree, Window,
+    Axis, Command, ConfigKey, ConfigName, Desktop, DesktopId, Direction, Effect, Flag, Kind,
+    Layout, Mode, NodeAction, NodeId, Outcome, Presel, Query, Rect, Target, Tree, Window,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -168,11 +168,12 @@ impl State {
         });
         for desktop in &mut state.desktops {
             let is_here = |id: &NodeId| state.tree.desktop_of(*id) == Some(desktop.id);
-            desktop.focus = desktop.focus.filter(is_here);
+            let is_visible = |id: &NodeId| !state.tree.is_hidden(*id);
+            desktop.focus = desktop.focus.filter(is_here).filter(is_visible);
         }
         state.repair_stack();
         for id in state.tree.desktops().collect::<Vec<_>>() {
-            if state.desktop(id).focus.is_none() {
+            if state.desktop(id).focus.is_none() && state.choose(id).is_some() {
                 state.refocus(id, None);
             }
         }
@@ -237,34 +238,82 @@ impl State {
         Some(Place { desktop, node })
     }
 
-    /// Focuses a node, and shows its desktop.
-    pub fn focus(&mut self, id: NodeId) {
-        if let Some(desktop) = self.tree.desktop_of(id) {
-            if self.tree.window(id).is_none() {
-                self.lose_focus(self.focused());
-            }
-            self.show(desktop, Some(id));
+    /// Focuses a node, and shows its desktop. Returns false if it is hidden.
+    pub fn focus(&mut self, id: NodeId) -> bool {
+        let Some(desktop) = self.tree.desktop_of(id) else {
+            return false;
+        };
+        if self.tree.window(id).is_none() && !self.tree.is_hidden(id) {
+            self.lose_focus(self.focused());
         }
+        self.show(desktop, Some(id))
     }
 
     /// Shows a desktop and focuses a node on it, or the one that had the focus.
-    pub(crate) fn show(&mut self, desktop: DesktopId, node: Option<NodeId>) {
-        self.shown = desktop;
-        self.refocus(desktop, node);
+    /// Sticky windows come along. Returns false if the node is hidden.
+    pub(crate) fn show(&mut self, desktop: DesktopId, node: Option<NodeId>) -> bool {
+        let mut chosen = node.or_else(|| self.choose(desktop));
+        if chosen.is_some_and(|id| self.tree.is_hidden(id)) {
+            return false;
+        }
+        if desktop != self.shown {
+            self.lose_focus(self.focused());
+            let is_sticky = |id: &NodeId| self.tree.has_flag(*id, Flag::Sticky);
+            chosen = self
+                .focused()
+                .filter(is_sticky)
+                .filter(|_| node.is_none())
+                .or(chosen);
+            for id in self.sticky_nodes() {
+                let node = self.desktop(desktop).focus;
+                self.transfer(id, Place { desktop, node }, false);
+            }
+            chosen = chosen.or(self.desktop(desktop).focus);
+            self.shown = desktop;
+        }
+        self.set_focus(desktop, chosen);
+        true
+    }
+
+    /// The sticky nodes that are not below another one. All are on the desktop on
+    /// screen.
+    pub(crate) fn sticky_nodes(&self) -> Vec<NodeId> {
+        let is_sticky = |id: NodeId| self.tree.has_flag(id, Flag::Sticky);
+        let mut ids = self.tree.on_desktop(self.shown);
+        ids.retain(|&id| is_sticky(id) && !self.tree.ancestors(id).any(is_sticky));
+        ids
     }
 
     /// Focuses a node on its desktop, or without one the most recent there.
     fn refocus(&mut self, desktop: DesktopId, node: Option<NodeId>) {
+        if desktop == self.shown {
+            self.show(desktop, node);
+            return;
+        }
+        let chosen = node.or_else(|| self.choose(desktop));
+        if chosen.is_none_or(|id| !self.tree.is_hidden(id)) {
+            self.set_focus(desktop, chosen);
+        }
+    }
+
+    /// What to focus on a desktop: nothing if all its windows are hidden.
+    fn choose(&self, desktop: DesktopId) -> Option<NodeId> {
+        let visible = |id: &NodeId| !self.tree.is_hidden(*id);
         let recent = || {
             let mut places = self.history.newest_first();
-            places.find_map(|place| place.node.filter(|_| place.desktop == desktop))
+            places.find_map(|place| {
+                let node = place.node.filter(|_| place.desktop == desktop);
+                node.filter(visible)
+            })
         };
-        let node = node
-            .or(self.desktop(desktop).focus)
-            .or_else(recent)
-            .or_else(|| self.tree.leaves(desktop).first().copied());
+        let first = || self.tree.leaves(desktop).into_iter().find(visible);
+        self.desktop(desktop).focus.or_else(recent).or_else(first)
+    }
+
+    fn set_focus(&mut self, desktop: DesktopId, node: Option<NodeId>) {
+        let old = self.desktop(desktop).focus;
         if let Some(node) = node
-            && self.desktop(desktop).focus.is_some_and(|old| old != node)
+            && old.is_some_and(|old| old != node)
         {
             self.uncover(desktop, node);
         }
@@ -276,8 +325,8 @@ impl State {
         }
     }
 
-    /// When the window with the focus moves, disappears or leaves it to a split,
-    /// the X server gives the focus to the root window. bspwm hears of that after
+    /// When the window with the focus moves, disappears or leaves it to a split or
+    /// another desktop, the X server gives the focus to the root window. bspwm hears of that after
     /// the command, and focuses its own choice again. That makes it the most
     /// recent and raises it. A split never had the X server's focus.
     fn lose_focus(&mut self, old: Option<NodeId>) {
@@ -325,6 +374,41 @@ impl State {
         }
         if changed {
             self.arrange();
+        }
+    }
+
+    /// The layout has to be worked out after hiding.
+    fn set_flag(&mut self, id: NodeId, flag: Flag, value: bool) {
+        let Some(desktop) = self.tree.desktop_of(id) else {
+            return;
+        };
+        if self.tree.has_flag(id, flag) == value {
+            return;
+        }
+        if flag == Flag::Sticky && desktop != self.shown {
+            self.transfer(id, self.here(), false);
+        }
+        let ids = match flag {
+            Flag::Hidden => self.tree.leaves_below(id),
+            _ => vec![id],
+        };
+        for id in ids {
+            if let Some(node) = self.tree.get_mut(id) {
+                node.flags.set(flag, value);
+            }
+        }
+        if flag == Flag::Hidden {
+            if let Some(root) = self.tree.root(desktop) {
+                self.tree.drop_presels(root);
+            }
+            let focus = self.desktop(desktop).focus;
+            if focus.is_none_or(|focus| self.tree.contains(id, focus)) {
+                if desktop == self.shown {
+                    self.lose_focus(focus);
+                }
+                self.desktop_mut(desktop).focus = None;
+                self.refocus(desktop, None);
+            }
         }
     }
 
@@ -504,9 +588,20 @@ impl State {
         }
     }
 
+    /// Whether a node cannot leave the desktop on screen.
+    fn is_stuck(&self, id: NodeId) -> bool {
+        let mut ids = self.tree.below(id).into_iter();
+        ids.any(|id| self.tree.has_flag(id, Flag::Sticky))
+    }
+
+    /// Like `transfer`, but sticky nodes stay on screen.
+    fn move_to(&mut self, id: NodeId, to: Place, follow: bool) -> bool {
+        (to.desktop == self.shown || !self.is_stuck(id)) && self.transfer(id, to, follow)
+    }
+
     /// Takes a node out of its place and inserts it next to another. To `follow`
     /// is to keep the focus on it when it goes to another desktop.
-    pub(crate) fn move_to(&mut self, id: NodeId, to: Place, follow: bool) -> bool {
+    pub(crate) fn transfer(&mut self, id: NodeId, to: Place, follow: bool) -> bool {
         let Some(from) = self.tree.desktop_of(id) else {
             return false;
         };
@@ -525,20 +620,24 @@ impl State {
         let focus = self.desktop(from).focus;
         let held_focus = focus.is_some_and(|focus| self.tree.contains(id, focus));
         self.detach(from, id);
+        // A focused split may be gone too.
+        let lost_focus = focus.is_some() && self.desktop(from).focus.is_none();
+        let had_focus = self.desktop(to.desktop).focus.is_some();
         self.attach(id, to);
+        // Before sticky windows come along, so that none of them is chosen.
+        if !had_focus && !self.tree.is_hidden(id) {
+            self.desktop_mut(to.desktop).focus = Some(id);
+        }
         for id in self.tree.below(id) {
             self.forget(id);
         }
         self.restack(id, false);
-        // A focused split may be gone too.
-        let lost_focus = self.desktop(from).focus.is_none();
         let was_shown = from == self.shown;
         if from == to.desktop {
             if lost_focus {
                 self.refocus(from, if held_focus { focus } else { Some(id) });
             }
         } else {
-            let was_empty = self.desktop(to.desktop).focus.is_none();
             if held_focus && follow && was_shown {
                 self.show(to.desktop, focus);
                 self.refocus(from, None);
@@ -546,7 +645,7 @@ impl State {
                 if lost_focus {
                     self.refocus(from, None);
                 }
-                if was_empty {
+                if !had_focus {
                     self.refocus(to.desktop, if held_focus { focus } else { Some(id) });
                 }
             }
@@ -568,6 +667,9 @@ impl State {
             focus.filter(|&focus| self.tree.contains(id, focus))
         };
         let (focus_a, focus_b) = (held(on_a, a), held(on_b, b));
+        if on_a != on_b && (self.is_stuck(a) || self.is_stuck(b)) {
+            return false;
+        }
         if !self.tree.swap(a, b) {
             return false;
         }
@@ -580,11 +682,14 @@ impl State {
                 self.forget(id);
             }
         }
+        // bspwm would leave the focus on a hidden window, or nowhere.
+        let visible = |id: NodeId| (!self.tree.is_hidden(id)).then_some(id);
+        let (new_a, new_b) = (focus_b.or(visible(b)), focus_a.or(visible(a)));
         if focus_a.is_some() {
-            self.desktop_mut(on_a).focus = focus_b.or(Some(b));
+            self.desktop_mut(on_a).focus = new_a;
         }
         if focus_b.is_some() {
-            self.desktop_mut(on_b).focus = focus_a.or(Some(a));
+            self.desktop_mut(on_b).focus = new_b;
         }
         let shown = self.shown;
         for (focus, on, other) in [(focus_a, on_a, on_b), (focus_b, on_b, on_a)] {
@@ -594,6 +699,11 @@ impl State {
                 } else {
                     self.refocus(on, None);
                 }
+            }
+        }
+        for on in [on_a, on_b] {
+            if self.desktop(on).focus.is_none() && self.choose(on).is_some() {
+                self.refocus(on, None);
             }
         }
         let mut ends = [(on_a, focus_a), (on_b, focus_b)].into_iter();
@@ -714,7 +824,8 @@ impl State {
     /// Where the windows on screen go, from the bottom to the top.
     pub fn placements(&self) -> Vec<Placement> {
         let shown: BTreeSet<_> = self.tree.leaves(self.shown).into_iter().collect();
-        let stack = self.stack.iter().filter(|id| shown.contains(id));
+        let is_visible = |id: &&NodeId| shown.contains(id) && !self.tree.is_hidden(**id);
+        let stack = self.stack.iter().filter(is_visible);
         stack.map(|&id| self.placement(id)).collect()
     }
 
@@ -765,7 +876,7 @@ impl State {
         };
         let leaves = self.tree.leaves(self.shown).into_iter();
         leaves
-            .filter(|&id| !self.tree.contains(from, id))
+            .filter(|&id| !self.tree.contains(from, id) && !self.tree.is_hidden(id))
             .map(|id| (id, self.frame(id)))
             .filter(|(_, frame)| origin.has_on_side(*frame, dir))
             .map(|(id, frame)| (id, (origin.boundary_distance(frame, dir), age(id))))
@@ -787,14 +898,14 @@ impl State {
         let find_node = |selector| find(selector)?.node.ok_or_else(String::new);
         // The only one that works without a target, on an empty desktop.
         if let NodeAction::Focus(Some(selector)) = action {
-            self.focus(find_node(selector)?);
-            return Ok(false);
+            let done = self.focus(find_node(selector)?);
+            return done.then_some(false).ok_or_else(String::new);
         }
         let id = id.ok_or_else(String::new)?;
         match *action {
             NodeAction::Focus(_) => {
-                self.focus(id);
-                return Ok(false);
+                let done = self.focus(id);
+                return done.then_some(false).ok_or_else(String::new);
             }
             NodeAction::Swap { ref with, follow } => {
                 let other = find_node(with)?;
@@ -867,11 +978,9 @@ impl State {
                 return Ok(false);
             }
             NodeAction::SetFlag(flag, value) => {
-                if let Some(node) = self.tree.get_mut(id) {
-                    let value = value.unwrap_or(!node.flags.has(flag));
-                    node.flags.set(flag, value);
-                }
-                return Ok(false);
+                let value = value.unwrap_or(!self.tree.has_flag(id, flag));
+                self.set_flag(id, flag, value);
+                return Ok(flag == Flag::Hidden);
             }
             NodeAction::Close => {
                 let locked = |id| self.tree.get(id).is_some_and(|node| node.flags.locked);
@@ -1174,6 +1283,7 @@ impl State {
                 (_, Mode::Fullscreen) => ":T=:G",
             };
             let flags = [
+                (node.flags.sticky, 'S'),
                 (node.flags.private, 'P'),
                 (node.flags.locked, 'L'),
                 (node.flags.marked, 'M'),
@@ -1207,6 +1317,8 @@ impl State {
             "marked": node.flags.marked,
             "locked": node.flags.locked,
             "private": node.flags.private,
+            "hidden": self.tree.is_hidden(id),
+            "sticky": node.flags.sticky,
             "vacant": self.tree.is_vacant(id),
             "presel": node.presel.map(|presel| json!({
                 "splitDir": presel.dir,

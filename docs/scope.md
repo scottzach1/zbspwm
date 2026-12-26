@@ -86,6 +86,12 @@ week, without missing anything.
   it has picked, `node -v` and `node -z` fail.
 - `node -v` on a fullscreen window counts once it floats again. bspwm also moves
   it on screen until the next layout.
+- `node -t pseudo_tiled -z …` resizes from the new size of the window. bspwm uses
+  the old one when both are in one command.
+- `node -C` leaves hidden windows where they are. bspwm moves the first one.
+- Swapping a hidden window onto a desktop never gives it the focus there.
+- A sticky window stays on screen when desktops are removed or change places.
+  bspwm loses it with its desktop.
 - Nothing in a command runs unless all of it can be understood. bspwm runs the
   words before a mistake.
 - Only splits have a ratio and a direction. bspwm also keeps both for windows,

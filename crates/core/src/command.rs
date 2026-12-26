@@ -119,6 +119,8 @@ pub enum Flag {
     Marked,
     Locked,
     Private,
+    Hidden,
+    Sticky,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -174,6 +176,8 @@ pub(crate) fn flag(word: &str) -> Option<Flag> {
         "marked" => Flag::Marked,
         "locked" => Flag::Locked,
         "private" => Flag::Private,
+        "hidden" => Flag::Hidden,
+        "sticky" => Flag::Sticky,
         _ => return None,
     })
 }

@@ -70,6 +70,9 @@ const NODES: &[&str] = &[
     "any.!local",
     "last.!window",
     "next.marked",
+    "any.hidden",
+    "any.sticky",
+    "@parent.!hidden",
     "@parent#first_ancestor",
     "@brother.leaf",
 ];
@@ -78,6 +81,8 @@ const ACTIONS: &[&str] = &[
     "-f NODE",
     "-s NODE",
     "-s NODE --follow",
+    "-s any.hidden",
+    "-s any.!local.hidden --follow",
     "-n NODE",
     "-n NODE --follow",
     "-d DESKTOP",
@@ -100,6 +105,9 @@ const ACTIONS: &[&str] = &[
     "-g marked",
     "-g private",
     "-g locked",
+    "-g hidden",
+    "-g hidden=off",
+    "-g sticky",
     "-t floating",
     "-t fullscreen",
     "-t ~pseudo_tiled",
@@ -156,13 +164,26 @@ fn check(state: &State, windows: usize, at: &str) {
         let leaves = tree.leaves(desktop.id);
         seen.extend(&leaves);
         let on = desktop.focus.map(|id| tree.desktop_of(id));
-        let expected = (!leaves.is_empty()).then_some(Some(desktop.id));
+        let is_visible = |id: &NodeId| !tree.is_hidden(*id);
+        let has_visible = leaves.iter().any(is_visible);
+        let expected = has_visible.then_some(Some(desktop.id));
         assert_eq!(on, expected, "{at}: focus of desktop {}", desktop.name);
+        assert!(desktop.focus.iter().all(is_visible), "{at}: hidden focus");
     }
     assert_eq!(seen.len(), windows, "{at}: windows on desktops");
     assert_eq!(tree.windows().count(), windows, "{at}: windows");
-    let shown = tree.leaves(state.shown()).len();
-    assert_eq!(state.placements().len(), shown, "{at}: placements");
+    let mut shown = tree.leaves(state.shown());
+    shown.retain(|&id| !tree.is_hidden(id));
+    assert_eq!(state.placements().len(), shown.len(), "{at}: placements");
+    for id in state
+        .desktops()
+        .iter()
+        .flat_map(|desktop| tree.on_desktop(desktop.id))
+    {
+        let is_sticky = tree.get(id).is_some_and(|node| node.flags.sticky);
+        let is_shown = tree.desktop_of(id) == Some(state.shown());
+        assert!(!is_sticky || is_shown, "{at}: {id:?} is sticky");
+    }
     let stack: BTreeSet<_> = state.stack().iter().copied().collect();
     assert_eq!(stack, seen, "{at}: windows in the stack");
     assert_eq!(state.stack().len(), windows, "{at}: size of the stack");
@@ -199,6 +220,7 @@ fn random_commands_keep_the_state_whole() {
                 _ => {
                     let text = command(&mut random);
                     at = format!("seed {seed}, step {step}: {text}");
+                    eprintln!("{at}");
                     let words: Vec<_> = text.split(' ').collect();
                     let command = Command::parse(&words).unwrap_or_else(|e| panic!("{at}: {e}"));
                     let outcome = state.apply(command).unwrap_or_default();

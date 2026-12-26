@@ -28,6 +28,8 @@ fn describe(state: &State, id: NodeId) -> Value {
         ("marked", node.flags.marked),
         ("locked", node.flags.locked),
         ("private", node.flags.private),
+        ("hidden", state.tree().is_hidden(id)),
+        ("sticky", node.flags.sticky),
     ] {
         if on {
             value[name] = json!(true);

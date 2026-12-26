@@ -66,8 +66,6 @@ enum Property {
     Normal,
     /// Holds for no window until there are other layers and urgent ones.
     Special,
-    /// Holds for no node until there are hidden and sticky ones.
-    Never,
     Flag(crate::Flag),
     SameClass,
     DescendantOf,
@@ -108,7 +106,6 @@ impl Filter {
                 "fullscreen" => Property::Mode(Mode::Fullscreen),
                 "normal" => Property::Normal,
                 "below" | "above" | "urgent" => Property::Special,
-                "hidden" | "sticky" => Property::Never,
                 "same_class" => Property::SameClass,
                 "descendant_of" => Property::DescendantOf,
                 "ancestor_of" => Property::AncestorOf,
@@ -237,8 +234,7 @@ impl State {
                 Property::Active => has_focus || is_shown,
                 Property::Leaf | Property::Window => window.is_some(),
                 Property::Local => place.desktop == from.desktop,
-                Property::Never => false,
-                Property::Flag(flag) => node.flags.has(flag),
+                Property::Flag(flag) => tree.has_flag(id, flag),
                 Property::DescendantOf => from.node.is_some_and(|from| tree.contains(from, id)),
                 Property::AncestorOf => from.node.is_some_and(|from| tree.contains(id, from)),
                 Property::Split(axis) => tree.axis(id) == Some(axis),
@@ -296,7 +292,11 @@ impl State {
         let position = if from.node.is_some() {
             places.iter().position(|&place| place == from)
         } else {
-            // From an empty desktop, start with the next one.
+            // Without a focus, start with the next desktop. This one can still have
+            // hidden windows, which only count if there are no others.
+            if places.iter().any(|place| place.desktop != from.desktop) {
+                places.retain(|place| place.desktop != from.desktop);
+            }
             let ids = self.desktops().iter().map(|desktop| desktop.id);
             let earlier: Vec<_> = ids.take_while(|&id| id != from.desktop).collect();
             let is_earlier = |place: &&Place| earlier.contains(&place.desktop);
@@ -314,8 +314,9 @@ impl State {
     fn find(&self, base: &Base, filter: &Filter, from: Place) -> Option<Place> {
         let tree = self.tree();
         let fits = |place: &Place| self.matches(*place, from, filter);
+        let is_visible = |place: &Place| place.node.is_some_and(|id| !tree.is_hidden(id));
         let recall = |older| {
-            let fits = |place: &Place| place.node != from.node && fits(place);
+            let fits = |place: &Place| place.node != from.node && is_visible(place) && fits(place);
             self.history.recall(older, fits)
         };
         let leaves = || self.everywhere(|state, desktop| state.tree().leaves(desktop));
@@ -327,7 +328,10 @@ impl State {
             Base::Prev => self.after(from).into_iter().rev().find(fits),
             Base::Older => recall(true),
             Base::Newer => recall(false),
-            Base::Newest => self.history.newest_first().find(fits),
+            Base::Newest => {
+                let mut places = self.history.newest_first();
+                places.find(|place| is_visible(place) && fits(place))
+            }
             Base::Any => self
                 .everywhere(|state, desktop| state.tree().on_desktop(desktop))
                 .find(fits),

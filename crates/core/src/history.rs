@@ -35,6 +35,12 @@ impl History {
         if is_shown {
             self.needle.set(None);
         }
+        // As in bspwm, a desktop without focus is only noted when the focus comes
+        // from another one, not when its last window was hidden.
+        let newest = self.places.last();
+        if place.node.is_none() && newest.is_some_and(|last| last.desktop == place.desktop) {
+            return;
+        }
         let old = self.places.iter().position(|other| *other == place);
         if old.is_some_and(|old| old + 1 == self.places.len()) {
             return;

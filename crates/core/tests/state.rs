@@ -147,7 +147,6 @@ fn rejects_bad_commands() {
         "node -z left 10",
         "node -z middle 10 10",
         "node -z left 40000 0",
-        "node -g sticky",
         "node -t",
         "node -t ~none",
         "node -t float",
@@ -736,4 +735,98 @@ fn repairs_a_stale_focus_history() {
     assert!(astray.contains("\"needle\":{"));
     let loaded = State::from_json(&astray).unwrap().to_json().unwrap();
     assert!(loaded.contains("\"needle\":null"), "{loaded}");
+}
+
+#[test]
+fn hidden_windows_leave_their_room_and_the_focus() {
+    let (mut state, ids) = state(3);
+    run(&mut state, "node -g hidden").unwrap();
+    assert_eq!(state.focused(), Some(ids[1]));
+    assert_eq!(state.placements().len(), 2);
+    assert_eq!(state.placement(ids[1]).content.height, 600 - 6 * 2 - 2);
+    assert!(run(&mut state, "node any.hidden -f").is_err());
+    for command in ["node @/ -g hidden=on", "desktop -f"] {
+        run(&mut state, command).unwrap();
+        assert_eq!(state.focused(), None, "{command}");
+        assert!(state.placements().is_empty(), "{command}");
+    }
+    let saved = state.to_json().unwrap();
+    assert_eq!(State::from_json(&saved).unwrap().focused(), None);
+    run(&mut state, "node any.hidden.window -g hidden").unwrap();
+    assert_eq!(state.placements().len(), 1);
+    assert_eq!(state.focused(), Some(state.placements()[0].node));
+}
+
+#[test]
+fn sticky_windows_come_along() {
+    let (mut state, ids) = state(2);
+    run(&mut state, "monitor -d a b c").unwrap();
+    run(&mut state, "node -g sticky").unwrap();
+    assert!(
+        state.report().ends_with(":LT:TT:GS\n"),
+        "{}",
+        state.report()
+    );
+    run(&mut state, "desktop -f b").unwrap();
+    assert_eq!(state.focused(), Some(ids[1]));
+    assert_eq!(state.placements().len(), 1);
+    assert!(run(&mut state, "node -d c").is_err());
+    // The next desktop is not the one that gets the other windows.
+    run(&mut state, "desktop -f c").unwrap();
+    run(&mut state, "desktop -f a").unwrap();
+    run(&mut state, "desktop -f c").unwrap();
+    run(&mut state, "desktop -r").unwrap();
+    assert_eq!(state.desktops().len(), 2);
+    assert_eq!(state.tree().desktop_of(ids[1]), Some(state.shown()));
+    assert_eq!(state.focused(), Some(ids[1]));
+    // One on another desktop comes to the one on screen.
+    run(&mut state, "desktop -f b").unwrap();
+    run(&mut state, "node any.!local.window -g sticky").unwrap();
+    assert_eq!(state.placements().len(), 2);
+}
+
+#[test]
+fn a_sticky_window_keeps_the_focus_unless_another_is_chosen() {
+    let (mut state, ids) = state(3);
+    run(&mut state, "monitor -d a b").unwrap();
+    run(&mut state, "node -d b").unwrap();
+    run(&mut state, "node -g sticky").unwrap();
+    run(&mut state, "node any.!local -f").unwrap();
+    assert_eq!(state.focused(), Some(ids[2]));
+    run(&mut state, "node any.sticky -f").unwrap();
+    run(&mut state, "desktop -f a").unwrap();
+    assert_eq!(state.focused(), Some(ids[1]));
+}
+
+#[test]
+fn a_sticky_window_stays_below_the_one_it_follows() {
+    let (mut state, ids) = state(4);
+    run(&mut state, "monitor -d a b").unwrap();
+    run(&mut state, "node @/1 -g sticky").unwrap();
+    run(&mut state, "node -d b --follow").unwrap();
+    assert_eq!(state.stack(), ids);
+}
+
+#[test]
+fn the_focus_is_on_top_after_a_change_elsewhere() {
+    let (mut state, ids) = state(3);
+    run(&mut state, "monitor -d a b").unwrap();
+    run(&mut state, "node -d b").unwrap();
+    // This hides the window that had the focus, not the one that gets it.
+    run(&mut state, "node -f any.!local -g hidden").unwrap();
+    assert_eq!(state.focused(), Some(ids[2]));
+    assert_eq!(state.stack().last(), Some(&ids[2]));
+    assert_eq!(state.desktops()[0].focus, Some(ids[0]));
+}
+
+#[test]
+fn a_saved_focus_on_a_hidden_window_moves() {
+    let (mut state, ids) = state(2);
+    run(&mut state, "node @/1 -g hidden").unwrap();
+    let saved = state.to_json().unwrap();
+    let focus = |id: NodeId| format!("\"focus\":{}", serde_json::to_string(&id).unwrap());
+    let damaged = saved.replace(&focus(ids[1]), &focus(ids[0]));
+    assert_ne!(damaged, saved);
+    let loaded = State::from_json(&damaged).unwrap();
+    assert_eq!(loaded.focused(), Some(ids[1]));
 }

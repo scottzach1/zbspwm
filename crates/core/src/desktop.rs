@@ -17,8 +17,8 @@ pub struct Desktop {
     pub window_gap: i32,
     #[serde(default)]
     pub layout: Layout,
-    /// A window, or a split with everything below it. A desktop with windows
-    /// always has one.
+    /// A window, or a split with everything below it. There is always one when
+    /// the desktop has a window that is not hidden.
     pub focus: Option<NodeId>,
 }
 
@@ -291,6 +291,14 @@ impl State {
     }
 
     fn remove_desktop(&mut self, id: DesktopId, heir: DesktopId) -> Result<(), String> {
+        let is_shown = self.shown() == id;
+        let sticky = if is_shown {
+            self.sticky_nodes()
+        } else {
+            Vec::new()
+        };
+        // The focus stays on a sticky node, as when another desktop is shown.
+        let focus = self.focused().filter(|id| sticky.contains(id));
         if let Some(root) = self.tree().root(id) {
             let node = self.desktop(heir).focus;
             let to = Place {
@@ -298,17 +306,26 @@ impl State {
                 node,
             };
             // Without the desktop its windows would be lost.
-            if !self.move_to(root, to, false) {
+            if !self.transfer(root, to, false) {
                 return Err(String::new());
             }
         }
         self.history.forget(|place| place.desktop == id);
-        self.desktops.retain(|desktop| desktop.id != id);
-        if self.shown() == id {
+        if is_shown {
             let last = self.history.newest_first().next();
-            let next = last.map_or(self.desktops[0].id, |place| place.desktop);
-            self.show(next, None);
+            let mut others = self.desktops.iter().map(|desktop| desktop.id);
+            let first = others.find(|&other| other != id);
+            let next = last.map(|place| place.desktop).or(first).unwrap_or(heir);
+            for id in sticky {
+                if self.tree().desktop_of(id) != Some(next) {
+                    let node = self.desktop(next).focus;
+                    let desktop = next;
+                    self.transfer(id, Place { desktop, node }, false);
+                }
+            }
+            self.show(next, focus);
         }
+        self.desktops.retain(|desktop| desktop.id != id);
         Ok(())
     }
 

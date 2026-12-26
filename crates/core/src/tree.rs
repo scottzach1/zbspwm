@@ -95,6 +95,11 @@ pub struct Flags {
     pub locked: bool,
     /// New windows are not inserted here, if possible.
     pub private: bool,
+    /// Not on screen, and without room in the layout. Only set for windows: a
+    /// split is hidden when all its windows are, see `Tree::is_hidden`.
+    pub hidden: bool,
+    /// On whichever desktop is shown.
+    pub sticky: bool,
 }
 
 impl Flags {
@@ -103,6 +108,8 @@ impl Flags {
             Flag::Marked => self.marked,
             Flag::Locked => self.locked,
             Flag::Private => self.private,
+            Flag::Hidden => self.hidden,
+            Flag::Sticky => self.sticky,
         }
     }
 
@@ -111,6 +118,8 @@ impl Flags {
             Flag::Marked => self.marked = value,
             Flag::Locked => self.locked = value,
             Flag::Private => self.private = value,
+            Flag::Hidden => self.hidden = value,
+            Flag::Sticky => self.sticky = value,
         }
     }
 }
@@ -315,7 +324,32 @@ impl Tree {
     /// Whether everything from `top` down leaves its room in the layout to others.
     pub fn is_vacant(&self, top: NodeId) -> bool {
         let leaves = self.leaves_below(top).into_iter();
-        leaves.map(|id| self.node(id)).all(|n| !n.shape.is_tiled())
+        leaves
+            .map(|id| self.node(id))
+            .all(|node| node.flags.hidden || !node.shape.is_tiled())
+    }
+
+    /// Whether nothing from `top` down is on screen, and so nothing can be focused.
+    pub fn is_hidden(&self, top: NodeId) -> bool {
+        let mut leaves = self.leaves_below(top).into_iter();
+        leaves.all(|id| self.node(id).flags.hidden)
+    }
+
+    /// Whether a node has a flag. That a split is hidden depends on its windows.
+    pub(crate) fn has_flag(&self, id: NodeId, flag: Flag) -> bool {
+        match flag {
+            Flag::Hidden => self.is_hidden(id),
+            flag => self.get(id).is_some_and(|node| node.flags.has(flag)),
+        }
+    }
+
+    /// As in bspwm, a node without room has no preselection. Returns those nodes.
+    pub(crate) fn drop_presels(&mut self, top: NodeId) -> BTreeSet<NodeId> {
+        let vacant = self.vacant(top);
+        for &id in &vacant {
+            self.node_mut(id).presel = None;
+        }
+        vacant
     }
 
     /// Like `is_vacant`, for every node from `top` down.
@@ -325,7 +359,10 @@ impl Tree {
         for id in self.below(top).into_iter().rev() {
             let is_vacant = match self.children(id) {
                 Some((first, second)) => vacant.contains(&first) && vacant.contains(&second),
-                None => !self.node(id).shape.is_tiled(),
+                None => {
+                    let node = self.node(id);
+                    node.flags.hidden || !node.shape.is_tiled()
+                }
             };
             if is_vacant {
                 vacant.insert(id);
@@ -697,11 +734,7 @@ impl Tree {
         if let Some(root) = self.root(desktop) {
             let (width, height) = (rect.width.max(0), rect.height.max(0));
             let rect = Rect::new(rect.x, rect.y, width, height);
-            let vacant = self.vacant(root);
-            // As in bspwm, a node without room has no preselection.
-            for &id in &vacant {
-                self.node_mut(id).presel = None;
-            }
+            let vacant = self.drop_presels(root);
             if is_monocle {
                 for id in self.below(root) {
                     self.node_mut(id).rect = rect;

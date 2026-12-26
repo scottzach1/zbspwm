@@ -38,6 +38,17 @@ def leaves(n):
     return [n["id"]] if n["client"] else leaves(n["firstChild"]) + leaves(n["secondChild"])
 
 
+def sticky(n):
+    return n is not None and (n["sticky"] or sticky(n["firstChild"]) or sticky(n["secondChild"]))
+
+
+def hidden(n):
+    if n is None:
+        return []
+    below = hidden(n["firstChild"]) + hidden(n["secondChild"])
+    return below + [n["id"]] if n["hidden"] else below
+
+
 def desktop_selector(rng):
     """A random desktop selector, with a reference and modifiers now and then."""
     text = rng.choice(["next", "prev", "older", "newer", "last", "newest", "any", "focused",
@@ -67,7 +78,7 @@ def selector(rng):
         text += "." + rng.choice(["", "", "!"]) + rng.choice([
             "window", "leaf", "marked", "private", "locked", "automatic", "local", "tiled",
             "focused", "active", "descendant_of", "ancestor_of", "same_class", "floating", "normal",
-            "pseudo_tiled", "fullscreen"])
+            "pseudo_tiled", "fullscreen", "hidden", "sticky"])
     return f"{selector(rng)}#{text}" if rng.random() < 0.1 else text
 
 
@@ -118,6 +129,7 @@ def action(rng):
         lambda: ["-E"],
         lambda: ["-B"],
         lambda: ["-C", pick(["forward", "backward"])],
+        lambda: ["-g", pick(["hidden", "hidden", "sticky"]) + pick(["", "", "=on", "=off"])],
         lambda: ["-g", pick(["marked", "locked", "private"]) + pick(["", "", "=on", "=off"])],
     ])()
 
@@ -217,7 +229,7 @@ class Session:
         if n is None:
             return None
         node = {"cell": rect(n["rectangle"])}
-        node.update({flag: True for flag in ["marked", "locked", "private"] if n[flag]})
+        node.update({flag: True for flag in ["marked", "locked", "private", "hidden", "sticky"] if n[flag]})
         if n["presel"]:
             node["presel"] = [n["presel"]["splitDir"], n["presel"]["splitRatio"]]
         if n["client"]:
@@ -286,6 +298,16 @@ class Session:
                     # calls it a success.
                     actions = [a for a in actions if a[0] in "-f-s-n-d"] or [["-f", selector(rng)]]
                 args = ["node", *target, *(a for action in actions for a in action)]
+                some_hidden = "hidden" in " ".join(args) or any(hidden(d["root"]) for d in before)
+                if "-C" in args and some_hidden:
+                    # bspwm lets a hidden window trade places if it is the first.
+                    args = ["node", "-E"]
+                if not before[shown]["focusedNodeId"] and re.search("older|newer", " ".join(args)):
+                    # A failing command still moves on in bspwm's paused history.
+                    args = ["node", "-E"]
+                if "-t" in args and "-z" in args[args.index("-t"):]:
+                    # bspwm still measures with the old size of the window.
+                    args = args[:args.index("-t") + 2]
                 # Windows have a ratio in bspwm too, although nothing uses it.
                 # zbspwm has none, so only record what happens to splits.
                 if "-r" in args:
@@ -294,6 +316,10 @@ class Session:
                 args = ["wm", "-h", rng.choice(["on", "on", "off"])]
             elif op == "desktop":
                 args = desktop_action(rng)
+                if any(sticky(d["root"]) for d in before) and args[-1] != "-f" and "-f" not in args[:-1]:
+                    # bspwm loses sticky windows with their desktop, and moves
+                    # them twice when it changes the order.
+                    args = ["desktop", "-f", desktop_selector(rng)]
                 if "-o" in args:
                     # bspwm takes further names for commands.
                     args = args[:2 + len(before)]
@@ -325,8 +351,11 @@ class Session:
                 # bspwm can forget most of its history when it forgets one place.
                 raise Stop
         desktops, entry["shown"] = self.settle()
-        if any(d["root"] and not d["focusedNodeId"] for d in desktops):
+        if any(d["root"] and not d["root"]["hidden"] and not d["focusedNodeId"] for d in desktops):
             # A focused split was dissolved from outside. zbspwm focuses a window.
+            raise Stop
+        if any(d["focusedNodeId"] in hidden(d["root"]) for d in desktops):
+            # Swapping can focus a hidden window. zbspwm focuses another one.
             raise Stop
         stack = subprocess.run(
             ["xprop", "-root", "_NET_CLIENT_LIST_STACKING"],

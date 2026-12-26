@@ -118,9 +118,9 @@ tree() { bspc query -T -d | jq 'del(.. | .title?)'; }
 in_place() {
 	local gap=$1 corner color corners
 	corners=$(tree | jq -r --argjson gap "$gap" '.focusedNodeId as $f
-		| .. | select(.client? != null) | (if .id == $f then "00ff00" else "ff0000" end) as $c
+		| .. | select(.client? != null and (.hidden | not)) | (if .id == $f then "00ff00" else "ff0000" end) as $c
 		| .rectangle | "\(.x),\(.y) \($c)", "\(.x + .width - $gap - 1),\(.y + .height - $gap - 1) \($c)"')
-	[[ $(wc -l <<<"$corners") == 10 ]] || return 1
+	[[ $(wc -l <<<"$corners") == "${2:-10}" ]] || return 1
 	# One picture, because river starts a manage sequence after each, and that
 	# would hide a missing one. Pixels follow a header of 16 bytes.
 	grim -t ppm "$dir/screen"
@@ -308,6 +308,17 @@ monocle() {
 eventually "the window does not fill the desktop" monocle
 bspc desktop -l next
 eventually "the windows are not next to each other again" in_place 6
+
+# A hidden window leaves its room to the others.
+count=$(tree | jq '[.. | select(.client? != null)] | length')
+bspc node -g hidden
+hidden_one() { [[ $(tree | jq '[.. | select(.client? != null and .hidden)] | length') == 1 ]]; }
+hidden_one || fail "no window is hidden"
+eventually "the others do not fill the room of the hidden window" in_place 6 8
+bspc node any.hidden.window -g hidden=off
+bspc node last -f
+eventually "the hidden window did not come back" in_place 6
+windows "$count" || fail "hiding a window closed one"
 # This one has to stay hidden through the restart and the crash below.
 bspc desktop -f III
 # Not all bspc commands change it.
