@@ -38,6 +38,8 @@ echo "\$\$" >"$dir/pid"
 exec "$zwm"
 INIT
 chmod +x "$dir/init"
+# Left by an earlier river, whose window was just closed. It must have no effect.
+printf '1-1\n{}' >"$dir/zwm-wayland-1.json"
 env -u DISPLAY -u WAYLAND_DISPLAY XDG_RUNTIME_DIR="$dir" TERMINAL=foot \
 	WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1 \
 	river -c "$dir/init" >"$dir/log" 2>&1 &
@@ -45,6 +47,7 @@ river=$!
 eventually "river did not start" test -s "$dir/display"
 export XDG_RUNTIME_DIR=$dir WAYLAND_DISPLAY
 WAYLAND_DISPLAY=$(cat "$dir/display")
+[[ $WAYLAND_DISPLAY == wayland-1 ]] || fail "the saved layout has the wrong name"
 export BSPWM_SOCKET=$dir/zwm-$WAYLAND_DISPLAY.sock
 eventually "zwm did not open its socket" test -S "$BSPWM_SOCKET"
 [[ $(stat -c %a "$BSPWM_SOCKET") == 600 ]] || fail "others can reach the socket"
@@ -98,7 +101,8 @@ in_place() {
 class() { tree | jq -r '.focusedNodeId as $f | .. | select(.client? != null and .id == $f).client.className'; }
 # Types a word and checks that only the focused window gets it.
 keyboard() {
-	wtype "$1" -k Return
+	# The pause is for its new keyboard, or the first letter can get lost.
+	wtype -s 100 "$1" -k Return
 	eventually "the keyboard is not on $(class)" grep -qx "$1" "$dir/$(class)"
 	[[ $(grep -lx "$1" "$dir"/w[123] | wc -l) == 1 ]] || fail "several windows got the keyboard"
 }
