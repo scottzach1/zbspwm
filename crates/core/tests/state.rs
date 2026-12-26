@@ -151,6 +151,9 @@ fn rejects_damaged_saved_state() {
     }
     assert!(State::from_json(&good[..good.len() / 2]).is_none());
 
+    assert!(State::from_json(&self::state(500).0.to_json().unwrap()).is_some());
+    assert!(State::from_json(&self::state(600).0.to_json().unwrap()).is_none());
+
     // The same single window as node 1, which is fine, and as node 0.
     let mut state = State::default();
     state.add_window(Window::default());

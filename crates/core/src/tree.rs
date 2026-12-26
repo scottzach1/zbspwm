@@ -10,6 +10,9 @@ use crate::Rect;
 /// The smallest cell bspwm gives a window.
 const MIN_CELL: i32 = 32;
 
+/// The most nodes accepted from a file, for over 500 windows.
+const MAX_LOADED: usize = 1024;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct NodeId(pub u32);
 
@@ -116,6 +119,10 @@ impl Tree {
 
     /// Whether the links form one tree, for data that comes from a file.
     pub(crate) fn is_valid(&self) -> bool {
+        // Layout is recursive, so a very deep tree could exhaust the stack.
+        if self.nodes.len() > MAX_LOADED {
+            return false;
+        }
         let mut seen = BTreeSet::new();
         let mut stack: Vec<_> = self.root.map(|id| (id, None)).into_iter().collect();
         while let Some((id, parent)) = stack.pop() {
@@ -251,33 +258,41 @@ impl Tree {
         true
     }
 
-    fn min_size(&self, id: NodeId) -> (i32, i32) {
-        match self.node(id).kind {
-            Kind::Leaf(_) => (MIN_CELL, MIN_CELL),
-            Kind::Split {
-                axis,
-                first,
-                second,
-                ..
-            } => {
-                let (a, b) = (self.min_size(first), self.min_size(second));
-                match axis {
-                    Axis::Vertical => (a.0 + b.0, a.1.max(b.1)),
-                    Axis::Horizontal => (a.0.max(b.0), a.1 + b.1),
+    /// The least room each node needs.
+    fn min_sizes(&self) -> BTreeMap<NodeId, (i32, i32)> {
+        let mut sizes = BTreeMap::new();
+        // Children come after their parents, so go backwards.
+        for id in self.ids().into_iter().rev() {
+            let size = match self.node(id).kind {
+                Kind::Leaf(_) => (MIN_CELL, MIN_CELL),
+                Kind::Split {
+                    axis,
+                    first,
+                    second,
+                    ..
+                } => {
+                    let (a, b): ((i32, i32), (i32, i32)) = (sizes[&first], sizes[&second]);
+                    match axis {
+                        Axis::Vertical => (a.0 + b.0, a.1.max(b.1)),
+                        Axis::Horizontal => (a.0.max(b.0), a.1 + b.1),
+                    }
                 }
-            }
+            };
+            sizes.insert(id, size);
         }
+        sizes
     }
 
     /// Gives every node its rectangle.
     pub fn layout(&mut self, rect: Rect) {
         if let Some(root) = self.root {
             let (width, height) = (rect.width.max(0), rect.height.max(0));
-            self.layout_node(root, Rect::new(rect.x, rect.y, width, height));
+            let rect = Rect::new(rect.x, rect.y, width, height);
+            self.layout_node(root, rect, &self.min_sizes());
         }
     }
 
-    fn layout_node(&mut self, id: NodeId, rect: Rect) {
+    fn layout_node(&mut self, id: NodeId, rect: Rect, min: &BTreeMap<NodeId, (i32, i32)>) {
         self.node_mut(id).rect = rect;
         let Kind::Split {
             axis,
@@ -288,7 +303,7 @@ impl Tree {
         else {
             return;
         };
-        let (min_first, min_second) = (self.min_size(first), self.min_size(second));
+        let (min_first, min_second) = (min[&first], min[&second]);
         let (length, min_first, min_second) = match axis {
             Axis::Vertical => (rect.width, min_first.0, min_second.0),
             Axis::Horizontal => (rect.height, min_first.1, min_second.1),
@@ -319,7 +334,7 @@ impl Tree {
                 Rect::new(x, y + fence, width, height - fence),
             ),
         };
-        self.layout_node(first, a);
-        self.layout_node(second, b);
+        self.layout_node(first, a, min);
+        self.layout_node(second, b, min);
     }
 }
