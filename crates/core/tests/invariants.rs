@@ -100,6 +100,11 @@ const ACTIONS: &[&str] = &[
     "-g marked",
     "-g private",
     "-g locked",
+    "-t floating",
+    "-t fullscreen",
+    "-t ~pseudo_tiled",
+    "-t tiled",
+    "-v 5000 -20",
 ];
 const OTHERS: &[&str] = &[
     "desktop -f DESKTOP",
@@ -114,6 +119,8 @@ const OTHERS: &[&str] = &[
     "monitor -d a b 2 d",
     "monitor -a e",
     "monitor -o b a",
+    "desktop -l next",
+    "desktop DESKTOP -l monocle",
     "wm -h off",
     "wm -h on",
     "config window_gap 30",
@@ -156,6 +163,9 @@ fn check(state: &State, windows: usize, at: &str) {
     assert_eq!(tree.windows().count(), windows, "{at}: windows");
     let shown = tree.leaves(state.shown()).len();
     assert_eq!(state.placements().len(), shown, "{at}: placements");
+    let stack: BTreeSet<_> = state.stack().iter().copied().collect();
+    assert_eq!(stack, seen, "{at}: windows in the stack");
+    assert_eq!(state.stack().len(), windows, "{at}: size of the stack");
     let saved = state.to_json().unwrap();
     let loaded = State::from_json(&saved).unwrap_or_else(|| panic!("{at}: cannot load {saved}"));
     assert_eq!(
