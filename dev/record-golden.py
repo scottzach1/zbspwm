@@ -3,13 +3,19 @@
 
 Each run has its own Xvfb display, chosen by Xvfb because it is free, and its own
 bspwm socket, so it cannot touch the session it is started from. Runs go in
-parallel. Needs Xvfb, bspwm, bspc and xterm. Usage: dev/record-golden.py OUTPUT
+parallel. Needs Xvfb, bspwm, bspc, xterm and xmodmap.
+Usage: dev/record-golden.py OUTPUT [FIRST_SEED]
 """
-import json, os, random, subprocess, sys, tempfile, time
+import json, os, random, re, subprocess, sys, tempfile, time
 from concurrent.futures import ThreadPoolExecutor
 
 RUNS, STEPS, MOST_WINDOWS = 12, 150, 9
 DIRECTIONS = ["west", "south", "north", "east"]
+NAMES = ["a", "b", "c", "d", "e"]
+
+
+class Stop(Exception):
+    """bspwm is in a state that zbspwm does not copy."""
 
 
 def wait_for(what, check):
@@ -31,8 +37,23 @@ def leaves(n):
     return [n["id"]] if n["client"] else leaves(n["firstChild"]) + leaves(n["secondChild"])
 
 
+def desktop_selector(rng):
+    """A random desktop selector, with a reference and modifiers now and then."""
+    text = rng.choice(["next", "prev", "older", "newer", "last", "newest", "any", "focused",
+                       "^1", "^2", "^3", "^4", "^6", *NAMES])
+    for _ in range(rng.choice([0, 0, 0, 1, 1, 2])):
+        text += "." + rng.choice(["", "", "!"]) + rng.choice([
+            "occupied", "occupied", "focused", "active", "local", "tiled", "monocle",
+            "user_tiled", "user_monocle", "urgent"])
+    if rng.random() < 0.1:
+        return f"{desktop_selector(rng)}#{text}"
+    return "%" + rng.choice(NAMES) if rng.random() < 0.05 else text
+
+
 def selector(rng):
     """A random node selector, with a reference and modifiers now and then."""
+    if rng.random() < 0.1:
+        return f"@{desktop_selector(rng)}:" + rng.choice(["/", "/", "", "/1", "parent", "/2.!marked"])
     text = rng.choice(DIRECTIONS + [
         "next", "prev", "older", "newer", "last", "newest", "biggest", "smallest", "any",
         "first_ancestor", "focused", "@/", "@", "@parent", "@brother", "@first", "@second",
@@ -48,14 +69,37 @@ def selector(rng):
     return f"{selector(rng)}#{text}" if rng.random() < 0.1 else text
 
 
+def follow(rng):
+    return ["--follow"] if rng.random() < 0.5 else []
+
+
+def desktop_action(rng):
+    """One random `bspc desktop` or `bspc monitor` command."""
+    names = rng.sample(NAMES, rng.randint(1, 5))
+    target = [desktop_selector(rng)] if rng.random() < 0.3 else []
+    return rng.choices([
+        ["desktop", "-f", desktop_selector(rng)],
+        ["desktop", *target, "-f"],
+        ["desktop", *target, "-s", desktop_selector(rng), *follow(rng)],
+        ["desktop", *target, "-b", rng.choice(["next", "prev"])],
+        ["desktop", *target, "-n", rng.choice(NAMES)],
+        ["desktop", *target, "-r"],
+        ["monitor", "-d", *names],
+        ["monitor", "-a", *names[:2]],
+        ["monitor", "-o", *names],
+    ], [40, 5, 5, 5, 3, 4, 4, 6, 4])[0]
+
+
 def action(rng):
     """One random `bspc node` action."""
     pick = rng.choice
     return pick([
         lambda: ["-f", selector(rng)],
         lambda: ["-f"],
-        lambda: ["-s", selector(rng)],
-        lambda: ["-n", selector(rng)],
+        lambda: ["-s", selector(rng), *follow(rng)],
+        lambda: ["-n", selector(rng), *follow(rng)],
+        lambda: ["-d", desktop_selector(rng), *follow(rng)],
+        lambda: ["-d", desktop_selector(rng), *follow(rng)],
         lambda: ["-p", pick(["", "", "~"]) + pick(DIRECTIONS)],
         lambda: ["-p", "cancel"],
         lambda: ["-o", str(round(rng.uniform(0.02, 0.98), 2))],
@@ -107,11 +151,23 @@ class Session:
         assert self.bspc("config", "focus_follows_pointer")[1].strip() == "false"
 
     def bspc(self, *args):
-        r = subprocess.run(["bspc", *args], env=self.env, capture_output=True, text=True)
+        try:
+            r = subprocess.run(
+                ["bspc", *args], env=self.env, capture_output=True, text=True, timeout=5)
+        except subprocess.TimeoutExpired:
+            # Some searches from an empty desktop never end.
+            self.processes[1].kill()
+            raise Stop from None
         return r.returncode == 0, r.stdout
 
-    def desktop(self):
-        return json.loads(self.bspc("query", "-T", "-d")[1])
+    def desktops(self):
+        """Every desktop, and which one is shown."""
+        monitor = json.loads(self.bspc("query", "-T", "-m")[1])
+        ids = [d["id"] for d in monitor["desktops"]]
+        return monitor["desktops"], ids.index(monitor["focusedDesktopId"])
+
+    def leaves(self):
+        return [n for d in self.desktops()[0] for n in leaves(d["root"])]
 
     def settle(self):
         """Rotates by 0 degrees until nothing changes.
@@ -120,16 +176,23 @@ class Session:
         closes, and repeats the layout. bspwm also repeats it when xterm changes
         its size hints, so without this the result depends on the timing.
         """
+        # bspwm can leave a focus event waiting until the next event arrives. Every
+        # client hears about a changed key.
+        subprocess.run(["xmodmap", "-e", "keycode 255 = F24"], env=self.env, check=True)
         before = None
-        while before != (after := self.desktop()):
+        for _ in range(50):
+            if before == (after := self.desktops()):
+                return after
             before = after
-            self.bspc("node", "@/", "-R", "0")
-        return after
+            for i in range(len(after[0])):
+                self.bspc("node", f"@^{i + 1}:/", "-R", "0")
+        # It can go on moving windows back and forth by a pixel.
+        raise Stop
 
     def open(self):
         before = set(self.windows)
         process = self.run("xterm", env=self.env, stderr=subprocess.DEVNULL)
-        new = wait_for("a window", lambda: set(leaves(self.desktop()["root"])) - before)
+        new = wait_for("a window", lambda: set(self.leaves()) - before)
         self.windows[new.pop()] = (self.opened, process)
         self.opened += 1
 
@@ -138,7 +201,7 @@ class Session:
         number, process = self.windows.pop(node)
         process.terminate()
         process.wait()
-        wait_for("a window to close", lambda: node not in leaves(self.desktop()["root"]))
+        wait_for("a window to close", lambda: node not in self.leaves())
         return number
 
     def tidy(self, n):
@@ -162,33 +225,68 @@ class Session:
             return n and at
         return self.path(n["firstChild"], wanted, at + "1") or self.path(n["secondChild"], wanted, at + "2")
 
-    def step(self, rng):
+    def step(self, rng, steps_before):
         count = len(self.windows)
-        op = rng.choices(["open", "close", "find", "node", "wm", "config"], [20, 9, 25, 60, 6, 8])[0]
-        if count == 0 and op != "config":
+        op = rng.choices(
+            ["open", "close", "find", "node", "wm", "config", "desktop", "list"],
+            [20, 9, 25, 60, 6, 8, 25, 10])[0]
+        if not steps_before:
+            return self.finish({"op": "desktop", "arg": ["monitor", "-d", "a", "b", "c", "d"]})
+        if count == 0 and op in ["close", "node"]:
             op = "open"
         if count == MOST_WINDOWS and op == "open":
             op = "close"
         entry = {"op": op}
-        before = self.desktop()
+        before, shown = self.desktops()
         if op == "open":
             self.open()
         elif op == "close":
+            history = self.history()
             entry["arg"] = self.close(rng.choice(sorted(self.windows)))
+            left = {0, *self.leaves()}
+            if any(node in left for _, node in history - self.history()):
+                # Closing a window can lose other places too, as in finish().
+                raise Stop
         elif op == "find":
             entry["arg"] = selector(rng)
             found = self.bspc("query", "-N", "-n", entry["arg"])[1]
-            entry["found"] = self.path(before["root"], int(found, 16)) if found else None
+            entry["found"] = self.where(before, int(found, 16)) if found else None
+        elif op == "list":
+            mods = "." + desktop_selector(rng).partition(".")[2]
+            pick = rng.choice([[], ["-d"], ["-d", desktop_selector(rng)]])
+            pick += [] if mods == "." or "#" in mods else ["-d", mods]
+            what = rng.choice(["-D", "-N"])
+            if re.search(r"(older|newer|last|newest)[^#]*( |$)", " ".join(pick)):
+                # With these, -N lists only the node that had the focus there.
+                what = "-D"
+            entry["arg"] = ["query", what, *pick]
+            found = self.bspc(*entry["arg"])[1].split()
+            ids = [d["id"] for d in before]
+            entry["found"] = [
+                ids.index(int(i, 16)) if "-D" in entry["arg"] else self.where(before, int(i, 16))
+                for i in found]
         else:
             if op == "node":
-                args = ["node"] + ([selector(rng)] if rng.random() < 0.4 else [])
-                args += [a for _ in range(rng.choice([1, 1, 1, 2])) for a in action(rng)]
+                target = [selector(rng)] if rng.random() < 0.4 else []
+                actions = [action(rng) for _ in range(rng.choice([1, 1, 1, 2]))]
+                if before[shown]["root"] is None or any(":" in t for t in target):
+                    # bspwm does nothing to the root of an empty desktop, and
+                    # calls it a success.
+                    actions = [a for a in actions if a[0] in "-f-s-n-d"] or [["-f", selector(rng)]]
+                args = ["node", *target, *(a for action in actions for a in action)]
                 # Windows have a ratio in bspwm too, although nothing uses it.
                 # zbspwm has none, so only record what happens to splits.
                 if "-r" in args:
                     args[1:] = ["@parent"] + args[args.index("-r"):][:2]
             elif op == "wm":
                 args = ["wm", "-h", rng.choice(["on", "on", "off"])]
+            elif op == "desktop":
+                args = desktop_action(rng)
+                if "-o" in args:
+                    # bspwm takes further names for commands.
+                    args = args[:2 + len(before)]
+            elif rng.random() < 0.3:
+                args = ["config", "-d", desktop_selector(rng), "window_gap", str(rng.choice([0, 3, 25]))]
             else:
                 args = ["config", *rng.choice([
                     ("split_ratio", str(round(rng.uniform(0.02, 0.98), 3))),
@@ -196,16 +294,48 @@ class Session:
                     ("border_width", str(rng.choice([0, 1, 5, 30]))),
                 ])]
             entry["arg"] = args
-            entry["ok"] = self.bspc(*args)[0]
-        d = self.settle()
-        entry["focused"] = self.path(d["root"], d["focusedNodeId"])
-        entry["root"] = self.tidy(d["root"])
+        return self.finish(entry)
+
+    def history(self):
+        """The places that had the focus. Those on a desktop itself have node 0."""
+        history = json.loads(self.bspc("wm", "-d")[1])["focusHistory"]
+        return {(h["desktopId"], h["nodeId"]) for h in history}
+
+    def finish(self, entry):
+        if entry["op"] in ["node", "wm", "config", "desktop"]:
+            before = self.history()
+            entry["ok"] = self.bspc(*entry["arg"])[0]
+            exists = {d["id"] for d in self.desktops()[0]}
+            lost = {h for h in before - self.history() if h[0] in exists}
+            if lost and (entry["op"] == "desktop" or any(node == 0 for _, node in lost)):
+                # bspwm can forget most of its history when it forgets one place.
+                raise Stop
+        desktops, entry["shown"] = self.settle()
+        if any(d["root"] and not d["focusedNodeId"] for d in desktops):
+            # A focused split was dissolved from outside. zbspwm focuses a window.
+            raise Stop
+        entry["desktops"] = [{
+            "name": d["name"],
+            "gap": d["windowGap"],
+            "focused": self.path(d["root"], d["focusedNodeId"]),
+            "root": self.tidy(d["root"]),
+        } for d in desktops]
         return entry
+
+    def where(self, desktops, wanted):
+        """The number of a node's desktop, and where it is there."""
+        paths = [self.path(d["root"], wanted) for d in desktops]
+        return next(f"{i}:{path}" for i, path in enumerate(paths) if path)
 
     def stop(self):
         for process in reversed(self.processes):
             process.terminate()
-            process.wait()
+            try:
+                process.wait(5)
+            except subprocess.TimeoutExpired:
+                # bspwm misses a signal that comes just before it starts to wait.
+                process.kill()
+                process.wait()
 
 
 def record(seed):
@@ -218,9 +348,9 @@ def record(seed):
             steps = []
             try:
                 while len(steps) < STEPS:
-                    steps.append(session.step(rng))
-            except json.JSONDecodeError:
-                # bspwm divides by zero when a node has no size, and prints "nan".
+                    steps.append(session.step(rng, steps))
+            except (json.JSONDecodeError, Stop):
+                # Or bspwm divides by zero when a node has no size, and prints "nan".
                 print(f"run {seed} ends after {len(steps)} steps")
             return rect(monitor["rectangle"]), steps
         finally:

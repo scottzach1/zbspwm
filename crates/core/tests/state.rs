@@ -61,7 +61,7 @@ fn a_huge_gap_keeps_windows_in_order() {
 fn ignores_nodes_that_do_not_fit() {
     let (mut state, ids) = state(2);
     let before = state.to_json().unwrap();
-    let root = state.tree().root().unwrap();
+    let root = state.tree().root(state.shown()).unwrap();
     state.remove_window(root);
     state.remove_window(NodeId(999));
     state.focus(NodeId(999));
@@ -72,7 +72,7 @@ fn ignores_nodes_that_do_not_fit() {
     assert!(!tree.swap(ids[0], root));
     assert!(!tree.swap(ids[0], NodeId(999)));
     assert!(!tree.swap(ids[0], ids[0]));
-    assert_eq!(tree.leaves(), ids);
+    assert_eq!(tree.leaves(state.shown()), ids);
 }
 
 #[test]
@@ -159,7 +159,15 @@ fn rejects_bad_commands() {
         "query -T",
         "query -T -n .window",
         "query -N -n .nonsense",
-        "config -d last window_gap",
+        "config -d a:b window_gap",
+        "desktop",
+        "desktop -f a:b",
+        "desktop -f next.nonsense",
+        "desktop -b west",
+        "desktop -r -f",
+        "monitor -d",
+        "query -N --names",
+        "query -D -n .window",
         "config -d focused border_width",
         "config border_width -1",
         "config window_gap 40000",
@@ -352,8 +360,8 @@ fn rejects_damaged_saved_state() {
     for (from, to) in [
         ("\"last_id\":3", "\"last_id\":1"),
         ("\"last_id\":3", "\"last_id\":4294967295"),
-        ("\"root\":3", "\"root\":9"),
-        ("\"root\":3", "\"root\":1"),
+        ("{\"1\":3}", "{\"1\":9}"),
+        ("{\"1\":3}", "{\"1\":1}"),
         ("\"first\":1", "\"first\":2"),
         ("\"first\":1", "\"first\":3"),
         ("\"ratio\":0.5", "\"ratio\":1.5"),
@@ -373,20 +381,122 @@ fn rejects_damaged_saved_state() {
     state.add_window(Window::default());
     let good = state.to_json().unwrap();
     let zero = good
-        .replace("\"root\":1", "\"root\":0")
-        .replace("{\"1\":", "{\"0\":");
-    assert_eq!(zero.matches(":0,").count(), good.matches(":0,").count() + 1);
+        .replace("{\"1\":1}", "{\"1\":0}")
+        .replace("{\"1\":{", "{\"0\":{");
+    assert!(zero.contains("{\"1\":0}"), "{zero}");
     assert!(zero.contains("{\"0\":"), "{zero}");
     assert!(State::from_json(&zero).is_none());
+}
+
+fn names(state: &mut State) -> String {
+    let names = run(state, "query -D --names").unwrap_or_default();
+    names.trim_end().replace('\n', " ")
+}
+
+#[test]
+fn manages_desktops() {
+    let (mut state, ids) = state(2);
+    assert_eq!(names(&mut state), "Desktop");
+    assert_eq!(run(&mut state, "desktop -r"), Err(String::new()));
+    run(&mut state, "monitor -d I II III IV").unwrap();
+    run(&mut state, "monitor -a V").unwrap();
+    run(&mut state, "desktop ^2 -b prev").unwrap();
+    run(&mut state, "desktop V -b next").unwrap();
+    assert_eq!(names(&mut state), "V II I III IV");
+    run(&mut state, "monitor focused -o I II").unwrap();
+    assert_eq!(names(&mut state), "I II V III IV");
+
+    run(&mut state, "node -d IV --follow -d III --follow").unwrap();
+    assert_eq!(run(&mut state, "query -D -d --names").unwrap(), "III\n");
+    assert_eq!(state.focused(), Some(ids[1]));
+    assert_eq!(state.placements().len(), 1);
+    assert_eq!(
+        run(&mut state, "query -D -d .occupied --names").unwrap(),
+        "I\nIII\n"
+    );
+    // Windows go to another desktop when theirs is removed.
+    run(&mut state, "monitor -d I").unwrap();
+    assert_eq!(names(&mut state), "I");
+    assert_eq!(state.tree().leaves(state.shown()).len(), 2);
+}
+
+#[test]
+fn the_newest_desktop_can_be_one_that_was_just_emptied() {
+    // As in bspwm, which notes the focus again only when it moved.
+    let (mut state, _) = state(2);
+    run(&mut state, "monitor -d I II").unwrap();
+    let newest = "query -D -d newest --names";
+    run(&mut state, "node @brother -d II -n focused").unwrap();
+    assert_eq!(run(&mut state, newest).unwrap(), "II\n");
+    run(&mut state, "node -d II --follow -d I --follow").unwrap();
+    assert_eq!(run(&mut state, newest).unwrap(), "I\n");
+}
+
+#[test]
+fn desktops_that_do_not_exist_are_named() {
+    let (mut state, _) = state(1);
+    for command in [
+        "desktop -f nowhere",
+        "desktop -f ^9",
+        "node -d %next",
+        "query -D -d nowhere",
+        "config -d nowhere window_gap 1",
+    ] {
+        let error = run(&mut state, command).unwrap_err();
+        assert!(error.starts_with("There is no desktop"), "{command}");
+    }
+    // As in bspwm, nothing is said when a selector finds nothing.
+    assert_eq!(run(&mut state, "desktop -f next"), Err(String::new()));
+    assert_eq!(run(&mut state, "node -f @nowhere:/"), Err(String::new()));
+}
+
+#[test]
+fn a_gap_can_belong_to_a_desktop() {
+    let (mut state, ids) = state(1);
+    run(&mut state, "monitor -d I II").unwrap();
+    run(&mut state, "config window_gap 10").unwrap();
+    run(&mut state, "config -d focused window_gap 30").unwrap();
+    for (command, gap) in [
+        ("config window_gap", "10\n"),
+        ("config -d focused window_gap", "30\n"),
+        ("config -d II window_gap", "10\n"),
+    ] {
+        assert_eq!(run(&mut state, command).unwrap(), gap, "{command}");
+    }
+    let x = |state: &State| state.placement(ids[0]).content.x;
+    assert_eq!(x(&state), 100 + 30 + 1);
+    run(&mut state, "node -d II").unwrap();
+    assert!(state.placements().is_empty());
+    assert_eq!(x(&state), 100 + 10 + 1);
+}
+
+#[test]
+fn rejects_desktops_that_do_not_fit() {
+    let (mut state, _) = state(1);
+    run(&mut state, "monitor -d I II").unwrap();
+    let good = state.to_json().unwrap();
+    assert!(State::from_json(&good).is_some());
+    for (from, to) in [
+        ("\"shown\":1", "\"shown\":9"),
+        ("\"last_desktop\":2", "\"last_desktop\":1"),
+        ("\"last_desktop\":2", "\"last_desktop\":4294967295"),
+        ("\"roots\":{\"1\":", "\"roots\":{\"9\":"),
+        ("\"id\":2", "\"id\":1"),
+        (
+            "\"window_gap\":6,\"focus\":1",
+            "\"window_gap\":99999,\"focus\":1",
+        ),
+    ] {
+        assert!(good.contains(from), "{from} not in {good}");
+        assert!(State::from_json(&good.replace(from, to)).is_none(), "{to}");
+    }
 }
 
 #[test]
 fn loads_the_state_of_an_older_zbspwm() {
     let (state, ids) = state(2);
     let mut old: serde_json::Value = serde_json::from_str(&state.to_json().unwrap()).unwrap();
-    for name in ["focus", "history_paused", "needle"] {
-        old.as_object_mut().unwrap().remove(name).unwrap();
-    }
+    old["history"].as_object_mut().unwrap().remove("needle");
     old["config"].as_object_mut().unwrap().remove("window_gap");
     for node in old["tree"]["nodes"].as_object_mut().unwrap().values_mut() {
         node.as_object_mut().unwrap().remove("flags").unwrap();
@@ -399,23 +509,28 @@ fn loads_the_state_of_an_older_zbspwm() {
 
 #[test]
 fn repairs_a_stale_focus_history() {
+    let on_first = |nodes: &[u32]| {
+        let place = |node| format!("{{\"desktop\":1,\"node\":{node}}}");
+        let places: Vec<_> = nodes.iter().map(place).collect();
+        format!("\"places\":[{}]", places.join(","))
+    };
     let (state, ids) = state(2);
     let text = state.to_json().unwrap();
-    let stale = text.replace("\"history\":[1,2]", "\"history\":[2,3,77]");
+    let stale = text.replace(&on_first(&[1, 2]), &on_first(&[2, 3, 77]));
     assert_ne!(stale, text);
     assert_eq!(State::from_json(&stale).unwrap().focused(), Some(ids[1]));
     // Then the most recent one counts, or any if there is none.
     let lost = text.replace("\"focus\":2", "\"focus\":77");
     assert_ne!(lost, text);
     assert_eq!(State::from_json(&lost).unwrap().focused(), Some(ids[1]));
-    let empty = lost.replace("\"history\":[1,2]", "\"history\":[]");
+    let empty = lost.replace(&on_first(&[1, 2]), &on_first(&[]));
     assert_ne!(empty, lost);
     assert_eq!(State::from_json(&empty).unwrap().focused(), Some(ids[0]));
     // A walk through the history cannot be at a node that is not in it.
     let astray = text
-        .replace("\"history\":[1,2]", "\"history\":[2]")
-        .replace("\"needle\":null", "\"needle\":1");
-    assert!(astray.contains("\"needle\":1"));
+        .replace(&on_first(&[1, 2]), &on_first(&[2]))
+        .replace("\"needle\":null", "\"needle\":{\"desktop\":1,\"node\":1}");
+    assert!(astray.contains("\"needle\":{"));
     let loaded = State::from_json(&astray).unwrap().to_json().unwrap();
     assert!(loaded.contains("\"needle\":null"), "{loaded}");
 }

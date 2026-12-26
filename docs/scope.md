@@ -85,6 +85,13 @@ week, without missing anything.
   words before a mistake.
 - Only splits have a ratio and a direction. bspwm also keeps both for windows,
   where nothing uses them.
+- Desktops have no layout yet (`-l`), and there is one monitor, called `MONITOR`.
+  So `bspc desktop -m` and most `bspc monitor` options are unknown.
+- `query -N -d last` lists every node of that desktop. bspwm lists only the one
+  that had the focus there.
+- Losing one place from the focus history never loses others. A mistake in bspwm
+  can make it forget most of them, and `last` then finds nothing.
+- `bspc monitor -o` succeeds when it gets more names than there are desktops.
 - Minimum sizes are always up to date, and the layout settles at once. In bspwm,
   a closed window can leave an old minimum behind, and tiny windows can still
   move by a pixel later.

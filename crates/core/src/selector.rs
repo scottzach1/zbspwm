@@ -3,7 +3,9 @@
 use std::collections::BTreeMap;
 
 use crate::command::{direction, flag};
-use crate::{Axis, Direction, NodeId, State};
+use crate::desktop::parse_id;
+use crate::history::Place;
+use crate::{Axis, DesktopSelector, Direction, NodeId, State};
 
 /// Picks a node, seen from a reference, which is the focused node by default.
 #[derive(Clone, Debug, PartialEq)]
@@ -26,7 +28,12 @@ enum Base {
     Biggest,
     Smallest,
     Focused,
-    Path { from_root: bool, steps: Vec<Step> },
+    /// From the root or the focused node of a desktop, or from the reference.
+    Path {
+        desktop: Option<DesktopSelector>,
+        from_root: bool,
+        steps: Vec<Step>,
+    },
     Id(NodeId),
 }
 
@@ -48,12 +55,11 @@ pub struct Filter(Vec<(Property, bool)>);
 enum Property {
     Automatic,
     Focused,
-    /// Focused on its desktop. bspwm also asks this of the desktop itself, so
-    /// the negation holds for no node while there is one desktop.
+    /// Focused on the shown desktop. The negation needs neither to hold.
     Active,
     Leaf,
     Window,
-    /// Holds for every node while there is one desktop.
+    /// On the same desktop as the reference.
     Local,
     /// Holds for every window until there are other states and layers.
     Tiled,
@@ -68,16 +74,27 @@ enum Property {
     Split(Axis),
 }
 
+/// Parses modifiers without the first dot, such as `marked.!window`. The first
+/// one of a name counts, as in bspwm.
+pub(crate) fn modifiers<P>(
+    text: &str,
+    property: impl Fn(&str) -> Option<P>,
+) -> Option<Vec<(P, bool)>> {
+    let split = |word| match str::strip_prefix(word, '!') {
+        Some(name) => (name, false),
+        None => (word, true),
+    };
+    let words: BTreeMap<_, _> = text.split('.').rev().map(split).collect();
+    let words = words.into_iter();
+    words
+        .map(|(name, wanted)| Some((property(name)?, wanted)))
+        .collect()
+}
+
 impl Filter {
-    /// Parses modifiers without the first dot, such as `marked.!window`.
-    /// The first one of a name counts, as in bspwm.
     fn parse(text: &str) -> Option<Self> {
-        let split = |word| match str::strip_prefix(word, '!') {
-            Some(name) => (name, false),
-            None => (word, true),
-        };
-        let parse = |(name, wanted)| {
-            let property = match name {
+        let property = |name: &str| {
+            Some(match name {
                 "automatic" => Property::Automatic,
                 "focused" => Property::Focused,
                 "active" => Property::Active,
@@ -95,15 +112,9 @@ impl Filter {
                 "horizontal" => Property::Split(Axis::Horizontal),
                 "vertical" => Property::Split(Axis::Vertical),
                 name => Property::Flag(flag(name)?),
-            };
-            Some((property, wanted))
+            })
         };
-        let words: BTreeMap<_, _> = text.split('.').rev().map(split).collect();
-        words
-            .into_iter()
-            .map(parse)
-            .collect::<Option<_>>()
-            .map(Self)
+        modifiers(text, property).map(Self)
     }
 
     /// Parses a filter on its own, such as `.window`.
@@ -115,21 +126,49 @@ impl Filter {
 impl Selector {
     /// Parses a selector. `source` is the command, for the error message.
     pub fn parse(source: &str, text: &str) -> Result<Self, String> {
-        let part = |part: &str| {
-            let (base, filter) = match part.split_once('.') {
-                Some((base, modifiers)) => {
-                    let filter = Filter::parse(modifiers);
-                    let error = || format!("{source}: Invalid modifier found in '{part}'.\n");
-                    (base, filter.ok_or_else(error)?)
+        let mut parts = Vec::new();
+        let mut rest = Some(text);
+        while let Some(text) = rest {
+            // The desktop in `@next#last:/` can have a reference too.
+            let hash = match (text.rfind('@'), text.rfind('#'), text.rfind(':')) {
+                (Some(path), Some(hash), Some(colon)) if path < hash && hash < colon => {
+                    let before = path.checked_sub(1);
+                    before.filter(|&at| text.as_bytes()[at] == b'#')
                 }
-                None => (part, Filter::default()),
+                (_, hash, _) => hash,
             };
-            let base = Base::parse(base);
-            let error = || format!("{source}: Invalid descriptor found in '{part}'.\n");
-            Ok((base.ok_or_else(error)?, filter))
-        };
-        let parts = text.split('#').map(part).collect::<Result<_, String>>()?;
+            let part = hash.map_or(text, |hash| &text[hash + 1..]);
+            rest = hash.map(|hash| &text[..hash]);
+            parts.push(Self::parse_part(source, part)?);
+        }
+        parts.reverse();
         Ok(Self { parts })
+    }
+
+    fn parse_part(source: &str, part: &str) -> Result<(Base, Filter), String> {
+        let path = part.strip_prefix('@');
+        let (desktop, rest) = match path.and_then(|path| path.rsplit_once(':')) {
+            Some((desktop, path)) => {
+                let desktop = DesktopSelector::parse(source, desktop)?;
+                (Some(desktop), path)
+            }
+            None => (None, path.unwrap_or(part)),
+        };
+        let (base, filter) = match rest.split_once('.') {
+            Some((base, modifiers)) => {
+                let filter = Filter::parse(modifiers);
+                let error = || format!("{source}: Invalid modifier found in '{part}'.\n");
+                (base, filter.ok_or_else(error)?)
+            }
+            None => (rest, Filter::default()),
+        };
+        let base = if path.is_some() {
+            Base::parse_path(desktop, base)
+        } else {
+            Base::parse(base)
+        };
+        let error = || format!("{source}: Invalid descriptor found in '{part}'.\n");
+        Ok((base.ok_or_else(error)?, filter))
     }
 }
 
@@ -147,24 +186,21 @@ impl Base {
             "smallest" => Self::Smallest,
             "focused" => Self::Focused,
             _ => {
-                if let Some(path) = text.strip_prefix('@') {
-                    let steps = path.split('/').filter(|step| !step.is_empty());
-                    Self::Path {
-                        from_root: path.starts_with('/'),
-                        steps: steps.map(Step::parse).collect::<Option<_>>()?,
-                    }
-                } else if let Ok(dir) = direction(text) {
+                if let Ok(dir) = direction(text) {
                     Self::Direction(dir)
                 } else {
-                    let id = match text.strip_prefix("0x").or(text.strip_prefix("0X")) {
-                        // A sign would be accepted otherwise.
-                        Some(hex) if hex.starts_with('+') => return None,
-                        Some(hex) => u32::from_str_radix(hex, 16),
-                        None => text.parse(),
-                    };
-                    Self::Id(NodeId(id.ok()?))
+                    Self::Id(NodeId(parse_id(text)?))
                 }
             }
+        })
+    }
+
+    fn parse_path(desktop: Option<DesktopSelector>, path: &str) -> Option<Self> {
+        let steps = path.split('/').filter(|step| !step.is_empty());
+        Some(Self::Path {
+            desktop,
+            from_root: path.starts_with('/'),
+            steps: steps.map(Step::parse).collect::<Option<_>>()?,
         })
     }
 }
@@ -182,87 +218,147 @@ impl Step {
 }
 
 impl State {
-    pub(crate) fn matches(&self, id: NodeId, from: Option<NodeId>, filter: &Filter) -> bool {
+    pub(crate) fn matches(&self, place: Place, from: Place, filter: &Filter) -> bool {
         let tree = self.tree();
-        let Some(node) = tree.get(id) else {
+        let Some((id, node)) = place.node.and_then(|id| Some((id, tree.get(id)?))) else {
             return false;
         };
         let window = tree.window(id);
+        let is_shown = place.desktop == self.shown();
+        let has_focus = self.desktop(place.desktop).focus == Some(id);
         filter.0.iter().all(|&(property, wanted)| {
             let holds = match property {
                 Property::Automatic => node.presel.is_none(),
-                Property::Focused => self.focused() == Some(id),
-                Property::Active => self.focused() == Some(id),
+                Property::Focused => has_focus && is_shown,
+                Property::Active if wanted => has_focus && is_shown,
+                Property::Active => has_focus || is_shown,
                 Property::Leaf | Property::Window => window.is_some(),
-                Property::Local => true,
+                Property::Local => place.desktop == from.desktop,
                 Property::Never => false,
                 Property::Flag(flag) => node.flags.has(flag),
-                Property::DescendantOf => from.is_some_and(|from| tree.contains(from, id)),
-                Property::AncestorOf => from.is_some_and(|from| tree.contains(id, from)),
+                Property::DescendantOf => from.node.is_some_and(|from| tree.contains(from, id)),
+                Property::AncestorOf => from.node.is_some_and(|from| tree.contains(id, from)),
                 Property::Split(axis) => tree.axis(id) == Some(axis),
                 // For splits, bspwm accepts these when negated and refuses them
                 // otherwise.
                 Property::Tiled => window.is_some(),
                 Property::Special => false,
                 Property::SameClass => {
-                    let other = from.and_then(|from| tree.window(from));
+                    let other = from.node.and_then(|from| tree.window(from));
                     window.zip(other).is_some_and(|(a, b)| a.app_id == b.app_id)
                 }
             };
-            holds == wanted && (wanted || property != Property::Active)
+            holds == wanted
         })
     }
 
-    /// Finds the node that a selector names, if there is one.
-    pub(crate) fn select(&self, selector: &Selector, from: Option<NodeId>) -> Option<NodeId> {
+    /// Finds the node that a selector names, if there is one. The root of an empty
+    /// desktop is a place without a node.
+    pub(crate) fn select(&self, selector: &Selector, from: Place) -> Option<Place> {
         let mut parts = selector.parts.iter();
         let (base, filter) = parts.next_back()?;
         let from = if parts.len() == 0 {
             from
         } else {
             // As in bspwm, this starts at the present focus, also after a `-f`.
-            Some(parts.try_fold(self.focused(), |from, (base, filter)| {
-                self.find(base, filter, from).map(Some)
-            })??)
+            parts.try_fold(self.here(), |from, (base, filter)| {
+                self.find(base, filter, from)
+            })?
         };
         self.find(base, filter, from)
     }
 
-    fn find(&self, base: &Base, filter: &Filter, from: Option<NodeId>) -> Option<NodeId> {
+    /// Every node of every desktop, in the order given for one of them.
+    fn everywhere(
+        &self,
+        nodes: impl Fn(&Self, crate::DesktopId) -> Vec<NodeId>,
+    ) -> impl DoubleEndedIterator<Item = Place> {
+        let on = |desktop| {
+            let nodes = nodes(self, desktop).into_iter();
+            nodes.map(move |id| Place {
+                desktop,
+                node: Some(id),
+            })
+        };
+        let ids = self.desktops().iter().map(|desktop| desktop.id);
+        ids.flat_map(on).collect::<Vec<_>>().into_iter()
+    }
+
+    /// Every other node, starting after `from` and going round all desktops.
+    fn after(&self, from: Place) -> Vec<Place> {
+        let mut places: Vec<_> = self
+            .everywhere(|state, desktop| state.tree().in_order(desktop))
+            .collect();
+        let position = if from.node.is_some() {
+            places.iter().position(|&place| place == from)
+        } else {
+            // From an empty desktop, start with the next one.
+            let ids = self.desktops().iter().map(|desktop| desktop.id);
+            let earlier: Vec<_> = ids.take_while(|&id| id != from.desktop).collect();
+            let is_earlier = |place: &&Place| earlier.contains(&place.desktop);
+            Some(places.iter().filter(is_earlier).count())
+        };
+        // An earlier action of the same command may have removed it.
+        let Some(position) = position else {
+            return Vec::new();
+        };
+        places.rotate_left(position);
+        places.retain(|&place| place != from);
+        places
+    }
+
+    fn find(&self, base: &Base, filter: &Filter, from: Place) -> Option<Place> {
         let tree = self.tree();
-        let fits = |id: &NodeId| self.matches(*id, from, filter);
+        let fits = |place: &Place| self.matches(*place, from, filter);
+        let recall = |older| {
+            let fits = |place: &Place| place.node != from.node && fits(place);
+            self.history.recall(older, fits)
+        };
+        let leaves = || self.everywhere(|state, desktop| state.tree().leaves(desktop));
+        let area = |place: &Place| place.node.map_or(0, |id| self.area_of(id));
         match base {
-            Base::Direction(dir) => self.neighbor(from?, *dir, fits),
-            Base::Next => tree.after(from?).into_iter().find(fits),
-            Base::Prev => tree.after(from?).into_iter().rev().find(fits),
-            Base::Older => self.recall(from, true, filter),
-            Base::Newer => self.recall(from, false, filter),
-            Base::Newest => self.history().iter().rev().copied().find(fits),
-            Base::Any => tree.ids().into_iter().find(fits),
-            Base::FirstAncestor => tree.ancestors(from?).find(fits),
-            Base::Biggest => {
-                // The first of several equal ones wins, so search backwards.
-                let leaves = tree.leaves().into_iter().rev().filter(fits);
-                leaves.max_by_key(|&id| self.area_of(id))
+            Base::Direction(dir) => self.neighbor(from.node?, *dir, fits),
+            Base::Next => self.after(from).into_iter().find(fits),
+            Base::Prev => self.after(from).into_iter().rev().find(fits),
+            Base::Older => recall(true),
+            Base::Newer => recall(false),
+            Base::Newest => self.history.newest_first().find(fits),
+            Base::Any => self
+                .everywhere(|state, desktop| state.tree().on_desktop(desktop))
+                .find(fits),
+            Base::FirstAncestor => {
+                let ancestors = tree.ancestors(from.node?).map(Some);
+                ancestors.map(|node| Place { node, ..from }).find(fits)
             }
-            Base::Smallest => {
-                let leaves = tree.leaves().into_iter().filter(fits);
-                leaves.min_by_key(|&id| self.area_of(id))
-            }
-            Base::Focused => self.focused().filter(fits),
-            Base::Id(id) => Some(*id).filter(fits),
-            Base::Path { from_root, steps } => {
-                let mut id = if *from_root { tree.root() } else { from }?;
-                for step in steps {
-                    id = match step {
-                        Step::First => tree.children(id)?.0,
-                        Step::Second => tree.children(id)?.1,
-                        Step::Parent => tree.get(id)?.parent?,
-                        Step::Brother => tree.brother(id)?,
-                        Step::Fence(dir) => tree.fence(id, *dir)?,
-                    };
-                }
-                Some(id).filter(fits)
+            // The first of several equal ones wins, so search backwards.
+            Base::Biggest => leaves().rev().filter(fits).max_by_key(area),
+            Base::Smallest => leaves().filter(fits).min_by_key(area),
+            Base::Focused => Some(self.here()).filter(fits),
+            Base::Id(id) => self.place_of(*id).filter(fits),
+            Base::Path {
+                desktop: selector,
+                from_root,
+                steps,
+            } => {
+                let (desktop, start) = match selector {
+                    Some(selector) => {
+                        let desktop = self.find_desktop(selector, from.desktop).ok()?;
+                        (desktop, self.desktop(desktop).focus)
+                    }
+                    None => (from.desktop, from.node),
+                };
+                let root = tree.root(desktop);
+                let start = if *from_root { root } else { start };
+                let step = |id, step: &Step| match step {
+                    Step::First => Some(tree.children(id)?.0),
+                    Step::Second => Some(tree.children(id)?.1),
+                    Step::Parent => tree.get(id)?.parent,
+                    Step::Brother => tree.brother(id),
+                    Step::Fence(dir) => tree.fence(id, *dir),
+                };
+                let node = start.and_then(|start| steps.iter().try_fold(start, step));
+                let place = Place { desktop, node };
+                Some(place).filter(|place| root.is_none() || fits(place))
             }
         }
     }

@@ -5,6 +5,7 @@
 
 use std::str::FromStr;
 
+use crate::desktop::{DesktopAction, DesktopFilter, DesktopSelector, MonitorAction};
 use crate::selector::{Filter, Selector};
 use crate::{Axis, Color, Direction, NodeId};
 
@@ -15,10 +16,21 @@ pub enum Command {
         target: Option<Selector>,
         actions: Vec<NodeAction>,
     },
+    Desktop {
+        /// The shown desktop, if there is no selector.
+        target: Option<DesktopSelector>,
+        actions: Vec<DesktopAction>,
+    },
+    Monitor(MonitorAction),
     QueryTree(Target),
     QueryNodes(Query),
-    GetConfig(ConfigName),
-    SetConfig(ConfigKey),
+    QueryDesktops {
+        query: Query,
+        names: bool,
+    },
+    /// Without a desktop, the setting for all of them.
+    GetConfig(Option<DesktopSelector>, ConfigName),
+    SetConfig(Option<DesktopSelector>, ConfigKey),
     RecordHistory(bool),
     Restart,
     Quit,
@@ -27,23 +39,37 @@ pub enum Command {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Query {
     pub target: Target,
-    pub filter: Option<Filter>,
+    pub desktops: Option<DesktopFilter>,
+    pub nodes: Option<Filter>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Target {
     Everything,
-    Focused,
-    Node(Selector),
+    /// The shown one without a selector.
+    Desktop(Option<DesktopSelector>),
+    /// The focused one without a selector.
+    Node(Option<Selector>),
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum NodeAction {
     /// The target itself, if there is no selector.
     Focus(Option<Selector>),
-    Swap(Selector),
+    Swap {
+        with: Selector,
+        follow: bool,
+    },
     /// Inserts the target next to another node.
-    MoveTo(Selector),
+    MoveTo {
+        to: Selector,
+        follow: bool,
+    },
+    /// Inserts the target next to the focused node of a desktop.
+    SendTo {
+        desktop: DesktopSelector,
+        follow: bool,
+    },
     /// Chooses where the next window goes. With `toggle`, cancels the same choice.
     Preselect {
         dir: Direction,
@@ -213,6 +239,20 @@ impl<'a> Words<'a> {
         let word = self.need()?;
         Selector::parse(&self.context(), word)
     }
+
+    fn desktop(&mut self) -> Result<DesktopSelector, String> {
+        let word = self.need()?;
+        DesktopSelector::parse(&self.context(), word)
+    }
+
+    /// Whether the focus stays on a node that goes to another desktop.
+    fn follow(&mut self) -> bool {
+        let follow = self.rest.first() == Some(&"--follow");
+        if follow {
+            self.next();
+        }
+        follow
+    }
 }
 
 fn node(rest: &[&str]) -> Result<Command, String> {
@@ -237,16 +277,19 @@ fn node(rest: &[&str]) -> Result<Command, String> {
             }
             "-s" | "--swap" | "-n" | "--to-node" => {
                 let selector = words.selector()?;
-                // It only matters between desktops, of which there is one.
-                if words.rest.first() == Some(&"--follow") {
-                    words.next();
-                }
+                let follow = words.follow();
                 if matches!(option, "-s" | "--swap") {
-                    NodeAction::Swap(selector)
+                    let with = selector;
+                    NodeAction::Swap { with, follow }
                 } else {
-                    NodeAction::MoveTo(selector)
+                    let to = selector;
+                    NodeAction::MoveTo { to, follow }
                 }
             }
+            "-d" | "--to-desktop" => NodeAction::SendTo {
+                desktop: words.desktop()?,
+                follow: words.follow(),
+            },
             "-p" | "--presel-dir" => words.value(|word| {
                 if word == "cancel" {
                     return Some(NodeAction::CancelPreselect);
@@ -307,27 +350,130 @@ fn node(rest: &[&str]) -> Result<Command, String> {
     Ok(Command::Node { target, actions })
 }
 
+fn desktop(rest: &[&str]) -> Result<Command, String> {
+    let mut words = Words {
+        source: "desktop",
+        option: "",
+        rest,
+    };
+    let target = words.next_value();
+    let target = target.map(|word| DesktopSelector::parse("desktop", word));
+    let target = target.transpose()?;
+    if words.rest.is_empty() {
+        return Err("desktop: Missing commands.\n".into());
+    }
+    let mut actions = Vec::new();
+    while let Some(option) = words.next() {
+        words.option = option;
+        actions.push(match option {
+            "-f" | "--focus" => {
+                let selector = words.next_value();
+                let selector = selector.map(|word| DesktopSelector::parse(&words.context(), word));
+                DesktopAction::Focus(selector.transpose()?)
+            }
+            "-s" | "--swap" => {
+                let selector = words.desktop()?;
+                // It only matters between monitors, of which there is one.
+                words.follow();
+                DesktopAction::Swap(selector)
+            }
+            "-b" | "--bubble" => words.value(|word| match word {
+                "next" => Some(DesktopAction::Bubble { forward: true }),
+                "prev" => Some(DesktopAction::Bubble { forward: false }),
+                _ => None,
+            })?,
+            "-n" | "--rename" => DesktopAction::Rename(words.value(name)?),
+            "-r" | "--remove" if words.rest.is_empty() => DesktopAction::Remove,
+            "-r" | "--remove" => {
+                return Err(format!("desktop {option}: Trailing commands.\n"));
+            }
+            _ => return Err(format!("desktop: Unknown command: '{option}'.\n")),
+        });
+    }
+    Ok(Command::Desktop { target, actions })
+}
+
+/// A desktop's name. A line break would split a line of the report for bars.
+fn name(word: &str) -> Option<String> {
+    (!word.is_empty() && !word.contains(char::is_control)).then(|| word.into())
+}
+
+fn monitor(rest: &[&str]) -> Result<Command, String> {
+    // There is one monitor.
+    let rest = match rest {
+        ["focused" | "primary" | "^1", rest @ ..] => rest,
+        rest => rest,
+    };
+    let [option, names @ ..] = rest else {
+        return Err("monitor: Missing commands.\n".into());
+    };
+    let action = match *option {
+        "-d" | "--reset-desktops" => MonitorAction::SetDesktops,
+        "-a" | "--add-desktops" => MonitorAction::AddDesktops,
+        "-o" | "--reorder-desktops" => MonitorAction::OrderDesktops,
+        _ => {
+            return Err(format!(
+                "monitor: Unknown or unsupported command: '{option}'.\n"
+            ));
+        }
+    };
+    let mut words = Words {
+        source: "monitor",
+        option,
+        rest: names,
+    };
+    let mut names = vec![words.value(name)?];
+    while !words.rest.is_empty() {
+        names.push(words.value(name)?);
+    }
+    Ok(Command::Monitor(action(names)))
+}
+
 fn query(rest: &[&str]) -> Result<Command, String> {
     let mut words = Words {
         source: "query",
         option: "",
         rest,
     };
-    let (mut trees, mut nodes, mut target, mut filter) = (0, 0, None, None);
+    let (mut trees, mut desktops, mut nodes, mut names) = (0, 0, 0, false);
+    let mut target = None;
+    let (mut desktop_filter, mut node_filter) = (None, None);
     while let Some(option) = words.next() {
         words.option = option;
+        let bad_modifier =
+            |word: &str| format!("query {option}: Invalid modifier found in '{word}'.\n");
         match option {
             "-T" | "--tree" => trees += 1,
+            "-D" | "--desktops" => desktops += 1,
             "-N" | "--nodes" => nodes += 1,
-            "-d" | "--desktop" => target = Some(Target::Everything),
-            "-n" | "--node" => match words.next_value() {
-                None => target = Some(Target::Focused),
+            "--names" => names = true,
+            "-m" | "--monitor" => {
+                // There is one monitor.
+                if !matches!(words.next_value(), None | Some("focused" | "primary")) {
+                    return Err("query -m: Unsupported monitor.\n".into());
+                }
+                target = Some(Target::Everything);
+            }
+            "-d" | "--desktop" => match words.next_value() {
+                None => target = Some(Target::Desktop(None)),
                 Some(word) if word.starts_with('.') => {
-                    let error = || format!("query {option}: Invalid modifier found in '{word}'.\n");
-                    filter = Some(Filter::parse_alone(word).ok_or_else(error)?);
+                    let filter = DesktopFilter::parse_alone(word);
+                    desktop_filter = Some(filter.ok_or_else(|| bad_modifier(word))?);
                 }
                 Some(word) => {
-                    target = Some(Target::Node(Selector::parse(&words.context(), word)?));
+                    let selector = DesktopSelector::parse(&words.context(), word)?;
+                    target = Some(Target::Desktop(Some(selector)));
+                }
+            },
+            "-n" | "--node" => match words.next_value() {
+                None => target = Some(Target::Node(None)),
+                Some(word) if word.starts_with('.') => {
+                    let filter = Filter::parse_alone(word);
+                    node_filter = Some(filter.ok_or_else(|| bad_modifier(word))?);
+                }
+                Some(word) => {
+                    let selector = Selector::parse(&words.context(), word)?;
+                    target = Some(Target::Node(Some(selector)));
                 }
             },
             _ => {
@@ -337,27 +483,47 @@ fn query(rest: &[&str]) -> Result<Command, String> {
             }
         }
     }
-    match (trees, nodes, target) {
-        (0, 0, _) => Err("query: No commands given.\n".into()),
-        (1, 0, None) => Err("query -T: No options given.\n".into()),
-        (1, 0, Some(target)) => Ok(Command::QueryTree(target)),
-        (0, 1, target) => Ok(Command::QueryNodes(Query {
-            target: target.unwrap_or(Target::Everything),
-            filter,
-        })),
+    if names && desktops == 0 {
+        return Err("query: --names only applies to -D.\n".into());
+    }
+    let has_node_filter = node_filter.is_some();
+    let query = |target: Option<Target>| Query {
+        target: target.unwrap_or(Target::Everything),
+        desktops: desktop_filter,
+        nodes: node_filter,
+    };
+    match (trees, desktops, nodes) {
+        (0, 0, 0) => Err("query: No commands given.\n".into()),
+        (1, 0, 0) => {
+            let target = target.ok_or("query -T: No options given.\n")?;
+            Ok(Command::QueryTree(target))
+        }
+        (0, 1, 0) if has_node_filter => {
+            Err("query -D: Incompatible descriptor-free constraints.\n".into())
+        }
+        (0, 1, 0) => Ok(Command::QueryDesktops {
+            query: query(target),
+            names,
+        }),
+        (0, 0, 1) => Ok(Command::QueryNodes(query(target))),
         _ => Err("query: Multiple commands given.\n".into()),
     }
 }
 
 fn config(rest: &[&str]) -> Result<Command, String> {
-    // The gap can belong to a desktop. There is one, so it is the same setting.
-    let rest = match rest {
-        [
-            "-d" | "--desktop" | "-m" | "--monitor",
-            "focused",
-            rest @ ..,
-        ] if rest.first() == Some(&"window_gap") => rest,
-        rest => rest,
+    // Only the gap can belong to a desktop. There is one monitor, so for it the
+    // gap is the same as for all desktops.
+    let (desktop, rest) = match rest {
+        ["-m" | "--monitor", "focused", rest @ ..] if rest.first() == Some(&"window_gap") => {
+            (None, rest)
+        }
+        [option @ ("-d" | "--desktop"), selector, rest @ ..]
+            if rest.first() == Some(&"window_gap") =>
+        {
+            let source = format!("config {option}");
+            (Some(DesktopSelector::parse(&source, selector)?), rest)
+        }
+        rest => (None, rest),
     };
     let (key, value) = match rest {
         [key] => (*key, None),
@@ -373,7 +539,7 @@ fn config(rest: &[&str]) -> Result<Command, String> {
         _ => return Err(format!("config: Unknown setting: '{key}'.\n")),
     };
     let Some(value) = value else {
-        return Ok(Command::GetConfig(name));
+        return Ok(Command::GetConfig(desktop, name));
     };
     let parsed = match name {
         ConfigName::BorderWidth => {
@@ -389,7 +555,8 @@ fn config(rest: &[&str]) -> Result<Command, String> {
         ConfigName::FocusedBorderColor => Color::parse(value).map(ConfigKey::FocusedBorderColor),
     };
     let error = || format!("config: {key}: Invalid value: '{value}'.\n");
-    parsed.map(Command::SetConfig).ok_or_else(error)
+    let key = parsed.ok_or_else(error)?;
+    Ok(Command::SetConfig(desktop, key))
 }
 
 impl Command {
@@ -397,6 +564,8 @@ impl Command {
     pub fn parse(args: &[&str]) -> Result<Self, String> {
         match args {
             ["node", rest @ ..] => node(rest),
+            ["desktop", rest @ ..] => desktop(rest),
+            ["monitor", rest @ ..] => monitor(rest),
             ["query", rest @ ..] => query(rest),
             ["config", rest @ ..] => config(rest),
             ["wm", "-h" | "--record-history", value] => {

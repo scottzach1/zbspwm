@@ -51,6 +51,8 @@ struct ManagedWindow {
     /// Where the window is in the tree, once it is there.
     node: Option<NodeId>,
     proposed: Option<(i32, i32)>,
+    /// Unknown at first, because an earlier zbspwm may have hidden it.
+    visible: Option<bool>,
     closed: bool,
 }
 
@@ -173,7 +175,10 @@ impl River {
         let command = Command::parse(args)?;
         let changes = !matches!(
             command,
-            Command::QueryTree(_) | Command::QueryNodes(_) | Command::GetConfig(_)
+            Command::QueryTree(_)
+                | Command::QueryNodes(_)
+                | Command::QueryDesktops { .. }
+                | Command::GetConfig(..)
         );
         let result = self.state.apply(command);
         let Some(manager) = &self.manager else {
@@ -290,7 +295,7 @@ impl River {
 
     /// Finds the windows of a saved state again, and forgets those that are gone.
     fn match_windows(&mut self) {
-        let saved = self.state.tree().leaves();
+        let saved: Vec<_> = self.state.tree().windows().map(|(id, _)| id).collect();
         for window in &mut self.windows {
             window.node = self.state.find_window(&window.info.identifier);
             if let Some(known) = window.node.and_then(|node| self.state.window_mut(node)) {
@@ -435,13 +440,20 @@ impl River {
         }
     }
 
-    fn render(&self) {
+    fn render(&mut self) {
         let Some(manager) = &self.manager else { return };
-        for placement in &self.shown {
-            let window = self.windows.iter();
-            let Some(window) = window.into_iter().find(|w| w.node == Some(placement.node)) else {
-                continue;
-            };
+        for window in &mut self.windows {
+            let mut shown = self.shown.iter();
+            let placement = shown.find(|p| window.node == Some(p.node));
+            let was_visible = window.visible.replace(placement.is_some());
+            if was_visible != window.visible {
+                match placement {
+                    Some(_) => window.proxy.show(),
+                    None => window.proxy.hide(),
+                }
+            }
+            // The others are on another desktop, or new and without a place yet.
+            let Some(placement) = placement else { continue };
             let Rect {
                 x,
                 y,
@@ -521,6 +533,7 @@ impl Dispatch<RiverWindowManagerV1, ()> for River {
                 info: Window::default(),
                 node: None,
                 proposed: None,
+                visible: None,
                 closed: false,
             }),
             Event::Output { id } => river.outputs.push(Output {

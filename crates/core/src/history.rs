@@ -1,0 +1,96 @@
+//! What had the focus, ported from bspwm's `history.c`.
+
+use std::cell::Cell;
+use std::collections::BTreeSet;
+
+use serde::{Deserialize, Serialize};
+
+use crate::{DesktopId, NodeId};
+
+/// A node, or a desktop without a focused one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct Place {
+    pub desktop: DesktopId,
+    pub node: Option<NodeId>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct History {
+    /// Most recent last, and each only once.
+    places: Vec<Place>,
+    /// Set by `bspc wm -h off`, to walk through the history without changing it.
+    pub paused: bool,
+    /// Where that walk is.
+    needle: Cell<Option<Place>>,
+}
+
+impl History {
+    /// Notes the focus of a desktop. `is_shown` tells whether that desktop is the
+    /// one with the keyboard. Otherwise the place goes after others there.
+    pub fn record(&mut self, place: Place, is_shown: bool) {
+        if self.paused {
+            return;
+        }
+        if is_shown {
+            self.needle.set(None);
+        }
+        let old = self.places.iter().position(|other| *other == place);
+        if old.is_some_and(|old| old + 1 == self.places.len()) {
+            return;
+        }
+        let at = if is_shown || place.node.is_none() {
+            self.places.len()
+        } else {
+            let mut desktops = self.places.iter().map(|other| other.desktop);
+            let last = desktops.rposition(|desktop| desktop == place.desktop);
+            last.map_or(0, |last| last + 1)
+        };
+        self.places.insert(at, place);
+        if let Some(old) = old {
+            self.places.remove(old);
+        }
+    }
+
+    pub fn newest_first(&self) -> impl Iterator<Item = Place> {
+        self.places.iter().rev().copied()
+    }
+
+    /// Finds an earlier or later place.
+    pub fn recall(&self, older: bool, fits: impl Fn(&Place) -> bool) -> Option<Place> {
+        let needle = self.needle.get().filter(|_| self.paused);
+        let start = needle.and_then(|place| self.places.iter().position(|&other| other == place));
+        let start = start.or(self.places.len().checked_sub(1))?;
+        let found = if older {
+            self.places[..=start].iter().rev().copied().find(fits)
+        } else {
+            self.places[start..].iter().copied().find(fits)
+        };
+        // As in bspwm, a failed search still sets where the next one starts.
+        let next = found.filter(|_| self.paused);
+        self.needle.set(next.or(Some(self.places[start])));
+        found
+    }
+
+    /// Removes places that no longer exist.
+    pub fn forget(&mut self, gone: impl Fn(&Place) -> bool) {
+        if let Some(needle) = self.needle.get().filter(&gone) {
+            let before = self.places.iter().take_while(|place| **place != needle);
+            let before = before.copied().filter(|place| !gone(place));
+            self.needle.set(before.last());
+        }
+        self.places.retain(|place| !gone(place));
+    }
+
+    /// Fixes a history that comes from a file.
+    pub fn repair(&mut self, exists: impl Fn(&Place) -> bool) {
+        let mut seen = BTreeSet::new();
+        self.places.reverse();
+        self.places
+            .retain(|place| exists(place) && seen.insert(*place));
+        self.places.reverse();
+        let needle = self.needle.get();
+        self.needle
+            .set(needle.filter(|place| self.places.contains(place)));
+    }
+}

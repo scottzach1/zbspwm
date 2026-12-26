@@ -1,5 +1,5 @@
-//! The binary space partitioning tree of one desktop. Insertion, removal and
-//! layout are ported from bspwm's `tree.c`.
+//! The binary space partitioning trees, one for each desktop with windows.
+//! Insertion, removal and layout are ported from bspwm's `tree.c`.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -15,6 +15,9 @@ const MAX_LOADED: usize = 8192;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct NodeId(pub u32);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct DesktopId(pub u32);
 
 /// `Vertical` puts children side by side, as in bspwm.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -93,7 +96,8 @@ pub struct Node {
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Tree {
-    root: Option<NodeId>,
+    /// Desktops without windows have none.
+    roots: BTreeMap<DesktopId, NodeId>,
     nodes: BTreeMap<NodeId, Node>,
     last_id: u32,
 }
@@ -127,8 +131,25 @@ fn divide(rect: Rect, axis: Axis, fence: i32) -> (Rect, Rect) {
 }
 
 impl Tree {
-    pub fn root(&self) -> Option<NodeId> {
-        self.root
+    pub fn root(&self, desktop: DesktopId) -> Option<NodeId> {
+        self.roots.get(&desktop).copied()
+    }
+
+    pub(crate) fn desktops(&self) -> impl Iterator<Item = DesktopId> {
+        self.roots.keys().copied()
+    }
+
+    /// The desktop that a node is on.
+    pub fn desktop_of(&self, id: NodeId) -> Option<DesktopId> {
+        let top = self.ancestors(id).last().unwrap_or(id);
+        self.desktop_with_root(top)
+    }
+
+    fn desktop_with_root(&self, root: NodeId) -> Option<DesktopId> {
+        let mut roots = self.roots.iter();
+        roots
+            .find(|(_, id)| **id == root)
+            .map(|(desktop, _)| *desktop)
     }
 
     pub fn get(&self, id: NodeId) -> Option<&Node> {
@@ -191,10 +212,11 @@ impl Tree {
         id == top || self.ancestors(id).any(|ancestor| ancestor == top)
     }
 
-    /// Every other node, first to second with splits between their children,
-    /// starting after `id` and going round.
-    pub(crate) fn after(&self, id: NodeId) -> Vec<NodeId> {
-        let (mut ids, mut stack, mut next) = (Vec::new(), Vec::new(), self.root);
+    /// Every node of a desktop, first to second with splits between their
+    /// children.
+    pub(crate) fn in_order(&self, desktop: DesktopId) -> Vec<NodeId> {
+        let (mut ids, mut stack) = (Vec::new(), Vec::new());
+        let mut next = self.root(desktop);
         loop {
             while let Some(id) = next {
                 stack.push(id);
@@ -204,12 +226,6 @@ impl Tree {
             ids.push(id);
             next = self.children(id).map(|(_, second)| second);
         }
-        // An earlier action of the same command may have removed it.
-        let Some(position) = ids.iter().position(|&other| other == id) else {
-            return Vec::new();
-        };
-        ids.rotate_left(position);
-        ids.remove(0);
         ids
     }
 
@@ -247,9 +263,10 @@ impl Tree {
         ids
     }
 
-    /// Every node, parents before children and first before second.
-    pub fn ids(&self) -> Vec<NodeId> {
-        self.root.map_or_else(Vec::new, |root| self.below(root))
+    /// Every node of a desktop, parents before children and first before second.
+    pub fn on_desktop(&self, desktop: DesktopId) -> Vec<NodeId> {
+        let root = self.root(desktop);
+        root.map_or_else(Vec::new, |root| self.below(root))
     }
 
     /// Windows from `top` down, first to last.
@@ -259,21 +276,29 @@ impl Tree {
         ids
     }
 
-    /// Leaves from first to last.
-    pub fn leaves(&self) -> Vec<NodeId> {
-        let mut ids = self.ids();
-        ids.retain(|&id| self.window(id).is_some());
-        ids
+    /// The windows of a desktop, first to last.
+    pub fn leaves(&self, desktop: DesktopId) -> Vec<NodeId> {
+        let root = self.root(desktop);
+        root.map_or_else(Vec::new, |root| self.leaves_below(root))
     }
 
-    /// Whether the links form one tree, for data that comes from a file.
+    /// The windows of all desktops, in no useful order.
+    pub fn windows(&self) -> impl Iterator<Item = (NodeId, &Window)> {
+        let nodes = self.nodes.iter();
+        nodes.filter_map(|(&id, node)| match &node.kind {
+            Kind::Leaf(window) => Some((id, window)),
+            Kind::Split { .. } => None,
+        })
+    }
+
+    /// Whether the links form one tree for each desktop, for data that comes from a file.
     pub(crate) fn is_valid(&self) -> bool {
         // Layout is recursive, so a very deep tree could exhaust the stack.
         if self.nodes.len() > MAX_LOADED {
             return false;
         }
         let mut seen = BTreeSet::new();
-        let mut stack: Vec<_> = self.root.map(|id| (id, None)).into_iter().collect();
+        let mut stack: Vec<_> = self.roots.values().map(|&id| (id, None)).collect();
         while let Some((id, parent)) = stack.pop() {
             let Some(node) = self.nodes.get(&id) else {
                 return false;
@@ -320,7 +345,12 @@ impl Tree {
     /// Puts `new` where `old` was below `parent`.
     fn relink(&mut self, parent: Option<NodeId>, old: NodeId, new: NodeId) {
         match parent {
-            None => self.root = Some(new),
+            // Only `swap` moves roots between desktops, and does so itself.
+            None => {
+                if let Some(desktop) = self.desktop_with_root(old) {
+                    self.roots.insert(desktop, new);
+                }
+            }
             Some(parent) => {
                 if let Kind::Split { first, second, .. } = &mut self.node_mut(parent).kind {
                     let slot = if *first == old { first } else { second };
@@ -336,12 +366,18 @@ impl Tree {
         self.add(None, Kind::Leaf(window))
     }
 
-    /// Links `new`, which is not in the tree, next to `at`, or to the root without
-    /// one. Follows the preselection of `at`, or else splits its longest side and
+    /// Links `new`, which is not in a tree, next to `at`, or to the root of the
+    /// desktop without one. Follows the preselection of `at`, or else splits its longest side and
     /// puts `new` second.
-    pub(crate) fn attach(&mut self, new: NodeId, at: Option<NodeId>, ratio: f64) {
-        let Some(at) = at.or(self.root) else {
-            self.root = Some(new);
+    pub(crate) fn attach(
+        &mut self,
+        desktop: DesktopId,
+        new: NodeId,
+        at: Option<NodeId>,
+        ratio: f64,
+    ) {
+        let Some(at) = at.or(self.root(desktop)) else {
+            self.roots.insert(desktop, new);
             return;
         };
         let Node {
@@ -385,7 +421,7 @@ impl Tree {
         let brother = self.brother(id);
         let parent = self.nodes.get_mut(&id)?.parent.take();
         let Some((parent, brother)) = parent.zip(brother) else {
-            self.root = None;
+            self.roots.retain(|_, root| *root != id);
             return None;
         };
         let old = self.nodes.remove(&parent)?;
@@ -401,7 +437,7 @@ impl Tree {
         self.nodes.remove(&id);
     }
 
-    /// Exchanges the places of two nodes. Returns false when that is impossible,
+    /// Exchanges the places of two nodes, also between desktops. Returns false when that is impossible,
     /// because one is missing or contains the other.
     pub fn swap(&mut self, a: NodeId, b: NodeId) -> bool {
         let exist = self.nodes.contains_key(&a) && self.nodes.contains_key(&b);
@@ -409,15 +445,19 @@ impl Tree {
             return false;
         }
         let (pa, pb) = (self.node(a).parent, self.node(b).parent);
-        if pa == pb {
+        if pa == pb && pa.is_some() {
             if let Some(Kind::Split { first, second, .. }) = pa.map(|p| &mut self.node_mut(p).kind)
             {
                 std::mem::swap(first, second);
             }
             return true;
         }
+        // Look for both before either changes.
+        let (da, db) = (self.desktop_with_root(a), self.desktop_with_root(b));
         self.relink(pa, a, b);
         self.relink(pb, b, a);
+        self.roots.extend(da.map(|desktop| (desktop, b)));
+        self.roots.extend(db.map(|desktop| (desktop, a)));
         true
     }
 
@@ -548,10 +588,10 @@ impl Tree {
     }
 
     /// The least room each node needs.
-    fn min_sizes(&self) -> BTreeMap<NodeId, (i32, i32)> {
+    fn min_sizes(&self, root: NodeId) -> BTreeMap<NodeId, (i32, i32)> {
         let mut sizes = BTreeMap::new();
         // Children come after their parents, so go backwards.
-        for id in self.ids().into_iter().rev() {
+        for id in self.below(root).into_iter().rev() {
             let size = match self.node(id).kind {
                 Kind::Leaf(_) => (MIN_CELL, MIN_CELL),
                 Kind::Split {
@@ -572,12 +612,12 @@ impl Tree {
         sizes
     }
 
-    /// Gives every node its rectangle.
-    pub fn layout(&mut self, rect: Rect) {
-        if let Some(root) = self.root {
+    /// Gives every node of a desktop its rectangle.
+    pub fn layout(&mut self, desktop: DesktopId, rect: Rect) {
+        if let Some(root) = self.root(desktop) {
             let (width, height) = (rect.width.max(0), rect.height.max(0));
             let rect = Rect::new(rect.x, rect.y, width, height);
-            let min = self.min_sizes();
+            let min = self.min_sizes(root);
             // A ratio that changes to respect a minimum size can round to
             // another pixel in the next layout. Settle now, so that windows do
             // not move later. Two or three rounds do, the limit is for safety.

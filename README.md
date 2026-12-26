@@ -18,9 +18,9 @@ recorded from `bspwm` under Xvfb (and random configs and key sequences from
 Nobody should use this daily yet, myself included.
 
 What works so far: the tree, node commands, selectors, focus history, `sxhkdrc`
-hotkeys and chains, and surviving a restart. Desktops are being written now.
-Floating and fullscreen windows, rules, bars (layer shell), mouse support, and
-multiple monitors aren't there yet.
+hotkeys and chains, desktops, and surviving a restart. Floating and fullscreen
+windows, rules, bars (layer shell), mouse support, and multiple monitors aren't
+there yet.
 
 The plan and design notes are in [docs/scope.md](docs/scope.md),
 [docs/architecture.md](docs/architecture.md), and

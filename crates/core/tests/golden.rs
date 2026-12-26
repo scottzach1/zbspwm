@@ -8,7 +8,7 @@
 )]
 
 use serde_json::{Value, json};
-use zbspwm_core::{Command, Kind, NodeId, Rect, State, Window};
+use zbspwm_core::{Command, Desktop, DesktopId, Kind, NodeId, Rect, State, Window};
 
 fn rect(v: &Value) -> Rect {
     let n = |i: usize| v[i].as_i64().unwrap() as i32;
@@ -33,7 +33,6 @@ fn describe(state: &State, id: NodeId) -> Value {
             value[name] = json!(true);
         }
     }
-    // bspc prints ratios with six decimals.
     // bspwm prints ratios with "%lf", which rounds exact ties to even.
     let round = |ratio: f64| format!("{ratio:.6}").parse::<f64>().unwrap();
     if let Some(presel) = node.presel {
@@ -41,8 +40,7 @@ fn describe(state: &State, id: NodeId) -> Value {
     }
     match &node.kind {
         Kind::Leaf(window) => {
-            let placements = state.placements();
-            let p = placements.iter().find(|p| p.node == id).unwrap();
+            let p = state.placement(id);
             value["window"] = json!(window.identifier.parse::<u32>().unwrap());
             // bspwm's position is the corner of the border.
             value["tiled"] = json!([
@@ -74,6 +72,32 @@ fn path(state: &State, id: NodeId) -> String {
     };
     let is_first = state.tree().children(parent).unwrap().0 == id;
     path(state, parent) + if is_first { "1" } else { "2" }
+}
+
+fn describe_desktop(state: &State, desktop: &Desktop) -> Value {
+    let root = state.tree().root(desktop.id);
+    json!({
+        "name": desktop.name,
+        "gap": desktop.window_gap,
+        "focused": desktop.focus.map(|id| path(state, id)),
+        "root": root.map(|root| describe(state, root)),
+    })
+}
+
+fn position(state: &State, id: DesktopId) -> usize {
+    let mut desktops = state.desktops().iter();
+    desktops.position(|desktop| desktop.id == id).unwrap()
+}
+
+fn id(text: &str) -> u32 {
+    u32::from_str_radix(text.trim_start_matches("0x"), 16).unwrap()
+}
+
+/// The number of a node's desktop, and where it is there.
+fn place(state: &State, text: &str) -> String {
+    let id = NodeId(id(text));
+    let desktop = state.tree().desktop_of(id).unwrap();
+    format!("{}:{}", position(state, desktop), path(state, id))
 }
 
 /// Runs a command, and returns its reply unless it failed.
@@ -126,11 +150,21 @@ fn matches_bspwm() {
                 "close" => state.remove_window(opened[arg.parse::<usize>().unwrap()]),
                 "find" => {
                     let reply = bspc(&mut state, &["query", "-N", "-n", &arg]);
-                    let found = reply.map(|reply| {
-                        let id = reply.trim_end().trim_start_matches("0x");
-                        path(&state, NodeId(u32::from_str_radix(id, 16).unwrap()))
-                    });
+                    let found = reply.map(|reply| place(&state, reply.trim_end()));
                     assert_eq!(json!(found), step["found"], "{at}");
+                }
+                "list" => {
+                    let args = step["arg"].as_array().unwrap().iter();
+                    let args: Vec<_> = args.map(|arg| arg.as_str().unwrap()).collect();
+                    let reply = bspc(&mut state, &args).unwrap_or_default();
+                    let found = reply.lines().map(|line| {
+                        if args[1] == "-D" {
+                            json!(position(&state, DesktopId(id(line))))
+                        } else {
+                            json!(place(&state, line))
+                        }
+                    });
+                    assert_eq!(found.collect::<Value>(), step["found"], "{at}");
                 }
                 _ => {
                     let args = step["arg"].as_array().unwrap().iter();
@@ -143,11 +177,16 @@ fn matches_bspwm() {
             let mut loaded = State::from_json(&state.to_json().unwrap()).unwrap();
             loaded.set_area(rect(&golden["area"]));
             for state in [&state, &loaded] {
-                let root = state.tree().root();
-                let tree = root.map_or(Value::Null, |root| describe(state, root));
-                compare(&tree, &step["root"], &at, "/");
-                let focused = state.focused().map(|id| path(state, id));
-                assert_eq!(json!(focused), step["focused"], "{at}");
+                let expected = step["desktops"].as_array().unwrap();
+                assert_eq!(state.desktops().len(), expected.len(), "{at}");
+                assert_eq!(json!(position(state, state.shown())), step["shown"], "{at}");
+                for (desktop, expected) in state.desktops().iter().zip(expected) {
+                    let desktop = describe_desktop(state, desktop);
+                    compare(&desktop["root"], &expected["root"], &at, "/");
+                    for name in ["name", "gap", "focused"] {
+                        assert_eq!(desktop[name], expected[name], "{at}, {name}");
+                    }
+                }
             }
             state = loaded;
         }

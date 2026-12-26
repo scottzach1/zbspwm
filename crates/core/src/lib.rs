@@ -3,7 +3,9 @@
 #![forbid(unsafe_code)]
 
 mod command;
+mod desktop;
 mod geometry;
+mod history;
 mod selector;
 mod state;
 mod tree;
@@ -11,7 +13,9 @@ mod tree;
 pub use command::{
     Command, ConfigKey, ConfigName, Effect, Flag, NodeAction, Outcome, Query, Target,
 };
+pub use desktop::{Desktop, DesktopAction, DesktopFilter, DesktopSelector, MonitorAction};
 pub use geometry::{Direction, Rect};
+pub use history::Place;
 pub use selector::{Filter, Selector};
 pub use state::{Color, Config, Placement, State};
-pub use tree::{Axis, Flags, Kind, Node, NodeId, Presel, Tree, Window};
+pub use tree::{Axis, DesktopId, Flags, Kind, Node, NodeId, Presel, Tree, Window};

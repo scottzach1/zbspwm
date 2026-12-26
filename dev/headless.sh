@@ -25,8 +25,8 @@ eventually() {
 	done
 	fail "$what"
 }
-# A tree of N windows has 2N - 1 nodes.
-windows() { [[ $(bspc query -N | wc -l) == $(($1 ? 2 * $1 - 1 : 0)) ]]; }
+# On the shown desktop, where a tree of N windows has 2N - 1 nodes.
+windows() { [[ $(bspc query -N -d | wc -l) == $(($1 ? 2 * $1 - 1 : 0)) ]]; }
 # Waits for a new zbspwm to take over the socket.
 socket_id() { stat -c '%i %y' "$BSPWM_SOCKET"; }
 replaced() { [[ -S $BSPWM_SOCKET && $(socket_id) != "$old" ]]; }
@@ -206,6 +206,45 @@ bspc wm -r
 eventually "zbspwm did not restart in a chain" replaced
 keyboard whole
 
+# Desktops. The windows of the others are not on screen, and stay as they are.
+black() {
+	grim -t ppm "$dir/screen"
+	[[ $(tail -c +17 "$dir/screen" | od -An -v -tx1 | tr -d ' \n0' | wc -c) == 0 ]]
+}
+on() { [[ $(bspc query -D -d --names) == "$1" ]]; }
+bspc monitor -d I II III
+[[ $(bspc query -D --names | tr '\n' ' ') == "I II III " ]] || fail "the desktops have the wrong names"
+before=$(tree)
+bspc desktop -f ^2
+eventually "the windows of the first desktop are still on screen" black
+[[ $(tree | jq .root) == null ]] || fail "the second desktop has windows"
+bspc desktop -f last
+[[ $(tree) == "$before" ]] || fail "the first desktop changed"
+eventually "the windows of the first desktop did not come back" in_place 6
+keyboard back
+bspc node -d II --follow
+on II || fail "the desktop did not follow the window"
+in_place_alone() {
+	local corners
+	corners=$(tree | jq -r '.root.rectangle | "\(.x) \(.y) \(.x + .width - 7) \(.y + .height - 7)"')
+	grim -t ppm "$dir/screen"
+	local x1 y1 x2 y2 at
+	read -r x1 y1 x2 y2 <<<"$corners"
+	for at in "$x1 $y1" "$x2 $y2"; do
+		[[ $(od -An -tx1 -j $((16 + 3 * (${at#* } * 1280 + ${at% *}))) -N 3 "$dir/screen" | tr -d ' ') == 00ff00 ]] || return 1
+	done
+}
+eventually "the window is not alone on the second desktop" in_place_alone
+keyboard alone
+bspc node -d I --follow
+eventually "the window did not come back" in_place 6
+# This one has to stay hidden through the restart and the crash below.
+bspc desktop -f III
+foot 2>/dev/null &
+eventually "the window was not added to the third desktop" windows 1
+bspc desktop -f I
+eventually "the third desktop is still on screen" in_place 6
+
 # A new zbspwm has to find the same tree, focus and settings.
 same_tree() { [[ $(tree) == "$before" ]]; }
 bspc config window_gap 20
@@ -261,6 +300,8 @@ done
 bspc node @/ -c
 eventually "the windows below the root did not close" windows 0
 [[ $(tree | jq .root) == null ]] || fail "the tree is not empty"
+bspc desktop -f III
+eventually "the window on the third desktop is gone" windows 1
 bspc quit
 gone() { ! kill -0 "$river"; }
 eventually "river did not exit" gone

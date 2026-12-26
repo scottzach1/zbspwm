@@ -1,14 +1,15 @@
 //! Everything zbspwm knows, and the one place where it changes.
 
-use std::cell::Cell;
+use std::collections::BTreeSet;
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::history::{History, Place};
 use crate::{
-    Axis, Command, ConfigKey, ConfigName, Direction, Effect, Filter, Kind, NodeAction, NodeId,
-    Outcome, Presel, Query, Rect, Target, Tree, Window,
+    Axis, Command, ConfigKey, ConfigName, Desktop, DesktopId, Direction, Effect, Kind, NodeAction,
+    NodeId, Outcome, Presel, Query, Rect, Target, Tree, Window,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -78,22 +79,41 @@ pub struct Placement {
 }
 
 /// An older zbspwm may have saved it, so what is missing gets its default.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct State {
     tree: Tree,
-    config: Config,
+    pub(crate) config: Config,
     /// Not saved. The compositor reports it again.
     #[serde(skip)]
     area: Rect,
-    /// A window, or a split with everything below it.
-    focus: Option<NodeId>,
-    /// Nodes that had the focus, most recent last.
-    history: Vec<NodeId>,
-    /// Set by `bspc wm -h off`, to walk through the history without changing it.
-    history_paused: bool,
-    /// Where that walk is.
-    needle: Cell<Option<NodeId>>,
+    /// In the order that the user gave them. There is always one.
+    pub(crate) desktops: Vec<Desktop>,
+    pub(crate) last_desktop: u32,
+    /// The desktop on screen, which has the keyboard.
+    shown: DesktopId,
+    pub(crate) history: History,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        let config = Config::default();
+        let desktop = Desktop {
+            id: DesktopId(1),
+            name: "Desktop".into(),
+            window_gap: config.window_gap,
+            focus: None,
+        };
+        Self {
+            tree: Tree::default(),
+            config,
+            area: Rect::default(),
+            desktops: vec![desktop],
+            last_desktop: 1,
+            shown: DesktopId(1),
+            history: History::default(),
+        }
+    }
 }
 
 impl Config {
@@ -110,22 +130,36 @@ impl State {
     /// using the layout.
     pub fn from_json(text: &str) -> Option<Self> {
         let mut state: Self = serde_json::from_str(text).ok()?;
-        if !state.tree.is_valid() || !state.config.is_valid() {
+        if !state.tree.is_valid() || !state.config.is_valid() || !state.has_valid_desktops() {
             return None;
         }
-        let exists = |id: &NodeId| state.tree.get(*id).is_some();
-        state.focus = state.focus.filter(exists);
-        let mut history: Vec<_> = state.history.iter().copied().filter(exists).collect();
-        let mut seen = std::collections::BTreeSet::new();
-        history.reverse();
-        history.retain(|&id| seen.insert(id));
-        history.reverse();
-        state.history = history;
-        let needle = state.needle.get();
-        let needle = needle.filter(|id| state.history.contains(id));
-        state.needle.set(needle);
-        state.focus_something();
+        let (tree, desktops) = (&state.tree, &state.desktops);
+        state.history.repair(|place| {
+            let mut ids = desktops.iter().map(|desktop| desktop.id);
+            ids.any(|id| id == place.desktop)
+                && (place.node).is_none_or(|id| tree.desktop_of(id) == Some(place.desktop))
+        });
+        for desktop in &mut state.desktops {
+            let is_here = |id: &NodeId| state.tree.desktop_of(*id) == Some(desktop.id);
+            desktop.focus = desktop.focus.filter(is_here);
+        }
+        for id in state.tree.desktops().collect::<Vec<_>>() {
+            if state.desktop(id).focus.is_none() {
+                state.refocus(id, None);
+            }
+        }
         Some(state)
+    }
+
+    fn has_valid_desktops(&self) -> bool {
+        let ids: BTreeSet<_> = self.desktops.iter().map(|desktop| desktop.id).collect();
+        let gaps = self.desktops.iter().map(|desktop| desktop.window_gap);
+        ids.len() == self.desktops.len()
+            && ids.contains(&self.shown)
+            && self.tree.desktops().all(|id| ids.contains(&id))
+            && ids.iter().all(|id| (1..=self.last_desktop).contains(&id.0))
+            && self.last_desktop <= u32::MAX / 2
+            && gaps.into_iter().all(|gap| i16::try_from(gap).is_ok())
     }
 
     pub fn to_json(&self) -> Result<String, String> {
@@ -140,63 +174,55 @@ impl State {
         self.tree.window_mut(id)
     }
 
+    /// The desktop on screen.
+    pub fn shown(&self) -> DesktopId {
+        self.shown
+    }
+
     /// The focused node, which can be a split.
     pub fn focused(&self) -> Option<NodeId> {
-        self.focus
+        self.desktop(self.shown).focus
     }
 
-    pub(crate) fn history(&self) -> &[NodeId] {
-        &self.history
+    pub(crate) fn here(&self) -> Place {
+        Place {
+            desktop: self.shown,
+            node: self.focused(),
+        }
     }
 
+    pub(crate) fn place_of(&self, id: NodeId) -> Option<Place> {
+        let desktop = self.tree.desktop_of(id)?;
+        let node = Some(id);
+        Some(Place { desktop, node })
+    }
+
+    /// Focuses a node, and shows its desktop.
     pub fn focus(&mut self, id: NodeId) {
-        if self.tree.get(id).is_none() {
-            return;
-        }
-        self.focus = Some(id);
-        if !self.history_paused {
-            self.needle.set(None);
-            self.history.retain(|&other| other != id);
-            self.history.push(id);
+        if let Some(desktop) = self.tree.desktop_of(id) {
+            self.show(desktop, Some(id));
         }
     }
 
-    /// Finds an earlier or later node in the focus history.
-    pub(crate) fn recall(
-        &self,
-        from: Option<NodeId>,
-        older: bool,
-        filter: &Filter,
-    ) -> Option<NodeId> {
-        if !self.history_paused {
-            self.needle.set(None);
-        }
-        let needle = self.needle.get();
-        let start = needle.and_then(|id| self.history.iter().position(|&other| other == id));
-        let start = start.or(self.history.len().checked_sub(1))?;
-        let fits = |id: &NodeId| Some(*id) != from && self.matches(*id, from, filter);
-        let found = if older {
-            self.history[..=start].iter().rev().copied().find(fits)
-        } else {
-            self.history[start..].iter().copied().find(fits)
-        };
-        if self.history_paused {
-            // As in bspwm, a failed search still sets where the next one starts.
-            self.needle.set(found.or(Some(self.history[start])));
-        }
-        found
+    /// Shows a desktop and focuses a node on it, or the one that had the focus.
+    pub(crate) fn show(&mut self, desktop: DesktopId, node: Option<NodeId>) {
+        self.shown = desktop;
+        self.refocus(desktop, node);
     }
 
-    /// Removes a node that no longer exists from the history.
-    fn forget(&mut self, id: NodeId) {
-        let Some(position) = self.history.iter().position(|&other| other == id) else {
-            return;
+    /// Focuses a node on its desktop, or without one the most recent there.
+    fn refocus(&mut self, desktop: DesktopId, node: Option<NodeId>) {
+        let recent = || {
+            let mut places = self.history.newest_first();
+            places.find_map(|place| place.node.filter(|_| place.desktop == desktop))
         };
-        self.history.remove(position);
-        if self.needle.get() == Some(id) {
-            let before = position.checked_sub(1);
-            self.needle.set(before.map(|before| self.history[before]));
-        }
+        let node = node
+            .or(self.desktop(desktop).focus)
+            .or_else(recent)
+            .or_else(|| self.tree.leaves(desktop).first().copied());
+        self.desktop_mut(desktop).focus = node;
+        let is_shown = desktop == self.shown;
+        self.history.record(Place { desktop, node }, is_shown);
     }
 
     pub fn set_area(&mut self, area: Rect) {
@@ -207,44 +233,55 @@ impl State {
     /// Adds a window next to the focused one, and focuses it.
     pub fn add_window(&mut self, window: Window) -> NodeId {
         let id = self.tree.add_leaf(window);
-        self.attach(id, self.focus);
+        self.attach(id, self.here());
         self.arrange();
         self.focus(id);
         id
     }
 
     pub fn remove_window(&mut self, id: NodeId) {
+        let Some(desktop) = self.tree.desktop_of(id) else {
+            return;
+        };
         if self.tree.window(id).is_none() {
             return;
         }
-        self.detach(id);
+        self.detach(desktop, id);
         self.forget(id);
         self.tree.drop_leaf(id);
-        self.focus_something();
+        if self.desktop(desktop).focus.is_none() {
+            self.refocus(desktop, None);
+        }
         self.arrange();
     }
 
-    fn detach(&mut self, id: NodeId) {
-        let held_focus = self
-            .focus
-            .is_some_and(|focus| self.tree.contains(id, focus));
+    /// Removes a node from the history.
+    fn forget(&mut self, id: NodeId) {
+        self.history.forget(|place| place.node == Some(id));
+    }
+
+    fn detach(&mut self, desktop: DesktopId, id: NodeId) {
+        let focus = self.desktop(desktop).focus;
+        let held_focus = focus.is_some_and(|focus| self.tree.contains(id, focus));
         let parent = self.tree.detach(id);
-        if held_focus || (parent.is_some() && self.focus == parent) {
-            self.focus = None;
+        if held_focus || (parent.is_some() && focus == parent) {
+            self.desktop_mut(desktop).focus = None;
         }
         if let Some(parent) = parent {
             self.forget(parent);
         }
     }
 
-    fn attach(&mut self, id: NodeId, at: Option<NodeId>) {
-        let at = at.or(self.tree.root()).map(|at| self.avoid_private(at));
-        self.tree.attach(id, at, self.config.split_ratio);
+    fn attach(&mut self, id: NodeId, to: Place) {
+        let at = to.node.or(self.tree.root(to.desktop));
+        let at = at.map(|at| self.avoid_private(to.desktop, at));
+        let ratio = self.config.split_ratio;
+        self.tree.attach(to.desktop, id, at, ratio);
     }
 
     /// Finds another place for a new window if `at` or its brother is private.
     /// Splits it so that it keeps its shape if there is none.
-    fn avoid_private(&mut self, at: NodeId) -> NodeId {
+    fn avoid_private(&mut self, desktop: DesktopId, at: NodeId) -> NodeId {
         let chosen = |id| self.tree.get(id).is_some_and(|node| node.presel.is_some());
         let private = |id| self.tree.get(id).is_some_and(|node| node.flags.private);
         let near_private = |id| {
@@ -256,7 +293,7 @@ impl State {
         }
         // The first of several equal ones, and none without an area.
         let biggest = |fits: &dyn Fn(NodeId) -> bool| {
-            let leaves = self.tree.leaves().into_iter().rev();
+            let leaves = self.tree.leaves(desktop).into_iter().rev();
             leaves
                 .filter(|&id| fits(id) && self.area_of(id) > 0)
                 .max_by_key(|&id| self.area_of(id))
@@ -288,26 +325,90 @@ impl State {
         }
     }
 
-    /// Takes a node out of its place and inserts it next to another.
-    fn move_to(&mut self, id: NodeId, to: NodeId) -> bool {
+    /// Takes a node out of its place and inserts it next to another. To `follow`
+    /// is to keep the focus on it when it goes to another desktop.
+    pub(crate) fn move_to(&mut self, id: NodeId, to: Place, follow: bool) -> bool {
+        let Some(from) = self.tree.desktop_of(id) else {
+            return false;
+        };
         let parent = self.tree.get(id).and_then(|node| node.parent);
-        if parent == Some(to) || self.tree.contains(id, to) {
+        let is_inside = |to| parent == Some(to) || self.tree.contains(id, to);
+        if to.node.is_some_and(is_inside) {
             return false;
         }
-        let focus = self.focus;
+        let focus = self.desktop(from).focus;
         let held_focus = focus.is_some_and(|focus| self.tree.contains(id, focus));
-        self.detach(id);
-        self.attach(id, Some(to));
+        self.detach(from, id);
+        self.attach(id, to);
         for id in self.tree.below(id) {
             self.forget(id);
         }
-        match focus {
-            Some(focus) if held_focus => self.focus(focus),
-            // The focused split is gone.
-            _ if self.focus.is_none() => self.focus(id),
-            _ => {}
+        // A focused split may be gone too.
+        let lost_focus = self.desktop(from).focus.is_none();
+        let was_shown = from == self.shown;
+        if from == to.desktop {
+            if lost_focus {
+                self.refocus(from, if held_focus { focus } else { Some(id) });
+            }
+        } else {
+            let followed = held_focus && follow && was_shown;
+            let was_empty = self.desktop(to.desktop).focus.is_none();
+            if followed {
+                self.show(to.desktop, focus);
+            } else if was_empty {
+                self.refocus(to.desktop, if held_focus { focus } else { Some(id) });
+            }
+            if lost_focus {
+                self.refocus(from, None);
+            }
+            // An empty desktop may just have become the most recent. bspwm notes
+            // the focus again too, when the X server reports it.
+            if self.shown == to.desktop && (followed || was_empty) {
+                self.refocus(to.desktop, None);
+            }
         }
         self.arrange();
+        true
+    }
+
+    fn swap(&mut self, a: NodeId, b: NodeId, follow: bool) -> bool {
+        let desktops = self.tree.desktop_of(a).zip(self.tree.desktop_of(b));
+        let Some((on_a, on_b)) = desktops else {
+            return false;
+        };
+        let held = |desktop, id| {
+            let focus = self.desktop(desktop).focus;
+            focus.filter(|&focus| self.tree.contains(id, focus))
+        };
+        let (focus_a, focus_b) = (held(on_a, a), held(on_b, b));
+        if !self.tree.swap(a, b) {
+            return false;
+        }
+        self.arrange();
+        if on_a == on_b {
+            return true;
+        }
+        for id in [a, b] {
+            for id in self.tree.below(id) {
+                self.forget(id);
+            }
+        }
+        if focus_a.is_some() {
+            self.desktop_mut(on_a).focus = focus_b.or(Some(b));
+        }
+        if focus_b.is_some() {
+            self.desktop_mut(on_b).focus = focus_a.or(Some(a));
+        }
+        let shown = self.shown;
+        for (focus, on, other) in [(focus_a, on_a, on_b), (focus_b, on_b, on_a)] {
+            if focus.is_some() {
+                if on == shown && follow {
+                    self.show(other, focus);
+                } else {
+                    self.refocus(on, None);
+                }
+            }
+        }
         true
     }
 
@@ -320,7 +421,9 @@ impl State {
         if forward {
             leaves.reverse();
         }
-        let place = self.focus.and_then(|focus| {
+        let desktop = self.tree.desktop_of(top);
+        let focus = desktop.and_then(|desktop| self.desktop(desktop).focus);
+        let place = focus.and_then(|focus| {
             let parent = self.tree.get(focus)?.parent?;
             Some((parent, self.tree.children(parent)?.0 == focus))
         });
@@ -329,45 +432,37 @@ impl State {
         }
         // A later action of the same command can look for a neighbor.
         self.arrange();
-        if let Some((parent, is_first)) = place
+        if let Some(desktop) = desktop
+            && let Some((parent, is_first)) = place
             && let Some((first, second)) = self.tree.children(parent)
         {
             let id = if is_first { first } else { second };
             if self.tree.window(id).is_some() {
-                self.focus(id);
+                self.refocus(desktop, Some(id));
             }
         }
     }
 
     /// Finds a window from a saved state by river's identifier.
     pub fn find_window(&self, identifier: &str) -> Option<NodeId> {
-        let same = |id: &NodeId| {
-            let window = self.tree.window(*id);
-            window.is_some_and(|w| !w.identifier.is_empty() && w.identifier == identifier)
-        };
-        self.tree.leaves().into_iter().find(same)
-    }
-
-    /// Makes sure that a window has the focus, if there is one.
-    fn focus_something(&mut self) {
-        if self.focus.is_none() {
-            let recent = self.history.last().copied();
-            if let Some(id) = recent.or(self.tree.leaves().first().copied()) {
-                self.focus(id);
-            }
-        }
+        let mut windows = self.tree.windows();
+        windows
+            .find(|(_, w)| !w.identifier.is_empty() && w.identifier == identifier)
+            .map(|(id, _)| id)
     }
 
     fn arrange(&mut self) {
-        let gap = self.config.window_gap;
         let Rect {
             x,
             y,
             width,
             height,
         } = self.area;
-        self.tree
-            .layout(Rect::new(x + gap, y + gap, width - gap, height - gap));
+        for desktop in &self.desktops {
+            let gap = desktop.window_gap;
+            let rect = Rect::new(x + gap, y + gap, width - gap, height - gap);
+            self.tree.layout(desktop.id, rect);
+        }
     }
 
     /// The rectangle that bspwm measures with: from the corner of the border, but
@@ -375,7 +470,8 @@ impl State {
     /// level or equal.
     fn frame(&self, id: NodeId) -> Rect {
         let cell = self.tree.get(id).map_or(Rect::default(), |node| node.rect);
-        let gap = self.config.window_gap;
+        let desktop = self.tree.desktop_of(id);
+        let gap = desktop.map_or(0, |id| self.desktop(id).window_gap);
         let (bleed, least) = if self.tree.window(id).is_some() {
             (gap + 2 * self.config.border_width, 1)
         } else {
@@ -390,83 +486,101 @@ impl State {
         i64::from(frame.width) * i64::from(frame.height)
     }
 
+    /// Where the windows on screen go.
     pub fn placements(&self) -> Vec<Placement> {
-        let border = self.config.border_width;
-        let place = |node| {
-            let frame = self.frame(node);
-            let focused = self
-                .focus
-                .is_some_and(|focus| self.tree.contains(focus, node));
-            Placement {
-                node,
-                content: Rect {
-                    x: frame.x + border,
-                    y: frame.y + border,
-                    ..frame
-                },
-                border,
-                color: if focused {
-                    self.config.focused_border_color
-                } else {
-                    self.config.normal_border_color
-                },
-            }
-        };
-        self.tree.leaves().into_iter().map(place).collect()
+        let leaves = self.tree.leaves(self.shown).into_iter();
+        leaves.map(|id| self.placement(id)).collect()
     }
 
-    /// The closest window towards `dir`. The most recently focused one wins a tie.
+    /// Where a window goes when its desktop is on screen.
+    pub fn placement(&self, node: NodeId) -> Placement {
+        let border = self.config.border_width;
+        let frame = self.frame(node);
+        let desktop = self.tree.desktop_of(node);
+        let focus = desktop.and_then(|desktop| self.desktop(desktop).focus);
+        let focused = focus.is_some_and(|focus| self.tree.contains(focus, node));
+        Placement {
+            node,
+            content: Rect {
+                x: frame.x + border,
+                y: frame.y + border,
+                ..frame
+            },
+            border,
+            color: if focused {
+                self.config.focused_border_color
+            } else {
+                self.config.normal_border_color
+            },
+        }
+    }
+
+    /// The closest window on screen towards `dir`. The most recently focused one
+    /// wins a tie.
     pub(crate) fn neighbor(
         &self,
         from: NodeId,
         dir: Direction,
-        fits: impl Fn(&NodeId) -> bool,
-    ) -> Option<NodeId> {
+        fits: impl Fn(&Place) -> bool,
+    ) -> Option<Place> {
         self.tree.get(from)?;
         let origin = self.frame(from);
         let age = |id| {
-            let mut history = self.history.iter().rev();
-            history.position(|&other| other == id).unwrap_or(usize::MAX)
+            let mut history = self.history.newest_first();
+            let position = history.position(|place| place.node == Some(id));
+            position.unwrap_or(usize::MAX)
         };
-        let leaves = self.tree.leaves().into_iter();
+        let leaves = self.tree.leaves(self.shown).into_iter();
         leaves
-            .filter(|&id| !self.tree.contains(from, id) && fits(&id))
+            .filter(|&id| !self.tree.contains(from, id))
             .map(|id| (id, self.frame(id)))
             .filter(|(_, frame)| origin.has_on_side(*frame, dir))
-            .min_by_key(|&(id, frame)| (origin.boundary_distance(frame, dir), age(id)))
-            .map(|(id, _)| id)
+            .map(|(id, frame)| (id, (origin.boundary_distance(frame, dir), age(id))))
+            .filter_map(|(id, rank)| Some((self.place_of(id).filter(&fits)?, rank)))
+            .min_by_key(|&(_, rank)| rank)
+            .map(|(place, _)| place)
     }
 
     /// Runs one action. Returns whether the layout has to be worked out again.
     fn act(
         &mut self,
-        id: NodeId,
-        from: Option<NodeId>,
+        id: Option<NodeId>,
+        from: Place,
         action: &NodeAction,
         effect: &mut Option<Effect>,
     ) -> Result<bool, String> {
         // bspc reports what cannot be done with an empty failure.
         let find = |selector| self.select(selector, from).ok_or_else(String::new);
+        let find_node = |selector| find(selector)?.node.ok_or_else(String::new);
+        // The only one that works without a target, on an empty desktop.
+        if let NodeAction::Focus(Some(selector)) = action {
+            self.focus(find_node(selector)?);
+            return Ok(false);
+        }
+        let id = id.ok_or_else(String::new)?;
         match *action {
-            NodeAction::Focus(ref selector) => {
-                let to = selector.as_ref().map_or(Ok(id), find)?;
-                self.focus(to);
+            NodeAction::Focus(_) => {
+                self.focus(id);
                 return Ok(false);
             }
-            NodeAction::Swap(ref selector) => {
-                let other = find(selector)?;
-                if !self.tree.swap(id, other) {
-                    return Err(String::new());
-                }
-                self.arrange();
-                return Ok(false);
+            NodeAction::Swap { ref with, follow } => {
+                let other = find_node(with)?;
+                let done = self.swap(id, other, follow);
+                return done.then_some(false).ok_or_else(String::new);
             }
-            NodeAction::MoveTo(ref selector) => {
-                let to = find(selector)?;
-                return self
-                    .move_to(id, to)
-                    .then_some(false)
-                    .ok_or_else(String::new);
+            NodeAction::MoveTo { ref to, follow } => {
+                let to = find(to)?;
+                let done = self.move_to(id, to, follow);
+                return done.then_some(false).ok_or_else(String::new);
+            }
+            NodeAction::SendTo {
+                ref desktop,
+                follow,
+            } => {
+                let desktop = self.find_desktop(desktop, from.desktop)?;
+                let node = self.desktop(desktop).focus;
+                let done = self.move_to(id, Place { desktop, node }, follow);
+                return done.then_some(false).ok_or_else(String::new);
             }
             NodeAction::Preselect { dir, toggle } => {
                 let presel = self.tree.get(id).and_then(|node| node.presel);
@@ -578,24 +692,55 @@ impl State {
         fences != [None, None]
     }
 
-    fn query(&self, query: &Query) -> Vec<NodeId> {
-        let from = self.focus;
-        let mut ids = match &query.target {
-            Target::Everything => self.tree.ids(),
-            Target::Focused => from.into_iter().collect(),
-            Target::Node(selector) => self.select(selector, from).into_iter().collect(),
+    /// The desktops that a query is about, and the node if it is about one.
+    fn query(&self, query: &Query) -> Result<(Vec<DesktopId>, Option<NodeId>), String> {
+        let (target, node) = match &query.target {
+            Target::Everything => (None, None),
+            Target::Desktop(None) => (Some(self.shown), None),
+            Target::Desktop(Some(selector)) => {
+                (Some(self.find_desktop(selector, self.shown)?), None)
+            }
+            Target::Node(selector) => {
+                let here = Some(self.here());
+                let place = selector
+                    .as_ref()
+                    .map_or(here, |s| self.select(s, self.here()));
+                let place = place.ok_or_else(String::new)?;
+                let node = place.node.ok_or_else(String::new)?;
+                (Some(place.desktop), Some(node))
+            }
         };
-        if let Some(filter) = &query.filter {
-            ids.retain(|&id| self.matches(id, from, filter));
-        }
-        ids
+        let filter = query.desktops.as_ref();
+        let mut ids: Vec<_> = self.desktops.iter().map(|desktop| desktop.id).collect();
+        ids.retain(|&id| {
+            target.is_none_or(|target| id == target)
+                && filter.is_none_or(|filter| self.desktop_matches(id, filter))
+        });
+        Ok((ids, node))
     }
 
-    fn setting(&self, name: ConfigName) -> String {
+    fn query_nodes(&self, query: &Query) -> Result<Vec<NodeId>, String> {
+        let (desktops, target) = self.query(query)?;
+        let mut ids = Vec::new();
+        for desktop in desktops {
+            ids.extend(self.tree.on_desktop(desktop).into_iter().filter(|&id| {
+                let node = Some(id);
+                let place = Place { desktop, node };
+                let fits = |filter| self.matches(place, self.here(), filter);
+                target.is_none_or(|target| id == target) && query.nodes.as_ref().is_none_or(fits)
+            }));
+        }
+        Ok(ids)
+    }
+
+    fn setting(&self, desktop: Option<&Desktop>, name: ConfigName) -> String {
         let config = &self.config;
         match name {
             ConfigName::BorderWidth => config.border_width.to_string(),
-            ConfigName::WindowGap => config.window_gap.to_string(),
+            ConfigName::WindowGap => {
+                let gap = desktop.map_or(config.window_gap, |desktop| desktop.window_gap);
+                gap.to_string()
+            }
             ConfigName::SplitRatio => format!("{:.6}", config.split_ratio),
             ConfigName::NormalBorderColor => config.normal_border_color.to_string(),
             ConfigName::FocusedBorderColor => config.focused_border_color.to_string(),
@@ -606,12 +751,11 @@ impl State {
         let mut outcome = Outcome::default();
         match command {
             Command::Node { target, actions } => {
-                let from = self.focus;
+                let from = self.here();
                 let id = match &target {
-                    Some(selector) => self.select(selector, from),
-                    None => from,
+                    Some(selector) => self.select(selector, from).ok_or_else(String::new)?.node,
+                    None => from.node,
                 };
-                let id = id.ok_or_else(String::new)?;
                 let mut changed = false;
                 let mut result = Ok(());
                 for action in &actions {
@@ -628,23 +772,30 @@ impl State {
                 }
                 result?;
             }
-            Command::QueryTree(Target::Everything) => {
-                outcome.reply = format!(
-                    "{}\n",
-                    json!({
-                        "focusedNodeId": self.focus.map_or(0, |id| id.0),
-                        "root": self.tree.root().map(|id| self.describe(id)),
-                    })
-                );
+            Command::Desktop { target, actions } => {
+                let from = self.shown;
+                let id = target.map_or(Ok(from), |s| self.find_desktop(&s, from))?;
+                for action in actions {
+                    self.act_on_desktop(id, from, action)?;
+                }
             }
+            Command::Monitor(action) => self.act_on_monitor(action),
             Command::QueryTree(target) => {
-                let filter = None;
-                let ids = self.query(&Query { target, filter });
-                let id = ids.first().ok_or_else(String::new)?;
-                outcome.reply = format!("{}\n", self.describe(*id));
+                let is_everything = target == Target::Everything;
+                let (desktops, node) = self.query(&Query {
+                    target,
+                    desktops: None,
+                    nodes: None,
+                })?;
+                let tree = match (node, desktops.as_slice()) {
+                    (Some(id), _) => self.describe(id),
+                    (None, [id]) if !is_everything => self.describe_desktop(self.desktop(*id)),
+                    _ => self.describe_monitor(),
+                };
+                outcome.reply = format!("{tree}\n");
             }
             Command::QueryNodes(query) => {
-                let ids = self.query(&query);
+                let ids = self.query_nodes(&query)?;
                 if ids.is_empty() {
                     return Err(String::new());
                 }
@@ -652,12 +803,40 @@ impl State {
                     outcome.reply += &format!("0x{:08X}\n", id.0);
                 }
             }
-            Command::GetConfig(name) => outcome.reply = self.setting(name) + "\n",
-            Command::RecordHistory(record) => self.history_paused = !record,
-            Command::SetConfig(key) => {
+            Command::QueryDesktops { query, names } => {
+                let (ids, _) = self.query(&query)?;
+                if ids.is_empty() {
+                    return Err(String::new());
+                }
+                for id in ids {
+                    outcome.reply += &if names {
+                        format!("{}\n", self.desktop(id).name)
+                    } else {
+                        format!("0x{:08X}\n", id.0)
+                    };
+                }
+            }
+            Command::GetConfig(selector, name) => {
+                let find = |s| self.find_desktop(&s, self.shown);
+                let desktop = selector.map(find).transpose()?;
+                let desktop = desktop.map(|id| self.desktop(id));
+                outcome.reply = self.setting(desktop, name) + "\n";
+            }
+            Command::RecordHistory(record) => self.history.paused = !record,
+            Command::SetConfig(selector, key) => {
+                let find = |s| self.find_desktop(&s, self.shown);
+                let desktop = selector.map(find).transpose()?;
                 match key {
                     ConfigKey::BorderWidth(v) => self.config.border_width = v,
-                    ConfigKey::WindowGap(v) => self.config.window_gap = v,
+                    ConfigKey::WindowGap(v) => {
+                        if desktop.is_none() {
+                            self.config.window_gap = v;
+                        }
+                        let desktops = self.desktops.iter_mut();
+                        desktops
+                            .filter(|d| desktop.is_none_or(|id| d.id == id))
+                            .for_each(|d| d.window_gap = v);
+                    }
                     ConfigKey::SplitRatio(v) => self.config.split_ratio = v,
                     ConfigKey::NormalBorderColor(v) => self.config.normal_border_color = v,
                     ConfigKey::FocusedBorderColor(v) => self.config.focused_border_color = v,
@@ -670,8 +849,21 @@ impl State {
         Ok(outcome)
     }
 
-    /// A node in the shape of `bspc query -T`.
-    fn describe(&self, id: NodeId) -> Value {
+    /// Everything, in the shape of `bspc query -T -m`.
+    fn describe_monitor(&self) -> Value {
+        let desktops = self.desktops.iter();
+        json!({
+            "name": "MONITOR",
+            "windowGap": self.config.window_gap,
+            "borderWidth": self.config.border_width,
+            "focusedDesktopId": self.shown,
+            "rectangle": self.area,
+            "desktops": desktops.map(|d| self.describe_desktop(d)).collect::<Value>(),
+        })
+    }
+
+    /// A node in the shape of `bspc query -T -n`.
+    pub(crate) fn describe(&self, id: NodeId) -> Value {
         let Some(node) = self.tree.get(id) else {
             return Value::Null;
         };
