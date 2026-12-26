@@ -357,6 +357,7 @@ impl State {
             node.flags.locked = effects.locked;
         }
         self.attach(id, place);
+        self.note_added(id, desktop);
         if let Some(node) = self.tree.get_mut(id) {
             // Not earlier, because a preselection takes the mark away.
             node.flags.marked = effects.marked;

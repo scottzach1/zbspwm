@@ -193,7 +193,11 @@ fn run() -> Result<bool, Box<dyn Error>> {
         }
         spawn::reap();
         if let Some(socket) = &mut socket {
-            socket.report(|| river.report());
+            if !socket.wants_events() {
+                river.stop_watching();
+            }
+            let events = river.take_events();
+            socket.publish(|| river.report(), &events);
         }
         // River may be too busy to take everything at once.
         let unsent = would_block(queue.flush())?;

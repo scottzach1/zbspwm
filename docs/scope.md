@@ -141,9 +141,17 @@ week, without missing anything.
   bspwm, an unfocused monitor can end up with another desktop than before.
 - `query -m last` and the like pick a monitor. bspwm then only
   looks at one of its desktops.
-- `pointed` is unknown, for monitors, desktops and windows.
-- `bspc subscribe` only knows `report`, without `--fifo`. A report is sent when
-  it differs from the last one, and a reader that is slow skips to the newest.
+- `pointed` is unknown, for monitors, desktops and windows, as river does not
+  always tell where the pointer is.
+- `bspc subscribe` has no `--fifo`. A report is sent when it differs from the
+  last one, and a reader that is slow skips to the newest.
+- Other events tell how a command has changed things, once each and with what is
+  new first. bspwm repeats some, such as `node_focus`, and tells of steps in
+  between. A subscriber that leaves 1 MB unread is disconnected, and its last line
+  can be cut short, without a line break. `node_layer` never comes, as there are no
+  layers to choose, and neither does the flag `urgent`. A floating window only has
+  a `node_geometry` once it has chosen its size, and gets one for each step of a
+  drag, not only the last. `node -C` tells of each swap, which bspwm does not.
 - With `focus_follows_pointer`, the focus moves as soon as the pointer enters a
   window. bspwm waits for 10 pixels of movement. A window that comes to a resting
   pointer does not get the focus in either, but in bspwm it does as soon as the

@@ -4,6 +4,7 @@
 
 mod command;
 mod desktop;
+mod event;
 mod geometry;
 mod history;
 mod monitor;
@@ -17,6 +18,7 @@ pub use command::{
     Command, ConfigKey, ConfigName, Effect, Flag, NodeAction, Outcome, Query, Scope, Target,
 };
 pub use desktop::{Desktop, DesktopAction, DesktopFilter, DesktopSelector, Layout, MonitorAction};
+pub use event::{Event, Topics};
 pub use geometry::{Direction, Rect};
 pub use history::Place;
 pub use monitor::{Monitor, MonitorFilter, MonitorId, MonitorSelector, Screen};

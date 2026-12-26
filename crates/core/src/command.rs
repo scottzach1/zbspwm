@@ -6,6 +6,7 @@
 use std::str::FromStr;
 
 use crate::desktop::{DesktopAction, DesktopFilter, DesktopSelector, Layout, MonitorAction};
+use crate::event::Topics;
 use crate::monitor::{MonitorFilter, MonitorSelector};
 use crate::rule::{self, Pattern, RuleAction};
 use crate::selector::{Filter, Selector};
@@ -44,8 +45,11 @@ pub enum Command {
     GetConfig(Scope, ConfigName),
     SetConfig(Scope, ConfigKey),
     RecordHistory(bool),
-    /// Follow the reports, for so many of them if there is a number.
-    Subscribe(Option<u32>),
+    /// Follow events, for so many of them if there is a number.
+    Subscribe {
+        topics: Topics,
+        count: Option<u32>,
+    },
     Restart,
     Quit,
 }
@@ -60,6 +64,8 @@ pub enum Scope {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Query {
+    /// Where selectors start, instead of at the focus.
+    pub from: Target,
     pub target: Target,
     pub monitors: Option<MonitorFilter>,
     pub desktops: Option<DesktopFilter>,
@@ -69,6 +75,7 @@ pub struct Query {
 impl Query {
     pub(crate) fn about(target: Target) -> Self {
         Self {
+            from: Target::Everything,
             target,
             monitors: None,
             desktops: None,
@@ -205,8 +212,12 @@ pub enum Effect {
     Close(Vec<NodeId>),
     /// End the programs of these windows.
     Kill(Vec<NodeId>),
-    /// Send `State::report` now and when it changes, this many times or forever.
-    Report(Option<u32>),
+    /// Send `State::report` now and when it changes, if that is wanted, and other
+    /// events when they happen. So many lines, or forever.
+    Subscribe {
+        topics: Topics,
+        count: Option<u32>,
+    },
     Restart,
     Quit,
 }
@@ -366,17 +377,24 @@ fn subscribe(rest: &[&str]) -> Result<Command, String> {
         rest,
     };
     let mut count = None;
+    let mut topics = Topics::default();
     while let Some(word) = words.next() {
         words.option = word;
         match word {
-            "report" => {}
             "-c" | "--count" => {
                 count = Some(words.value(|word| word.parse().ok().filter(|&count| count > 0))?);
             }
-            _ => return Err(format!("subscribe: Invalid argument: '{word}'.\n")),
+            _ => {
+                let wanted = Topics::parse(word);
+                let error = || format!("subscribe: Invalid argument: '{word}'.\n");
+                topics = topics.with(wanted.ok_or_else(error)?);
+            }
         }
     }
-    Ok(Command::Subscribe(count))
+    if topics == Topics::default() {
+        topics = Topics::REPORT;
+    }
+    Ok(Command::Subscribe { topics, count })
 }
 
 fn node(rest: &[&str]) -> Result<Command, String> {
@@ -597,6 +615,7 @@ fn query(rest: &[&str]) -> Result<Command, String> {
     };
     let (mut trees, mut monitors, mut desktops, mut nodes) = (0, 0, 0, 0);
     let mut names = false;
+    let mut from = Target::Everything;
     let mut target = None;
     let (mut monitor_filter, mut desktop_filter, mut node_filter) = (None, None, None);
     while let Some(option) = words.next() {
@@ -605,9 +624,27 @@ fn query(rest: &[&str]) -> Result<Command, String> {
             |word: &str| format!("query {option}: Invalid modifier found in '{word}'.\n");
         match option {
             "-T" | "--tree" => trees += 1,
-            "-M" | "--monitors" => monitors += 1,
-            "-D" | "--desktops" => desktops += 1,
-            "-N" | "--nodes" => nodes += 1,
+            "-M" | "--monitors" => {
+                monitors += 1;
+                if let Some(word) = words.next_value() {
+                    let selector = MonitorSelector::parse(&words.context(), word)?;
+                    from = Target::Monitor(Some(selector));
+                }
+            }
+            "-D" | "--desktops" => {
+                desktops += 1;
+                if let Some(word) = words.next_value() {
+                    let selector = DesktopSelector::parse(&words.context(), word)?;
+                    from = Target::Desktop(Some(selector));
+                }
+            }
+            "-N" | "--nodes" => {
+                nodes += 1;
+                if let Some(word) = words.next_value() {
+                    let selector = Selector::parse(&words.context(), word)?;
+                    from = Target::Node(Some(selector));
+                }
+            }
             "--names" => names = true,
             "-m" | "--monitor" => match words.next_value() {
                 None => target = Some(Target::Monitor(None)),
@@ -655,6 +692,7 @@ fn query(rest: &[&str]) -> Result<Command, String> {
     let has_node_filter = node_filter.is_some();
     let has_desktop_filter = desktop_filter.is_some();
     let query = |target: Option<Target>| Query {
+        from,
         target: target.unwrap_or(Target::Everything),
         monitors: monitor_filter,
         desktops: desktop_filter,

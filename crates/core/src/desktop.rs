@@ -451,6 +451,7 @@ impl State {
         if from == to {
             return false;
         }
+        self.note_desktop(id, to, None);
         let was_active = self.is_active(id);
         let was_shown = self.shown() == id;
         let focus = self.desktop(id).focus;
@@ -506,6 +507,7 @@ impl State {
     fn swap_desktops(&mut self, a: usize, b: usize, follow: bool) {
         let ids = [self.desktops[a].id, self.desktops[b].id];
         let monitors = [self.desktops[a].monitor, self.desktops[b].monitor];
+        self.note_desktop(ids[0], monitors[1], Some(ids[1]));
         let shown = self.shown();
         let were_active = ids.map(|id| self.is_active(id));
         self.desktops.swap(a, b);
@@ -698,6 +700,7 @@ impl State {
                 if let Some((a, b)) = at(id).zip(at(other)) {
                     self.monitors.swap(a, b);
                     self.sort_desktops();
+                    self.note_monitors("monitor_swap", [id, other]);
                 }
             }
             MonitorAction::Rename(name) => self.monitor_mut(id).name = name,

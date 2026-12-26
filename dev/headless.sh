@@ -735,6 +735,22 @@ bspc node @/ -c
 eventually "the windows below the root did not close" windows 0
 [[ $(tree | jq .root) == null ]] || fail "the tree is not empty"
 
+# Other events. The one who asked for two of them leaves by itself.
+bspc subscribe -c 2 node_add node_remove pointer_action >"$dir/events" &
+listener=$!
+bspc subscribe node_focus >"$dir/focus" &
+bspc desktop -f I
+sleep 0.2
+foot --app-id heard 2>/dev/null &
+eventually "the window to hear of did not open" windows 1
+id=$(printf '0x%08X' "$(id_of heard)")
+eventually "nothing tells that a window has opened" grep -q "^node_add .* $id$" "$dir/events"
+eventually "nothing tells that it has the focus" grep -q "^node_focus .* $id$" "$dir/focus"
+bspc node -c
+eventually "nothing tells that a window has closed" grep -q "^node_remove .* $id$" "$dir/events"
+wait "$listener" || fail "the subscription did not end well"
+[[ $(wc -l <"$dir/events") == 2 ]] || fail "there were other events than two"
+
 # A second monitor, to the right of the first and smaller.
 monitors() { [[ $(bspc query -M --names | tr '\n' ' ') == "$1" ]]; }
 monitors "HEADLESS-1 " || fail "the monitor has the wrong name"

@@ -18,8 +18,8 @@ use wayland_protocols::wp::single_pixel_buffer::v1::client::wp_single_pixel_buff
 use wayland_protocols::wp::viewporter::client::wp_viewport::WpViewport;
 use wayland_protocols::wp::viewporter::client::wp_viewporter::WpViewporter;
 use zbspwm_core::{
-    Color, Command, Drag, Effect, Mode, NodeId, Placement, PointerAction, Rect, RuleAction, Screen,
-    State, Window, Wishes,
+    Color, Command, Drag, Effect, Event, Mode, NodeId, Placement, PointerAction, Rect, RuleAction,
+    Screen, State, Window, Wishes,
 };
 use zbspwm_hotkeys::{Hotkeys, Key};
 
@@ -52,6 +52,9 @@ const CHAIN_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// The left, middle and right button, as Linux numbers them.
 const BUTTONS: [u32; 3] = [0x110, 0x112, 0x111];
+
+/// How many events can wait until those who listen get them.
+const MAX_EVENTS: usize = 100_000;
 
 /// How a held key repeats. The same as river's defaults for windows.
 const REPEAT_DELAY: Duration = Duration::from_millis(400);
@@ -195,6 +198,7 @@ struct Pointer {
 
 struct Dragged {
     node: NodeId,
+    action: PointerAction,
     drag: Drag,
     /// How far the pointer has moved, and how much of that is done.
     distance: (i32, i32),
@@ -258,6 +262,8 @@ pub struct River {
     restored: bool,
     /// Windows to close in the next manage sequence.
     closing: Vec<NodeId>,
+    /// Those that nobody has taken yet.
+    events: Vec<Event>,
     socket: PathBuf,
 }
 
@@ -296,6 +302,7 @@ impl River {
             painter: Painter::default(),
             stacked: Vec::new(),
             closing: Vec::new(),
+            events: Vec::new(),
             socket,
         }
     }
@@ -315,6 +322,17 @@ impl River {
     /// The state as JSON, if it may have changed since the last call.
     pub fn take_unsaved(&mut self) -> Option<Result<String, String>> {
         std::mem::take(&mut self.unsaved).then(|| self.state.to_json())
+    }
+
+    /// What has happened since the last call, if somebody listens.
+    pub fn take_events(&mut self) -> Vec<Event> {
+        self.gather_events();
+        std::mem::take(&mut self.events)
+    }
+
+    pub fn stop_watching(&mut self) {
+        self.state.stop_watching();
+        self.events.clear();
     }
 
     /// The line for bars.
@@ -341,10 +359,12 @@ impl River {
                 | Command::QueryDesktops { .. }
                 | Command::QueryMonitors { .. }
                 | Command::GetConfig(..)
-                | Command::Subscribe(_)
+                | Command::Subscribe { .. }
                 | Command::Rule(RuleAction::List)
         );
         let result = self.state.apply(command);
+        // Before another command can undo it.
+        self.gather_events();
         if result.as_ref().is_ok_and(|outcome| outcome.chose_focus) {
             self.seats.iter_mut().for_each(|seat| seat.chosen = true);
         }
@@ -370,10 +390,20 @@ impl River {
                 manager.stop();
                 self.status = Status::Stopping;
             }
-            Some(Effect::Report(count)) => return Ok(Answer::Reports(count)),
+            Some(Effect::Subscribe { topics, count }) => {
+                let missed = self.events.len();
+                return Ok(Answer::Events(topics, count, missed));
+            }
             None => {}
         }
         Ok(Answer::Text(outcome.reply))
+    }
+
+    fn gather_events(&mut self) {
+        let new = self.state.take_events();
+        self.events.extend(new);
+        // Whoever listens cannot keep up with so many anyway.
+        self.events.truncate(MAX_EVENTS);
     }
 
     /// Ends the programs of windows, which may have others too. Those that it can
@@ -717,6 +747,7 @@ impl River {
             if let Some(dragged) = &mut pointer.dragged {
                 let Dragged {
                     node,
+                    action,
                     drag,
                     distance: (x, y),
                     done,
@@ -731,6 +762,7 @@ impl River {
                 if released || !is_on_screen || self.locked {
                     seat.proxy.op_end();
                     pointer.dragged = None;
+                    self.state.note_drag(node, action, false);
                 }
                 continue;
             }
@@ -749,8 +781,10 @@ impl River {
                     seat.chosen = true;
                 } else if let Some(drag) = self.state.start_drag(node, action, at) {
                     seat.proxy.op_start_pointer();
+                    self.state.note_drag(node, action, true);
                     pointer.dragged = Some(Dragged {
                         node,
+                        action,
                         drag,
                         distance: (0, 0),
                         done: (0, 0),

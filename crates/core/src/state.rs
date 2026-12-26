@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 
 use crate::command::is_desktop_name;
 use crate::desktop::MAX_DESKTOPS;
+use crate::event::Watch;
 use crate::history::{History, Place};
 use crate::rule::{self, Pattern, Rule, Wishes};
 use crate::{
@@ -151,6 +152,9 @@ pub struct State {
     /// Whether a floating window that gets the focus stays below others.
     #[serde(skip)]
     pub(crate) keeps_order: bool,
+    /// While somebody wants to hear of events.
+    #[serde(skip)]
+    pub(crate) watch: Option<Watch>,
     pub(crate) rules: Vec<Rule>,
 }
 
@@ -179,6 +183,7 @@ impl Default for State {
             stack: Vec::new(),
             lost_focus: false,
             keeps_order: false,
+            watch: None,
             rules: Vec::new(),
         }
     }
@@ -419,6 +424,7 @@ impl State {
     pub(crate) fn restack(&mut self, top: NodeId, raise: bool) {
         for id in self.tree.leaves_below(top) {
             let layer = self.layer(id);
+            let old = self.stack.iter().position(|&other| other == id);
             self.stack.retain(|&other| other != id);
             let mut layers = self.stack.iter().map(|&other| self.layer(other));
             let at = if raise {
@@ -430,7 +436,17 @@ impl State {
                         .map_or(0, |at| at + 1),
                 )
             };
-            self.stack.insert(at.unwrap_or(self.stack.len()), id);
+            let at = at.unwrap_or(self.stack.len());
+            self.stack.insert(at, id);
+            let other = if raise {
+                at.checked_sub(1)
+            } else {
+                Some(at + 1)
+            };
+            let other = other.and_then(|other| self.stack.get(other).copied());
+            if let Some(other) = other.filter(|_| old != Some(at)) {
+                self.note_stacking(id, raise, other);
+            }
         }
     }
 
@@ -614,6 +630,7 @@ impl State {
         if self.tree.window(id).is_none() {
             return;
         }
+        self.note_removed(id, desktop);
         self.detach(desktop, id);
         self.forget(id);
         self.stack.retain(|&other| other != id);
@@ -723,6 +740,7 @@ impl State {
         if to.node.is_some_and(is_inside) {
             return false;
         }
+        self.note_node("node_transfer", id, from, to);
         let focus = self.desktop(from).focus;
         let held_focus = focus.is_some_and(|focus| self.tree.contains(id, focus));
         self.detach(from, id);
@@ -781,6 +799,11 @@ impl State {
         if !self.tree.swap(a, b) {
             return false;
         }
+        let there = Place {
+            desktop: on_b,
+            node: Some(b),
+        };
+        self.note_node("node_swap", a, on_a, there);
         if on_a != on_b {
             self.adapt_between(a, on_a, on_b);
             self.adapt_between(b, on_b, on_a);
@@ -845,6 +868,9 @@ impl State {
         });
         for &other in &leaves[1..] {
             self.tree.swap(leaves[0], other);
+            if let Some(there) = self.place_of(other) {
+                self.note_node("node_swap", leaves[0], there.desktop, there);
+            }
         }
         // A later action of the same command can look for a neighbor.
         self.arrange();
@@ -1284,14 +1310,26 @@ impl State {
         true
     }
 
+    /// Where the selectors of a query start.
+    fn origin(&self, from: &Target) -> Result<(MonitorId, DesktopId, Place), String> {
+        let (mut monitor, mut desktop) = (self.focused_monitor, self.shown());
+        let mut place = self.here();
+        match from {
+            Target::Monitor(Some(s)) => monitor = self.find_monitor(s, monitor)?,
+            Target::Desktop(Some(s)) => desktop = self.find_desktop(s, desktop)?,
+            Target::Node(Some(s)) => place = self.select(s, place).ok_or_else(String::new)?,
+            _ => {}
+        }
+        Ok((monitor, desktop, place))
+    }
+
     /// The monitors that a query is about.
     fn query_monitors(&self, query: &Query) -> Result<Vec<MonitorId>, String> {
+        let (from, ..) = self.origin(&query.from)?;
         let target = match &query.target {
             Target::Everything => None,
-            Target::Monitor(None) => Some(self.focused_monitor),
-            Target::Monitor(Some(selector)) => {
-                Some(self.find_monitor(selector, self.focused_monitor)?)
-            }
+            Target::Monitor(None) => Some(from),
+            Target::Monitor(Some(selector)) => Some(self.find_monitor(selector, from)?),
             Target::Desktop(_) | Target::Node(_) => {
                 let (desktops, _) = self.query(query)?;
                 desktops.first().map(|&id| self.desktop(id).monitor)
@@ -1308,22 +1346,21 @@ impl State {
 
     /// The desktops that a query is about, and the node if it is about one.
     fn query(&self, query: &Query) -> Result<(Vec<DesktopId>, Option<NodeId>), String> {
-        let shown = self.shown();
+        let (near, from, here) = self.origin(&query.from)?;
         let mut monitor = None;
         let (target, node) = match &query.target {
             Target::Everything => (None, None),
             Target::Monitor(selector) => {
-                let find = |s| self.find_monitor(s, self.focused_monitor);
-                monitor = Some(selector.as_ref().map_or(Ok(self.focused_monitor), find)?);
+                let find = |s| self.find_monitor(s, near);
+                monitor = Some(selector.as_ref().map_or(Ok(near), find)?);
                 (None, None)
             }
-            Target::Desktop(None) => (Some(shown), None),
-            Target::Desktop(Some(selector)) => (Some(self.find_desktop(selector, shown)?), None),
+            Target::Desktop(None) => (Some(from), None),
+            Target::Desktop(Some(selector)) => (Some(self.find_desktop(selector, from)?), None),
             Target::Node(selector) => {
-                let here = Some(self.here());
                 let place = selector
                     .as_ref()
-                    .map_or(here, |s| self.select(s, self.here()));
+                    .map_or(Some(here), |s| self.select(s, here));
                 let place = place.ok_or_else(String::new)?;
                 let node = place.node.ok_or_else(String::new)?;
                 (Some(place.desktop), Some(node))
@@ -1335,19 +1372,20 @@ impl State {
             target.is_none_or(|target| desktop.id == target)
                 && monitor.is_none_or(|monitor| desktop.monitor == monitor)
                 && on.is_none_or(|filter| self.monitor_matches(desktop.monitor, filter))
-                && filter.is_none_or(|filter| self.desktop_matches(desktop.id, shown, filter))
+                && filter.is_none_or(|filter| self.desktop_matches(desktop.id, from, filter))
         });
         Ok((desktops.map(|desktop| desktop.id).collect(), node))
     }
 
     fn query_nodes(&self, query: &Query) -> Result<Vec<NodeId>, String> {
         let (desktops, target) = self.query(query)?;
+        let (.., here) = self.origin(&query.from)?;
         let mut ids = Vec::new();
         for desktop in desktops {
             ids.extend(self.tree.on_desktop(desktop).into_iter().filter(|&id| {
                 let node = Some(id);
                 let place = Place { desktop, node };
-                let fits = |filter| self.matches(place, self.here(), filter);
+                let fits = |filter| self.matches(place, here, filter);
                 target.is_none_or(|target| id == target) && query.nodes.as_ref().is_none_or(fits)
             }));
         }
@@ -1540,7 +1578,12 @@ impl State {
                 }
                 self.arrange();
             }
-            Command::Subscribe(count) => outcome.effect = Some(Effect::Report(count)),
+            Command::Subscribe { topics, count } => {
+                if topics.has_events() {
+                    self.watch();
+                }
+                outcome.effect = Some(Effect::Subscribe { topics, count });
+            }
             Command::Restart => outcome.effect = Some(Effect::Restart),
             Command::Quit => outcome.effect = Some(Effect::Quit),
         }

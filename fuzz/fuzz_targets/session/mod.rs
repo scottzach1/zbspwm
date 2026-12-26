@@ -12,6 +12,7 @@ const WINDOWS: usize = 16;
 pub struct Session {
     pub state: State,
     windows: usize,
+    listener: check::Listener,
 }
 
 impl Session {
@@ -25,7 +26,13 @@ impl Session {
     pub fn resume(mut state: State) -> Self {
         state.set_area(Rect::new(0, 0, 1280, 720));
         let windows = state.tree().windows().count();
-        let session = Self { state, windows };
+        state.watch();
+        let listener = check::Listener::new(&state);
+        let mut session = Self {
+            state,
+            windows,
+            listener,
+        };
         session.check("the beginning");
         session
     }
@@ -126,8 +133,9 @@ impl Session {
         }
     }
 
-    pub fn check(&self, at: &str) {
+    pub fn check(&mut self, at: &str) {
         check::check(&self.state, self.windows, at);
+        self.listener.hear(&mut self.state, at);
         self.state.report();
     }
 }

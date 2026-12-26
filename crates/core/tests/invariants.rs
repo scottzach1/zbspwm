@@ -9,7 +9,7 @@
 
 mod check;
 
-use check::check;
+use check::{Listener, check};
 use zbspwm_core::{Command, Effect, NodeId, PointerAction, Rect, Screen, State, Window};
 
 /// Xorshift, so that a failure can be repeated.
@@ -239,6 +239,8 @@ fn random_commands(seed: u64) {
     let mut random = Random(seed * 0x9E37_79B9);
     let mut state = State::default();
     state.set_area(Rect::new(0, 0, 1280, 720));
+    state.watch();
+    let mut listener = Listener::new(&state);
     let mut windows = 0;
     let mut at = Step(String::new());
     let most = 2 + random.below(8);
@@ -329,5 +331,6 @@ fn random_commands(seed: u64) {
             }
         }
         check(&state, windows, &at.0);
+        listener.hear(&mut state, &at.0);
     }
 }

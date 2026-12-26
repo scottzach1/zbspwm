@@ -337,7 +337,11 @@ class Session:
             if re.search(r"(older|newer|last|newest)[^#]*( |$)", " ".join(pick)):
                 # With these, -N lists only the node that had the focus there.
                 what = "-D"
-            entry["arg"] = ["query", what, *pick]
+            # Where the selectors start.
+            start = rng.choice([[], [desktop_selector(rng) if what == "-D" else selector(rng)]])
+            if re.search("older|newer|last|newest", " ".join(start)):
+                start = []
+            entry["arg"] = ["query", what, *start, *pick]
             found = self.bspc(*entry["arg"])[1].split()
             ids = [d["id"] for d in before]
             entry["found"] = [

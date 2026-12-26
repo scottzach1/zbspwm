@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::process::getuid;
+use zbspwm_core::{Event, Topics};
 
 const FAILURE: u8 = 7;
 /// What bspc can send at most.
@@ -21,20 +22,26 @@ const MAX_CLIENTS: usize = 32;
 const PATIENCE: Duration = Duration::from_secs(2);
 /// Apart from the clients, so that bars never keep a command waiting.
 const MAX_SUBSCRIBERS: usize = 32;
+/// How many bytes of events may wait for a subscriber that does not read them.
+const MAX_UNSENT: usize = 1 << 20;
 
 /// What a command leads to.
 pub enum Answer {
     Text(String),
-    /// Reports, this many or until the client leaves.
-    Reports(Option<u32>),
+    /// What happens, this many lines or until the client leaves. The number of
+    /// events to be published that are older comes last.
+    Events(Topics, Option<u32>, usize),
 }
 
-/// A client that gets a report whenever there is a new one.
+/// A client that hears of events, or gets a report whenever there is a new one.
 struct Subscriber {
     stream: UnixStream,
+    topics: Topics,
     last: String,
     unsent: VecDeque<u8>,
     left: Option<u32>,
+    /// How many of the next events are from before it came.
+    missed: usize,
 }
 
 struct Client {
@@ -56,7 +63,7 @@ pub struct Socket {
 enum Progress {
     Waiting,
     Done,
-    Subscribed(Option<u32>),
+    Subscribed(Topics, Option<u32>, usize),
 }
 
 /// The socket path for a session. `display` has to be a plain name, because an
@@ -155,15 +162,19 @@ impl Socket {
             match client.advance(run) {
                 Progress::Waiting => self.clients.push(client),
                 Progress::Done => {}
-                Progress::Subscribed(left) if self.subscribers.len() < MAX_SUBSCRIBERS => {
+                Progress::Subscribed(topics, left, missed)
+                    if self.subscribers.len() < MAX_SUBSCRIBERS =>
+                {
                     self.subscribers.push(Subscriber {
                         stream: client.stream,
+                        topics,
                         last: String::new(),
                         unsent: VecDeque::new(),
                         left,
+                        missed,
                     });
                 }
-                Progress::Subscribed(_) => {
+                Progress::Subscribed(..) => {
                     client.reply = Some(failure("There are too many subscribers.\n").into());
                     self.clients.push(client);
                 }
@@ -171,19 +182,37 @@ impl Socket {
         }
     }
 
-    /// Sends the newest report to every subscriber that does not have it yet.
-    pub fn report(&mut self, report: impl FnOnce() -> String) {
+    /// Sends the newest report to every subscriber that does not have it yet, and
+    /// all events.
+    pub fn publish(&mut self, report: impl FnOnce() -> String, events: &[Event]) {
         if !self.subscribers.is_empty() {
             let report = report();
-            self.subscribers.retain_mut(|s| s.advance(&report));
+            self.subscribers.retain_mut(|s| s.advance(&report, events));
         }
+    }
+
+    /// Whether anybody wants more than reports.
+    pub fn wants_events(&self) -> bool {
+        self.subscribers.iter().any(|s| s.topics.has_events())
     }
 }
 
 impl Subscriber {
     /// Returns false when the subscriber has all it wanted, or is gone. One that
-    /// is slow misses the reports in between, so nothing piles up.
-    fn advance(&mut self, report: &str) -> bool {
+    /// is slow misses the reports in between, so they do not pile up. It gets all
+    /// events, or has to leave.
+    fn advance(&mut self, report: &str, events: &[Event]) -> bool {
+        let events = events.iter().skip(std::mem::take(&mut self.missed));
+        for event in events.filter(|event| self.topics.include(event)) {
+            if self.left == Some(0) {
+                break;
+            }
+            self.unsent.extend(event.line().as_bytes());
+            self.left = self.left.map(|left| left - 1);
+        }
+        if self.topics.has_events() && self.unsent.len() > MAX_UNSENT {
+            return false;
+        }
         let mut fds = [PollFd::new(&self.stream, PollFlags::empty())];
         let is_gone = PollFlags::HUP | PollFlags::ERR;
         if poll(&mut fds, Some(&Timespec::default())).is_ok()
@@ -195,7 +224,7 @@ impl Subscriber {
             match send(&mut self.stream, &mut self.unsent) {
                 Err(error) => return error.kind() == ErrorKind::WouldBlock,
                 Ok(()) if self.left == Some(0) => return false,
-                Ok(()) if self.last == report => return true,
+                Ok(()) if self.last == report || !self.topics.has_report() => return true,
                 Ok(()) => {
                     self.last = report.into();
                     self.unsent = report.as_bytes().to_vec().into();
@@ -217,7 +246,9 @@ impl Client {
             if self.message.last() == Some(&0) {
                 let reply = match answer(&self.message, run) {
                     Ok(Answer::Text(reply)) => reply.into_bytes(),
-                    Ok(Answer::Reports(count)) => return Progress::Subscribed(count),
+                    Ok(Answer::Events(topics, count, missed)) => {
+                        return Progress::Subscribed(topics, count, missed);
+                    }
                     Err(reply) => failure(&reply),
                 };
                 self.reply = Some(reply.into());
@@ -292,12 +323,13 @@ impl Drop for Socket {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use zbspwm_core::{Command, State, Window};
 
     fn echo(args: &[&str]) -> Result<Answer, String> {
         match args {
             ["fail"] => Err("no\n".into()),
-            ["subscribe"] => Ok(Answer::Reports(None)),
-            ["subscribe", count] => Ok(Answer::Reports(count.parse().ok())),
+            ["subscribe"] => Ok(Answer::Events(Topics::REPORT, None, 0)),
+            ["subscribe", count] => Ok(Answer::Events(Topics::REPORT, count.parse().ok(), 0)),
             _ => Ok(Answer::Text(args.join("|"))),
         }
     }
@@ -402,7 +434,7 @@ mod tests {
         let mut twice = subscribe(&mut socket, b"subscribe\x002\0");
         assert!(socket.clients.is_empty() && socket.deadline().is_none());
         for report in ["a\n", "a\n", "b\n", "c\n"] {
-            socket.report(|| report.into());
+            socket.publish(|| report.into(), &[]);
         }
         assert_eq!(received(&mut forever), "a\nb\nc\n");
         // Another test may be starting a program, which holds a copy of every
@@ -413,12 +445,12 @@ mod tests {
         assert_eq!(socket.subscribers.len(), 1);
         // One that only stops sending goes on receiving.
         forever.shutdown(std::net::Shutdown::Write).unwrap();
-        socket.report(|| "d\n".into());
+        socket.publish(|| "d\n".into(), &[]);
         assert_eq!(received(&mut forever), "d\n");
         forever.shutdown(std::net::Shutdown::Both).unwrap();
-        socket.report(|| "d\n".into());
+        socket.publish(|| "d\n".into(), &[]);
         assert!(socket.subscribers.is_empty());
-        socket.report(|| unreachable!());
+        socket.publish(|| unreachable!(), &[]);
     }
 
     #[test]
@@ -427,14 +459,14 @@ mod tests {
         let mut slow = subscribe(&mut socket, b"subscribe\0");
         let report = |i: usize| format!("{i}{}\n", "x".repeat(5000));
         for i in 0..1000 {
-            socket.report(|| report(i));
+            socket.publish(|| report(i), &[]);
         }
         assert!(socket.subscribers[0].unsent.len() <= report(999).len());
         assert_eq!(socket.fds().last().unwrap().1, PollFlags::OUT);
         let mut text = String::new();
         while !socket.subscribers[0].unsent.is_empty() || !text.ends_with(&report(999)) {
             text += &received(&mut slow);
-            socket.report(|| report(999));
+            socket.publish(|| report(999), &[]);
         }
         assert_eq!(socket.fds().last().unwrap().1, PollFlags::empty());
         assert!(text.lines().count() < 1000);
@@ -453,25 +485,101 @@ mod tests {
         let (mut first, mut second) = (String::new(), String::new());
         // The state goes back to an earlier one while the big report is unsent.
         for report in ["a\n", &big, "a\n"] {
-            socket.report(|| report.into());
+            socket.publish(|| report.into(), &[]);
         }
         while !second.ends_with("x\na\n") {
             first += &received(&mut once);
             second += &received(&mut forever);
-            socket.report(|| "a\n".into());
+            socket.publish(|| "a\n".into(), &[]);
         }
         assert!(first.starts_with("a\n(end)"));
         assert_eq!(second, format!("a\n{big}a\n"));
 
         let mut once = subscribe(&mut socket, b"subscribe\x001\0");
-        socket.report(|| big.clone());
+        socket.publish(|| big.clone(), &[]);
         assert_eq!(socket.subscribers.len(), 2);
         let mut text = String::new();
         while !text.ends_with("(end)") {
             text += &received(&mut once);
-            socket.report(|| "b\n".into());
+            socket.publish(|| "b\n".into(), &[]);
         }
         assert_eq!(text, big + "(end)");
+    }
+
+    /// What a state tells when two windows open.
+    fn two_windows() -> Vec<Event> {
+        let mut state = State::default();
+        state.watch();
+        (0..2).for_each(|_| _ = state.add_window(Window::default()));
+        state.take_events()
+    }
+
+    #[test]
+    fn events_go_to_those_who_want_them() {
+        let mut socket = temporary("events");
+        let run = |args: &[&str]| match Command::parse(args) {
+            Ok(Command::Subscribe { topics, count }) => Ok(Answer::Events(topics, count, 0)),
+            _ => unreachable!(),
+        };
+        let subscribe = |socket: &mut Socket, message: &[u8]| {
+            let mut client = UnixStream::connect(&socket.path).unwrap();
+            client.write_all(message).unwrap();
+            socket.serve(run);
+            client.set_read_timeout(Some(PATIENCE)).unwrap();
+            client
+        };
+        let mut bar = subscribe(&mut socket, b"subscribe\0");
+        assert!(!socket.wants_events());
+        let mut once = subscribe(&mut socket, b"subscribe\0-c\x001\0node_add\0");
+        let mut both = subscribe(&mut socket, b"subscribe\0report\0node_add\0");
+        assert!(socket.wants_events());
+        let events = two_windows();
+        socket.publish(|| "a\n".into(), &events);
+        socket.publish(|| "a\n".into(), &[]);
+        assert_eq!(
+            received(&mut once),
+            "node_add 0x00000001 0x00000001 0x00000000 0x00000001\n(end)"
+        );
+        for client in [&mut bar, &mut both] {
+            client.set_nonblocking(true).unwrap();
+        }
+        assert_eq!(received(&mut bar), "a\n");
+        let text = received(&mut both);
+        assert_eq!(text.matches("node_add").count(), 2);
+        assert!(text.ends_with("\na\n"));
+        // One who comes between two events only gets the second.
+        let mut late = UnixStream::connect(&socket.path).unwrap();
+        late.write_all(b"subscribe\0-c\x001\0node_add\0").unwrap();
+        socket.serve(|args| match run(args) {
+            Ok(Answer::Events(topics, count, _)) => Ok(Answer::Events(topics, count, 1)),
+            other => other,
+        });
+        let is_add = |event: &&Event| event.line().starts_with("node_add");
+        let adds: Vec<_> = events.iter().filter(is_add).cloned().collect();
+        socket.publish(|| "a\n".into(), &adds);
+        assert_eq!(received(&mut late), format!("{}(end)", adds[1].line()));
+    }
+
+    #[test]
+    fn who_does_not_listen_has_to_leave() {
+        let mut socket = temporary("deaf");
+        let topics = |_: &[&str]| match Command::parse(&["subscribe", "all"]) {
+            Ok(Command::Subscribe { topics, count }) => Ok(Answer::Events(topics, count, 0)),
+            _ => unreachable!(),
+        };
+        let mut client = UnixStream::connect(&socket.path).unwrap();
+        client.write_all(b"subscribe\0all\0").unwrap();
+        socket.serve(topics);
+        let events = two_windows();
+        let mut rounds = 0;
+        while !socket.subscribers.is_empty() {
+            socket.publish(String::new, &events);
+            rounds += 1;
+            assert!(rounds < 100_000);
+        }
+        client.set_read_timeout(Some(PATIENCE)).unwrap();
+        // It got everything until then in order, and learns that it is over.
+        assert!(received(&mut client).ends_with("(end)"));
     }
 
     #[test]
