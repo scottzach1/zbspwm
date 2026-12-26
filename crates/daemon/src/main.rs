@@ -76,11 +76,17 @@ fn arguments() -> Result<Files, String> {
     Ok(files)
 }
 
-/// Where the user keeps settings, as for bspwm and sxhkd.
-fn config_home() -> PathBuf {
-    let set = |name| std::env::var_os(name).filter(|value| !value.is_empty());
-    let home = || PathBuf::from(set("HOME").unwrap_or_default()).join(".config");
-    set("XDG_CONFIG_HOME").map_or_else(home, PathBuf::from)
+/// Where the user keeps settings, as for bspwm and sxhkd. Never relative to the
+/// working directory, where the files could be anyone's.
+fn config_home() -> Option<PathBuf> {
+    let set = |name| std::env::var_os(name).map(PathBuf::from);
+    let absolute = |path: &PathBuf| path.is_absolute();
+    let home = || {
+        set("HOME")
+            .filter(absolute)
+            .map(|home| home.join(".config"))
+    };
+    set("XDG_CONFIG_HOME").filter(absolute).or_else(home)
 }
 
 /// Reads a file like sxhkd, which does not mind bytes that are not text. Refuses
@@ -96,14 +102,20 @@ fn read_config(file: &Path) -> std::io::Result<String> {
 
 /// Reads the hotkeys. Without any there is still one to open a terminal, since
 /// nothing else could be started.
-fn hotkeys(file: &Path) -> Hotkeys {
-    let text = read_config(file).unwrap_or_else(|error| {
-        eprintln!("zbspwm: cannot read {}: {error}", file.display());
-        String::new()
-    });
-    let (mut hotkeys, warnings) = zbspwm_hotkeys::parse(&text);
-    for warning in warnings {
-        eprintln!("zbspwm: {}: {warning}", file.display());
+fn hotkeys(file: Option<&Path>) -> Hotkeys {
+    let mut hotkeys = Vec::new();
+    if let Some(file) = file {
+        let name = file.display();
+        match read_config(file) {
+            Ok(text) => {
+                let (found, warnings) = zbspwm_hotkeys::parse(&text);
+                for warning in warnings {
+                    eprintln!("zbspwm: {name}: {warning}");
+                }
+                hotkeys = found;
+            }
+            Err(error) => eprintln!("zbspwm: cannot read {name}: {error}"),
+        }
     }
     if hotkeys.is_empty() {
         eprintln!("zbspwm: there are no hotkeys, so Alt+Return opens a terminal");
@@ -119,11 +131,10 @@ fn hotkeys(file: &Path) -> Hotkeys {
 fn run() -> Result<bool, Box<dyn Error>> {
     let variable = |name: &str| std::env::var_os(name);
     let files = arguments()?;
-    let usual = |file: &str| config_home().join(file);
-    let sxhkdrc = files.sxhkdrc.unwrap_or_else(|| usual("sxhkd/sxhkdrc"));
-    // Not bspwm's own, which may start programs for X11. Without a home, this could
-    // be anyone's.
-    let own = Some(usual("zbspwm/bspwmrc")).filter(|file| file.is_absolute() && file.exists());
+    let usual = |file: &str| config_home().map(|home| home.join(file));
+    let sxhkdrc = files.sxhkdrc.or_else(|| usual("sxhkd/sxhkdrc"));
+    // Not bspwm's own, which may start programs for X11.
+    let own = usual("zbspwm/bspwmrc").filter(|file| file.exists());
     let mut bspwmrc = files.bspwmrc.or(own);
     let display = variable("WAYLAND_DISPLAY").unwrap_or_default();
     let path = socket::path(variable("XDG_RUNTIME_DIR").as_deref(), Some(&display))?;
@@ -143,7 +154,7 @@ fn run() -> Result<bool, Box<dyn Error>> {
         path.clone(),
         earlier.flatten(),
         maybe_locked,
-        hotkeys(&sxhkdrc),
+        hotkeys(sxhkdrc.as_deref()),
     );
     connection.display().get_registry(&queue.handle(), ());
     queue.roundtrip(&mut river)?;

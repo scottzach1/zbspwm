@@ -426,6 +426,14 @@ chmod -x "$dir/config/zbspwm/bspwmrc"
 crash
 grep -q "cannot run '$dir/config/zbspwm/bspwmrc'" "$dir/log" || fail "nothing says that bspwmrc cannot run"
 levels "0 3 3 3 1 " || fail "the rules are gone without bspwmrc"
+# Without a home directory, there is no usual one, not even in the working directory.
+mkdir -p "$dir/.config/zbspwm" "$dir/.config/sxhkd"
+printf '#!/bin/sh\necho wrong >>"%s/levels"\n' "$dir" >"$dir/.config/zbspwm/bspwmrc"
+chmod +x "$dir/.config/zbspwm/bspwmrc"
+echo not_a_key_either >"$dir/.config/sxhkd/sxhkdrc"
+HOME='' XDG_CONFIG_HOME=.config crash
+levels "0 3 3 3 1 " || fail "a bspwmrc in the working directory ran"
+! grep -q not_a_key_either "$dir/log" || fail "a sxhkdrc in the working directory was read"
 # Another script is found from the working directory, and not in PATH.
 mkdir "$dir/bin"
 printf '#!/bin/sh\necho wrong >>"%s/levels"\n' "$dir" >"$dir/bin/other"
