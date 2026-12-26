@@ -76,6 +76,7 @@ week, without missing anything.
   buttons do not work yet, nor do the modifiers `any`, `lock` and `mod2`.
 - A symbol such as `exclam` does not also name the shift that types it: write
   `super + exclam`, not `super + shift + exclam`. `super + shift + 1` works.
+- With several keyboard layouts, hotkeys use the first one, whichever is active.
 - `@key` runs when the key goes up, even if its modifiers went up before.
 - A held hotkey repeats 40 times a second after 0.4 seconds, whatever the
   keyboard is set to. The end of a chain only repeats if it was made with `:`.

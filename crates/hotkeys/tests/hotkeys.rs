@@ -22,10 +22,11 @@ fn ran(hotkeys: &mut Hotkeys, key: Key) -> Option<String> {
 
 #[test]
 fn stops_at_a_limit() {
-    for keys in ["a", "nonsense"] {
-        let entry = format!("{{{keys},b}}{}\n\ttrue\n", "{1-9}".repeat(40));
+    for (key, count) in [("a", 4096), ("nonsense", 0)] {
+        let entry = format!("{key}{}\n\ttrue\n", " ; {1-9}".repeat(40));
         let (hotkeys, warnings) = parse(&entry.repeat(3));
-        assert!(hotkeys.len() + warnings.len() < 5000);
+        assert_eq!(hotkeys.len(), count);
+        assert!(warnings.len() <= 4097);
         assert!(warnings.last().unwrap().contains("stopped"));
     }
 }

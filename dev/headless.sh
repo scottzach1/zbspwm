@@ -30,6 +30,16 @@ windows() { [[ $(bspc query -N | wc -l) == $(($1 ? 2 * $1 - 1 : 0)) ]]; }
 # Waits for a new zwm to take over the socket.
 socket_id() { stat -c '%i %y' "$BSPWM_SOCKET"; }
 replaced() { [[ -S $BSPWM_SOCKET && $(socket_id) != "$old" ]]; }
+# Closing the locker's input unlocks. A crash would leave the session locked.
+lock() {
+	: >"$dir/lock"
+	exec {locker}> >(target/debug/examples/lock >"$dir/lock" 2>&1)
+	eventually "the session did not lock" grep -q locked "$dir/lock"
+}
+unlock() {
+	exec {locker}>&-
+	eventually "the session did not unlock" grep -q unlocked "$dir/lock"
+}
 refused() { ! bspc "$@" 2>/dev/null; }
 
 cat >"$dir/init" <<INIT
@@ -81,9 +91,7 @@ done
 wtype -M alt -k Return -m alt
 eventually "the hotkey did not open a terminal" windows 4
 
-# Closing the locker's input unlocks. A crash would leave the session locked.
-exec {unlock}> >(target/debug/examples/lock >"$dir/lock" 2>&1)
-eventually "the session did not lock" grep -q locked "$dir/lock"
+lock
 wtype -M alt -k Return -m alt
 sleep 0.5
 windows 4 || fail "the hotkey works on the lock screen"
@@ -96,8 +104,7 @@ eventually "windows were lost on the lock screen" windows 4
 wtype -M alt -k Return -m alt
 sleep 0.5
 windows 4 || fail "the hotkey works on the lock screen after a restart"
-exec {unlock}>&-
-eventually "the session did not unlock" grep -q unlocked "$dir/lock"
+unlock
 wtype -M alt -k Return -m alt
 eventually "the hotkey did not come back after unlocking" windows 5
 
@@ -166,6 +173,11 @@ press -k h -k l -k h
 eventually "the chain does not repeat" ran bhlh
 press -k Escape
 keyboard hello
+# Locking ends a chain, or the next word would lose its first letter.
+press -M logo -k z -m logo
+lock
+unlock
+keyboard yes
 wtype -s 100 -M logo -P c -s 500 -p c -m logo &
 released=$!
 sleep 0.4
@@ -178,6 +190,15 @@ held=$(wc -c <"$dir/held")
 ((held >= 5 && held <= 30)) || fail "a held hotkey ran $held times"
 sleep 0.3
 [[ $(wc -c <"$dir/held") == "$held" ]] || fail "a hotkey still repeats"
+# Another key stops it, although the first one is still held.
+held=$(wc -c <"$dir/held")
+wtype -s 100 -M logo -P n -s 600 -P Shift_L -s 1000 -p Shift_L -p n -m logo &
+typing=$!
+sleep 1.2
+stopped=$(wc -c <"$dir/held")
+((stopped > held + 1)) || fail "a held hotkey did not repeat again"
+wait "$typing"
+[[ $(wc -c <"$dir/held") == "$stopped" ]] || fail "another key did not stop a held hotkey"
 # A restart in a chain must not leave the next key to the old zwm.
 press -M logo -k z -m logo
 old=$(socket_id)

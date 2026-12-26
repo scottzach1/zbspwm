@@ -306,6 +306,7 @@ impl River {
     }
 
     fn update_seats(&mut self) {
+        let repeats = &mut self.repeats;
         self.seats.retain(|seat| {
             if seat.removed {
                 for (binding, _) in seat.bindings.values() {
@@ -315,6 +316,8 @@ impl River {
                     keys.destroy();
                 }
                 seat.proxy.destroy();
+                // Its keys never go up.
+                repeats.take();
             }
             !seat.removed
         });
@@ -336,6 +339,9 @@ impl River {
                     let queue = &self.queue;
                     let binding =
                         bindings.get_xkb_binding(&seat.proxy, key.keysym, modifiers, queue, key);
+                    // As in sxhkd, a hotkey does not depend on the keyboard
+                    // layout that is active.
+                    binding.set_layout_override(0);
                     (binding, false)
                 });
             }

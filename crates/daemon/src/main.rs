@@ -9,7 +9,7 @@ mod spawn;
 use std::error::Error;
 use std::ffi::OsString;
 use std::io::ErrorKind;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
 
@@ -24,6 +24,9 @@ use zwm_hotkeys::Hotkeys;
 
 /// Also set on hangup, when reading reports the error.
 const READABLE: PollFlags = PollFlags::IN.union(PollFlags::HUP).union(PollFlags::ERR);
+
+/// The longest `sxhkdrc` to read.
+const MAX_CONFIG: u64 = 1 << 20;
 
 /// Whether an operation has to be tried again later.
 fn would_block<T>(result: Result<T, WaylandError>) -> Result<bool, WaylandError> {
@@ -61,23 +64,33 @@ fn usual_sxhkdrc(variable: impl Fn(&str) -> Option<OsString>) -> PathBuf {
     config.join("sxhkd/sxhkdrc")
 }
 
-/// Reads the hotkeys. Without a file there is still one to open a terminal, since
+/// Reads a file like sxhkd, which does not mind bytes that are not text. Refuses
+/// what could be endless, such as a pipe.
+fn read_config(file: &Path) -> std::io::Result<String> {
+    let found = std::fs::metadata(file)?;
+    if !found.is_file() || found.len() > MAX_CONFIG {
+        return Err(std::io::Error::other("not a file, or too long"));
+    }
+    let bytes = std::fs::read(file)?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// Reads the hotkeys. Without any there is still one to open a terminal, since
 /// nothing else could be started.
-fn hotkeys(file: PathBuf) -> Hotkeys {
-    let text = match std::fs::read_to_string(&file) {
-        Ok(text) => text,
-        Err(error) => {
-            eprintln!("zwm: cannot read {}: {error}", file.display());
-            eprintln!("zwm: Alt+Return opens a terminal");
-            let terminal = std::env::var("TERMINAL").ok().filter(|t| !t.is_empty());
-            let terminal = terminal.unwrap_or_else(|| "foot".into());
-            let (hotkeys, _) = zwm_hotkeys::parse(&format!("alt + Return\n\t{terminal}\n"));
-            return Hotkeys::new(hotkeys);
-        }
-    };
-    let (hotkeys, warnings) = zwm_hotkeys::parse(&text);
+fn hotkeys(file: &Path) -> Hotkeys {
+    let text = read_config(file).unwrap_or_else(|error| {
+        eprintln!("zwm: cannot read {}: {error}", file.display());
+        String::new()
+    });
+    let (mut hotkeys, warnings) = zwm_hotkeys::parse(&text);
     for warning in warnings {
         eprintln!("zwm: {}: {warning}", file.display());
+    }
+    if hotkeys.is_empty() {
+        eprintln!("zwm: there are no hotkeys, so Alt+Return opens a terminal");
+        let terminal = std::env::var("TERMINAL").ok().filter(|t| !t.is_empty());
+        let terminal = terminal.unwrap_or_else(|| "foot".into());
+        hotkeys = zwm_hotkeys::parse(&format!("alt + Return\n\t{terminal}\n")).0;
     }
     Hotkeys::new(hotkeys)
 }
@@ -99,7 +112,7 @@ fn run() -> Result<bool, Box<dyn Error>> {
         path.clone(),
         earlier.flatten(),
         maybe_locked,
-        hotkeys(sxhkdrc),
+        hotkeys(&sxhkdrc),
     );
     connection.display().get_registry(&queue.handle(), ());
     queue.roundtrip(&mut river)?;
