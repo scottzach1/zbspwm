@@ -35,6 +35,22 @@ pub fn check(state: &State, windows: usize, at: &str) {
     assert!(monitors.contains(&state.focused_monitor()), "{at}: monitor");
     let mut shown: Vec<_> = active.iter().flat_map(|d| tree.leaves(d.id)).collect();
     shown.retain(|&id| !tree.is_hidden(id));
+    // Of several tabs, exactly one is on screen, and it has the focus if any has.
+    let placed: BTreeSet<_> = state.placements().iter().map(|p| p.node).collect();
+    let mut groups: BTreeMap<_, Vec<_>> = BTreeMap::new();
+    for &id in &shown {
+        if let Some(group) = tree.group_of(id).filter(|_| !tree.is_vacant(id)) {
+            groups.entry(group).or_default().push(id);
+        }
+    }
+    for tabs in groups.values() {
+        let on_screen = tabs.iter().filter(|id| placed.contains(id)).count();
+        assert_eq!(on_screen, 1, "{at}: tabs on screen");
+        let has_focus = |id: &&NodeId| active.iter().any(|d| d.focus == Some(**id));
+        let focused = tabs.iter().find(has_focus);
+        assert!(focused.is_none_or(|id| placed.contains(id)), "{at}: focus");
+    }
+    shown.retain(|&id| placed.contains(&id) || tree.group_of(id).is_none());
     assert_eq!(state.placements().len(), shown.len(), "{at}: placements");
     for id in state
         .desktops()
@@ -45,7 +61,11 @@ pub fn check(state: &State, windows: usize, at: &str) {
         let is_active = tree.desktop_of(id).is_some_and(|id| state.is_active(id));
         assert!(!is_sticky || is_active, "{at}: {id:?} is sticky");
     }
-    let (places, _) = state.preselected();
+    let places: Vec<_> = state
+        .colored()
+        .into_iter()
+        .map(|(place, _)| place)
+        .collect();
     let is_small = |place: &zbspwm_core::Rect| place.width < 1 || place.height < 1;
     assert!(!places.iter().any(is_small), "{at}: place without a size");
     let stack: BTreeSet<_> = state.stack().iter().copied().collect();
@@ -108,6 +128,7 @@ impl Listener {
                 (Flag::Private, "private"),
                 (Flag::Hidden, "hidden"),
                 (Flag::Sticky, "sticky"),
+                (Flag::Tabbed, "tabbed"),
             ] {
                 if found.flags.has(flag) {
                     listener.flags.insert((id(node.0), name.into()));

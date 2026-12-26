@@ -80,6 +80,20 @@ week, without missing anything.
     so that it waits out of sight
   - on first use, with `bspc scratchpad dropdown || foot --app-id dropdown` as the
     hotkey, and a rule without `hidden=on`
+- Windows can share a place as tabs, which is not in bspwm either. Only one is on
+  screen, below a strip with a part for each tab and no titles. It is a tree like
+  any other below a split with the flag `tabbed`, and counts as one window for
+  balancing, resizing, preselections and new windows, which open beside it.
+  - `bspc node --tab west` makes the focused window a tab of the one in the west,
+    or adds it to the tabs there
+  - `bspc node --untab` takes it out again, and puts it beside them
+  - `bspc node -f next.same_tabs.window` goes to the next tab. The strip does not
+    react to the mouse
+  - `bspc node @parent -g tabbed=on` makes tabs of everything below a split, and
+    `bspc node -g tabbed=off` on any of them ends that. Tabs cannot be inside others
+  - `bspc config tab_height 6` is the height of the strip, up to 255, where 0 is
+    none. The tab on screen has the colour of a focused border, or that of an
+    active one while the focus is elsewhere
 - `bspc config lone_window_max_width 2000` is not in bspwm. The only tiled window
   on a desktop then gets no wider than that, with its borders, and stays in the
   middle. It takes its usual place once another one opens, and has the whole
@@ -193,7 +207,7 @@ week, without missing anything.
 
 ## Later, if still wanted
 
-Native tabs, and emphasis for windows when balancing (M5).
+Emphasis for windows when balancing (M5).
 
 ## Decisions
 

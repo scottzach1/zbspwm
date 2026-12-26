@@ -1,6 +1,6 @@
 //! Node selectors, such as `@parent/first`, `biggest.!marked` or `west#last`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::command::{direction, flag};
 use crate::desktop::parse_id;
@@ -68,6 +68,9 @@ enum Property {
     Special,
     Flag(crate::Flag),
     SameClass,
+    /// Tabs of the same split, which can be the reference too. A window that is hidden
+    /// or floats is none meanwhile. Not in bspwm.
+    SameTabs,
     DescendantOf,
     AncestorOf,
     Split(Axis),
@@ -107,6 +110,7 @@ impl Filter {
                 "normal" => Property::Normal,
                 "below" | "above" | "urgent" => Property::Special,
                 "same_class" => Property::SameClass,
+                "same_tabs" => Property::SameTabs,
                 "descendant_of" => Property::DescendantOf,
                 "ancestor_of" => Property::AncestorOf,
                 "horizontal" => Property::Split(Axis::Horizontal),
@@ -244,6 +248,13 @@ impl State {
                 Property::Mode(mode) => window.is_some() && node.shape.mode == mode,
                 Property::Normal => window.is_some(),
                 Property::Special => false,
+                Property::SameTabs => {
+                    let other = from.node.and_then(|from| {
+                        let is_group = tree.has_flag(from, crate::Flag::Tabbed);
+                        is_group.then_some(from).or(tree.group_of(from))
+                    });
+                    other.is_some() && tree.group_of(id) == other && !tree.is_vacant(id)
+                }
                 Property::SameClass => {
                     let other = from.node.and_then(|from| tree.window(from));
                     window.zip(other).is_some_and(|(a, b)| a.app_id == b.app_id)
@@ -321,7 +332,14 @@ impl State {
             self.history.recall(older, fits)
         };
         let leaves = || self.everywhere(|state, desktop| state.tree().leaves(desktop));
-        let is_tiled = |place: &Place| place.node.is_some_and(|id| !tree.is_vacant(id));
+        let covered = match base {
+            Base::Biggest | Base::Smallest => self.covered(),
+            _ => BTreeSet::new(),
+        };
+        let is_tiled = |place: &Place| {
+            let is_shown = |id| !tree.is_vacant(id) && !covered.contains(&id);
+            place.node.is_some_and(is_shown)
+        };
         let area = |place: &Place| place.node.map_or(0, |id| self.area_of(id));
         match base {
             Base::Direction(dir) => self.neighbor(from, *dir, fits),

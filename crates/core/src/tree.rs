@@ -111,6 +111,10 @@ pub struct Flags {
     pub hidden: bool,
     /// On whichever desktop is shown.
     pub sticky: bool,
+    /// The windows below this split are tabs: each has the whole place, and only
+    /// one is on screen. What is between them has no meaning until this ends, and
+    /// is never tabbed or preselected.
+    pub tabbed: bool,
 }
 
 impl Flags {
@@ -121,6 +125,7 @@ impl Flags {
             Flag::Private => self.private,
             Flag::Hidden => self.hidden,
             Flag::Sticky => self.sticky,
+            Flag::Tabbed => self.tabbed,
         }
     }
 
@@ -131,6 +136,7 @@ impl Flags {
             Flag::Private => self.private = value,
             Flag::Hidden => self.hidden = value,
             Flag::Sticky => self.sticky = value,
+            Flag::Tabbed => self.tabbed = value,
         }
     }
 }
@@ -164,6 +170,15 @@ fn longest_side(rect: Rect) -> Axis {
     } else {
         Axis::Horizontal
     }
+}
+
+/// What the layout has to know about every node.
+struct Needs {
+    /// The least room.
+    min: BTreeMap<NodeId, (i32, i32)>,
+    vacant: BTreeSet<NodeId>,
+    /// The height of the strip above tabs.
+    strip: i32,
 }
 
 /// Cuts a rectangle in two, `fence` pixels from its start.
@@ -263,6 +278,70 @@ impl Tree {
         std::iter::successors(parent(id), move |&id| parent(id))
     }
 
+    /// The tabbed split above a node.
+    pub fn group_of(&self, id: NodeId) -> Option<NodeId> {
+        self.ancestors(id).find(|&id| self.is_tabbed(id))
+    }
+
+    fn is_tabbed(&self, id: NodeId) -> bool {
+        self.get(id).is_some_and(|node| node.flags.tabbed)
+    }
+
+    /// Like `below`, but tabs count as one with the split above them.
+    fn cells(&self, top: NodeId) -> Vec<NodeId> {
+        let mut ids = Vec::new();
+        let mut stack = vec![top];
+        while let Some(id) = stack.pop() {
+            ids.push(id);
+            if let Some((first, second)) = self.children(id).filter(|_| !self.is_tabbed(id)) {
+                stack.extend([second, first]);
+            }
+        }
+        ids
+    }
+
+    /// Forgets what has no meaning below a tabbed split.
+    fn clear(&mut self, id: NodeId) {
+        let node = self.node_mut(id);
+        node.flags.tabbed = false;
+        node.presel = None;
+    }
+
+    /// The same for everything from `top` down, if that is among tabs.
+    fn settle(&mut self, top: NodeId) {
+        if self.group_of(top).is_some() {
+            self.below(top).into_iter().for_each(|id| self.clear(id));
+        }
+    }
+
+    /// Makes tabs of the windows below a split, or ends that. Returns false if it
+    /// is not a split, or already among tabs.
+    pub(crate) fn set_tabbed(&mut self, id: NodeId, value: bool) -> bool {
+        let Some((first, second)) = self.children(id).filter(|_| self.group_of(id).is_none())
+        else {
+            return false;
+        };
+        self.node_mut(id).flags.tabbed = value;
+        self.settle(first);
+        self.settle(second);
+        true
+    }
+
+    /// Links `new`, which is not in a tree, as the last tab of a node, with everything
+    /// below that. The place keeps its preselection.
+    pub(crate) fn join(&mut self, new: NodeId, at: NodeId) {
+        let at = self.group_of(at).unwrap_or(at);
+        let Some(desktop) = self.desktop_of(at) else {
+            return;
+        };
+        let presel = self.node_mut(at).presel.take();
+        self.attach(desktop, new, Some(at), 0.5);
+        if let Some(split) = self.node(new).parent {
+            self.set_tabbed(split, true);
+            self.node_mut(split).presel = presel;
+        }
+    }
+
     /// Whether `id` is `top` or below it.
     pub fn contains(&self, top: NodeId, id: NodeId) -> bool {
         id == top || self.ancestors(id).any(|ancestor| ancestor == top)
@@ -287,6 +366,8 @@ impl Tree {
 
     /// The closest split above `id` that continues past it in that direction.
     pub(crate) fn fence(&self, id: NodeId, dir: Direction) -> Option<NodeId> {
+        // The sides of a tab are those of all of them.
+        let id = self.group_of(id).unwrap_or(id);
         let inner = self.get(id)?.rect;
         self.ancestors(id).find(|&split| {
             let outer = self.node(split).rect;
@@ -408,13 +489,18 @@ impl Tree {
             return false;
         }
         let mut seen = BTreeSet::new();
-        let mut stack: Vec<_> = self.roots.values().map(|&id| (id, None)).collect();
-        while let Some((id, parent)) = stack.pop() {
+        let roots = self.roots.values();
+        let mut stack: Vec<_> = roots.map(|&id| (id, None, false)).collect();
+        while let Some((id, parent, is_tab)) = stack.pop() {
             let Some(node) = self.nodes.get(&id) else {
                 return false;
             };
             let presel_is_valid = node.presel.is_none_or(|p| p.ratio > 0.0 && p.ratio < 1.0);
             let floating_is_valid = node.shape.floating.is_none_or(Rect::is_valid_window);
+            let is_leaf = matches!(node.kind, Kind::Leaf(_));
+            if (is_leaf || is_tab) && node.flags.tabbed || is_tab && node.presel.is_some() {
+                return false;
+            }
             if !seen.insert(id)
                 || node.parent != parent
                 || id.0 > self.last_id
@@ -434,7 +520,8 @@ impl Tree {
                 if !(0.0..=1.0).contains(&ratio) {
                     return false;
                 }
-                stack.extend([(first, Some(id)), (second, Some(id))]);
+                let is_tab = is_tab || node.flags.tabbed;
+                stack.extend([(first, Some(id), is_tab), (second, Some(id), is_tab)]);
             }
         }
         // 0 means "no window" in replies, and new nodes need room for their numbers.
@@ -546,6 +633,13 @@ impl Tree {
         if !is_vacant && let Kind::Split { axis, .. } = &mut self.node_mut(brother).kind {
             *axis = longest_side(old.rect);
         }
+        // The other tabs stay together, and the place keeps its preselection.
+        if old.flags.tabbed {
+            let is_split = self.window(brother).is_none();
+            let brother = self.node_mut(brother);
+            brother.flags.tabbed = is_split;
+            brother.presel = old.presel;
+        }
         Some(parent)
     }
 
@@ -575,15 +669,20 @@ impl Tree {
         self.relink(pb, b, a);
         self.roots.extend(da.map(|desktop| (desktop, b)));
         self.roots.extend(db.map(|desktop| (desktop, a)));
+        self.settle(a);
+        self.settle(b);
         true
     }
 
     /// Turns everything below a node clockwise, in quarters of a circle.
     pub(crate) fn rotate(&mut self, top: NodeId, quarters: u8) {
-        for id in self.below(top) {
+        for id in self.cells(top) {
             let Kind::Split { axis, .. } = self.node(id).kind else {
                 continue;
             };
+            if self.is_tabbed(id) {
+                continue;
+            }
             let reverse = match quarters {
                 1 => axis == Axis::Horizontal,
                 2 => true,
@@ -601,8 +700,8 @@ impl Tree {
 
     /// Mirrors everything below a node.
     pub(crate) fn flip(&mut self, top: NodeId, axis: Axis) {
-        for id in self.below(top) {
-            if self.axis(id) == Some(axis) {
+        for id in self.cells(top) {
+            if self.axis(id) == Some(axis) && !self.is_tabbed(id) {
                 self.reverse(id);
             }
         }
@@ -646,19 +745,20 @@ impl Tree {
 
     pub(crate) fn equalize(&mut self, top: NodeId, ratio: f64) {
         let vacant = self.vacant(top);
-        for id in self.below(top) {
-            if !vacant.contains(&id) {
+        for id in self.cells(top) {
+            if !vacant.contains(&id) && !self.is_tabbed(id) {
                 self.set_ratio(id, ratio);
             }
         }
     }
 
-    /// Gives every window below a node the same area.
+    /// Gives every window below a node the same area. Tabs count as one.
     pub(crate) fn balance(&mut self, top: NodeId) {
         let mut windows = BTreeMap::new();
         let vacant = self.vacant(top);
-        for id in self.below(top).into_iter().rev() {
-            let count = match self.children(id) {
+        for id in self.cells(top).into_iter().rev() {
+            let children = self.children(id).filter(|_| !self.is_tabbed(id));
+            let count = match children {
                 None => u32::from(!vacant.contains(&id)),
                 Some((first, second)) => {
                     let (a, b): (u32, u32) = (windows[&first], windows[&second]);
@@ -683,7 +783,7 @@ impl Tree {
     /// Changes ratios so that dividers do not move when a node gets a new
     /// rectangle. This is bspwm's `adjust_ratios`.
     fn keep_dividers(&mut self, id: NodeId, rect: Rect, vacant: &BTreeSet<NodeId>) {
-        if vacant.contains(&id) {
+        if vacant.contains(&id) || self.is_tabbed(id) {
             return;
         }
         let Node { rect: old, .. } = *self.node(id);
@@ -719,12 +819,13 @@ impl Tree {
     }
 
     /// The least room each node needs.
-    fn min_sizes(&self, root: NodeId) -> BTreeMap<NodeId, (i32, i32)> {
+    fn min_sizes(&self, root: NodeId, strip: i32) -> BTreeMap<NodeId, (i32, i32)> {
         let mut sizes = BTreeMap::new();
         // Children come after their parents, so go backwards.
         for id in self.below(root).into_iter().rev() {
             let size = match self.node(id).kind {
                 Kind::Leaf(_) => (MIN_CELL, MIN_CELL),
+                Kind::Split { .. } if self.is_tabbed(id) => (MIN_CELL, MIN_CELL + strip),
                 Kind::Split {
                     axis,
                     first,
@@ -744,8 +845,8 @@ impl Tree {
     }
 
     /// Gives every node of a desktop its rectangle. In a monocle layout that is
-    /// the same one for all.
-    pub fn layout(&mut self, desktop: DesktopId, rect: Rect, is_monocle: bool) {
+    /// the same one for all. Tabs start below a strip of that height.
+    pub fn layout(&mut self, desktop: DesktopId, rect: Rect, is_monocle: bool, strip: i32) {
         if let Some(root) = self.root(desktop) {
             let (width, height) = (rect.width.max(0), rect.height.max(0));
             let rect = Rect::new(rect.x, rect.y, width, height);
@@ -756,12 +857,13 @@ impl Tree {
                 }
                 return;
             }
-            let min = self.min_sizes(root);
+            let min = self.min_sizes(root, strip);
+            let needs = Needs { min, vacant, strip };
             // A ratio that changes to respect a minimum size can round to
             // another pixel in the next layout. Settle now, so that windows do
             // not move later. Two or three rounds do, the limit is for safety.
             for _ in 0..10 {
-                if !self.layout_node(root, rect, &min, &vacant) {
+                if !self.layout_node(root, rect, &needs) {
                     break;
                 }
             }
@@ -769,13 +871,8 @@ impl Tree {
     }
 
     /// Returns whether any ratio changed.
-    fn layout_node(
-        &mut self,
-        id: NodeId,
-        rect: Rect,
-        min: &BTreeMap<NodeId, (i32, i32)>,
-        vacant: &BTreeSet<NodeId>,
-    ) -> bool {
+    fn layout_node(&mut self, id: NodeId, rect: Rect, needs: &Needs) -> bool {
+        let Needs { min, vacant, strip } = needs;
         self.node_mut(id).rect = rect;
         let Kind::Split {
             axis,
@@ -786,10 +883,22 @@ impl Tree {
         else {
             return false;
         };
+        if self.is_tabbed(id) {
+            let tabs = self.leaves_below(id).into_iter();
+            // A single one has nothing to tell apart.
+            let has_strip = tabs.filter(|id| !vacant.contains(id)).count() > 1;
+            let strip = if has_strip { *strip } else { 0 };
+            let strip = strip.min(rect.height / 2);
+            let rect = Rect::new(rect.x, rect.y + strip, rect.width, rect.height - strip);
+            for tab in self.below(id).into_iter().skip(1) {
+                self.node_mut(tab).rect = rect;
+            }
+            return false;
+        }
         if vacant.contains(&first) || vacant.contains(&second) {
             // The other one gets all the room.
-            let changed = self.layout_node(first, rect, min, vacant);
-            return self.layout_node(second, rect, min, vacant) || changed;
+            let changed = self.layout_node(first, rect, needs);
+            return self.layout_node(second, rect, needs) || changed;
         }
         let (min_first, min_second) = (min[&first], min[&second]);
         let (length, min_first, min_second) = match axis {
@@ -807,8 +916,8 @@ impl Tree {
             }
         }
         let (a, b) = divide(rect, axis, fence);
-        changed |= self.layout_node(first, a, min, vacant);
-        changed |= self.layout_node(second, b, min, vacant);
+        changed |= self.layout_node(first, a, needs);
+        changed |= self.layout_node(second, b, needs);
         changed
     }
 }

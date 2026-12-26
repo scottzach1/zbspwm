@@ -294,6 +294,13 @@ padding_on() { [[ $(bspc query -T -m "$1" | jq .padding.top) == "$2" ]]; }
 on_monitor() { [[ $(bspc query -N -n .window -m "$1" | wc -l) == "$2" ]]; }
 blue() { grim -t ppm "$dir/screen" && pixel "$1" "$2" 0000ff; }
 gone() { ! kill -0 "$river"; }
+# The colours of the two parts of the strip, and the border of the tab below it.
+tabs_look() {
+	local x y right
+	read -r x y right <<<"$(tree | jq -r '.. | select(.tabbed?).rectangle | "\(.x) \(.y) \(.x + .width - 7)"')"
+	grim -t ppm "$dir/screen"
+	[[ $(at "$x" "$y") == "$1" && $(at "$right" "$y") == "$2" && $(at $((x + 20)) $((y + 6))) == 00ff00 ]]
+}
 colours() {
 	bspc config focused_border_color "#00ff00"
 	bspc config normal_border_color "#ff0000"
@@ -648,6 +655,24 @@ test_windows() {
 	bspc config focus_follows_pointer false
 	bspc node "$before" -f
 	eventually "the windows are not back in the layout" in_place 6
+
+	# Tabs share a place, below a strip with a part for each. Only one is on screen
+	# and gets the keyboard.
+	bspc node "$w1" -f
+	bspc node --tab "$w2"
+	eventually "the last tab is not the one on screen" tabs_look ff0000 00ff00
+	keyboard last-tab
+	bspc node -f next.same_tabs.window
+	on_window "$w2" || fail "the next tab does not have the focus"
+	eventually "the other tab is not on screen" tabs_look 00ff00 ff0000
+	keyboard first-tab
+	old=$(socket_id)
+	bspc wm -r
+	eventually "zbspwm did not restart with tabs" replaced
+	eventually "the tabs did not survive a restart" tabs_look 00ff00 ff0000
+	keyboard same-tab
+	bspc node --untab
+	eventually "the windows are not next to each other without tabs" in_place 6
 
 	# Not all bspc commands change what a bar reads.
 	bspc desktop -f III

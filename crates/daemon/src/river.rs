@@ -251,7 +251,7 @@ pub struct River {
     /// a command may have changed the state since, while windows have not.
     shown: Vec<Placement>,
     /// The coloured places that belong to it.
-    preselected: (Vec<Rect>, Color),
+    colored: Vec<(Rect, Color)>,
     painter: Painter,
     /// The windows as river stacks them, from the bottom to the top. The coloured
     /// places are where there is none.
@@ -298,7 +298,7 @@ impl River {
             chain_ends: None,
             repeats: None,
             shown: Vec::new(),
-            preselected: Default::default(),
+            colored: Vec::new(),
             painter: Painter::default(),
             stacked: Vec::new(),
             closing: Vec::new(),
@@ -481,7 +481,7 @@ impl River {
         }
         if !self.is_waiting() {
             self.shown = self.state.placements();
-            self.preselected = self.state.preselected();
+            self.colored = self.state.colored();
             self.inform_windows();
         }
         self.update_focus();
@@ -879,13 +879,13 @@ impl River {
             manager.render_finish();
             return;
         }
-        self.painter.paint(&self.preselected, manager, &self.queue);
+        self.painter.paint(&self.colored, manager, &self.queue);
         let nodes = |shown: &[Placement]| shown.iter().map(|p| Some(p.node)).collect();
         let is_tiled = |p: &Placement| matches!(p.mode, Mode::Tiled | Mode::PseudoTiled);
         let tiled = self.shown.partition_point(is_tiled);
         let mut stacked: Vec<_> = nodes(&self.shown[..tiled]);
         // One for each, so that a new one counts as a change.
-        stacked.extend(self.preselected.0.iter().map(|_| None));
+        stacked.extend(self.colored.iter().map(|_| None));
         stacked.extend(nodes(&self.shown[tiled..]));
         if stacked != self.stacked {
             let mut places = self.painter.nodes();

@@ -378,6 +378,7 @@ impl State {
                 (Flag::Private, "private"),
                 (Flag::Locked, "locked"),
                 (Flag::Marked, "marked"),
+                (Flag::Tabbed, "tabbed"),
             ] {
                 let value = seen.flags.has(flag);
                 if value != was.flags.has(flag) {

@@ -93,6 +93,8 @@ const NODES: &[&str] = &[
     "@parent.!hidden",
     "@parent#first_ancestor",
     "@brother.leaf",
+    "next.same_tabs",
+    "any.tabbed",
 ];
 const ACTIONS: &[&str] = &[
     "-f",
@@ -137,6 +139,11 @@ const ACTIONS: &[&str] = &[
     "-t ~pseudo_tiled",
     "-t tiled",
     "-v 5000 -20",
+    "--tab NODE",
+    "--tab NODE",
+    "--tab NODE",
+    "--untab",
+    "-g tabbed",
 ];
 const OTHERS: &[&str] = &[
     "node NODE -c",
@@ -179,6 +186,7 @@ const OTHERS: &[&str] = &[
     "wm -h on",
     "config window_gap 30",
     "config lone_window_max_width 500",
+    "config tab_height 40",
     "config focus_follows_pointer true",
     "config presel_feedback false",
     "config -d DESKTOP window_gap 0",

@@ -44,7 +44,7 @@ impl Painter {
     /// Colours exactly these places, in a render sequence.
     pub fn paint(
         &mut self,
-        (places, color): &(Vec<Rect>, Color),
+        places: &[(Rect, Color)],
         manager: &RiverWindowManagerV1,
         queue: &QueueHandle<River>,
     ) {
@@ -71,12 +71,12 @@ impl Painter {
                 painted: None,
             });
         }
-        for (place, &rect) in self.places.iter_mut().zip(places) {
-            if place.painted.replace((rect, *color)) == Some((rect, *color)) {
+        for (place, &(rect, color)) in self.places.iter_mut().zip(places) {
+            if place.painted.replace((rect, color)) == Some((rect, color)) {
                 continue;
             }
             let full = |channel: u8| u32::from_ne_bytes([channel; 4]);
-            let Color { r, g, b } = *color;
+            let Color { r, g, b } = color;
             let pixel =
                 pixels.create_u32_rgba_buffer(full(r), full(g), full(b), u32::MAX, queue, ());
             place.surface.attach(Some(&pixel), 0, 0);

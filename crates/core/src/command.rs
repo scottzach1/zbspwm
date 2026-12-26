@@ -126,6 +126,10 @@ pub enum NodeAction {
     },
     PreselectRatio(f64),
     CancelPreselect,
+    /// Joins the target to another node as a tab.
+    Tab(Selector),
+    /// Takes the target out of its tabs, and puts it beside them.
+    Untab,
     /// Moves the sides that point in these directions.
     Resize {
         horizontal: Option<Direction>,
@@ -169,6 +173,8 @@ pub enum Flag {
     Private,
     Hidden,
     Sticky,
+    /// Only for splits, and not in bspwm.
+    Tabbed,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -182,6 +188,7 @@ pub enum ConfigKey {
     BorderlessMonocle(bool),
     GaplessMonocle(bool),
     LoneWindowMaxWidth(i32),
+    TabHeight(i32),
     PreselFeedback(bool),
     PreselFeedbackColor(Color),
     FocusFollowsPointer(bool),
@@ -201,6 +208,7 @@ pub enum ConfigName {
     BorderlessMonocle,
     GaplessMonocle,
     LoneWindowMaxWidth,
+    TabHeight,
     PreselFeedback,
     PreselFeedbackColor,
     FocusFollowsPointer,
@@ -249,6 +257,7 @@ pub(crate) fn flag(word: &str) -> Option<Flag> {
         "private" => Flag::Private,
         "hidden" => Flag::Hidden,
         "sticky" => Flag::Sticky,
+        "tabbed" => Flag::Tabbed,
         _ => return None,
     })
 }
@@ -446,6 +455,8 @@ fn node(rest: &[&str]) -> Result<Command, String> {
                 let dir = direction(word).ok()?;
                 Some(NodeAction::Preselect { dir, toggle })
             })?,
+            "--tab" => NodeAction::Tab(words.selector()?),
+            "--untab" => NodeAction::Untab,
             "-o" | "--presel-ratio" => NodeAction::PreselectRatio(words.value(fraction)?),
             "-z" | "--resize" => {
                 let (horizontal, vertical) = words.value(handle)?;
@@ -762,6 +773,7 @@ fn config(rest: &[&str]) -> Result<Command, String> {
         "borderless_monocle" => ConfigName::BorderlessMonocle,
         "gapless_monocle" => ConfigName::GaplessMonocle,
         "lone_window_max_width" => ConfigName::LoneWindowMaxWidth,
+        "tab_height" => ConfigName::TabHeight,
         "presel_feedback" => ConfigName::PreselFeedback,
         "presel_feedback_color" => ConfigName::PreselFeedbackColor,
         "focus_follows_pointer" => ConfigName::FocusFollowsPointer,
@@ -792,6 +804,10 @@ fn config(rest: &[&str]) -> Result<Command, String> {
         ConfigName::LoneWindowMaxWidth => {
             let width = value.parse::<u16>().ok();
             width.map(|width| ConfigKey::LoneWindowMaxWidth(width.into()))
+        }
+        ConfigName::TabHeight => {
+            let height = value.parse::<u8>().ok();
+            height.map(|height| ConfigKey::TabHeight(height.into()))
         }
         ConfigName::PreselFeedback => boolean(value).map(ConfigKey::PreselFeedback),
         ConfigName::PreselFeedbackColor => Color::parse(value).map(ConfigKey::PreselFeedbackColor),

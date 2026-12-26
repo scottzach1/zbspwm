@@ -58,6 +58,8 @@ pub struct Config {
     /// Of the only tiled window on a desktop, with its borders. It is in the middle.
     /// Zero is no limit.
     pub lone_window_max_width: i32,
+    /// Of the strip that shows how many tabs there are.
+    pub tab_height: i32,
     /// Whether to colour the place that a preselection keeps for the next window.
     pub presel_feedback: bool,
     pub presel_feedback_color: Color,
@@ -92,6 +94,7 @@ impl Default for Config {
             borderless_monocle: false,
             gapless_monocle: false,
             lone_window_max_width: 0,
+            tab_height: 6,
             presel_feedback: true,
             presel_feedback_color: Color {
                 r: 0xf4,
@@ -198,6 +201,7 @@ impl Config {
         let sizes = 0..=i32::from(u16::MAX);
         sizes.contains(&self.border_width)
             && sizes.contains(&self.lone_window_max_width)
+            && (0..=u8::MAX.into()).contains(&self.tab_height)
             && i16::try_from(self.window_gap).is_ok()
             && self.split_ratio > 0.0
             && self.split_ratio < 1.0
@@ -428,7 +432,7 @@ impl State {
 
     /// Puts the windows below a node at the top or bottom of their layer.
     pub(crate) fn restack(&mut self, top: NodeId, raise: bool) {
-        for id in self.tree.leaves_below(top) {
+        for id in self.stacking_order(top, raise) {
             let layer = self.layer(id);
             let old = self.stack.iter().position(|&other| other == id);
             self.stack.retain(|&other| other != id);
@@ -454,6 +458,59 @@ impl State {
                 self.note_stacking(id, raise, other);
             }
         }
+    }
+
+    /// The windows below a node, in an order that keeps the same tabs on screen.
+    fn stacking_order(&self, top: NodeId, raise: bool) -> Vec<NodeId> {
+        let mut leaves = self.tree.leaves_below(top);
+        let groups = self.tree.below(top).into_iter();
+        let groups = groups.filter(|&id| self.tree.has_flag(id, Flag::Tabbed));
+        for group in groups.chain(self.tree.group_of(top)) {
+            let mut tabs = self.tree.leaves_below(group);
+            // Those of the last one may be only some of its tabs.
+            tabs.retain(|&id| self.tree.contains(top, id));
+            let shown = self.shown_tab(group).filter(|id| tabs.contains(id));
+            let Some(shown) = shown else {
+                continue;
+            };
+            // They are next to each other. The one on screen comes last to the top, or
+            // first to the bottom.
+            if let Some(start) = leaves.iter().position(|id| Some(id) == tabs.first()) {
+                let mut order: Vec<_> = tabs.into_iter().filter(|&id| id != shown).collect();
+                order.insert(if raise { order.len() } else { 0 }, shown);
+                let end = start + order.len();
+                leaves.splice(start..end, order);
+            }
+        }
+        leaves
+    }
+
+    /// The tab on screen: the top one of those with room in the layout.
+    fn shown_tab(&self, group: NodeId) -> Option<NodeId> {
+        let is_tab = |id: &&NodeId| !self.tree.is_vacant(**id) && self.tree.contains(group, **id);
+        self.stack.iter().rev().find(is_tab).copied()
+    }
+
+    /// The windows that have another tab on screen instead of them.
+    pub(crate) fn covered(&self) -> BTreeSet<NodeId> {
+        let mut groups = BTreeSet::new();
+        let is_covered = |id: &NodeId| {
+            let group = self.tree.group_of(*id);
+            // Only the top one of each is new.
+            group.is_some_and(|group| !self.tree.is_vacant(*id) && !groups.insert(group))
+        };
+        self.stack
+            .iter()
+            .rev()
+            .copied()
+            .filter(is_covered)
+            .collect()
+    }
+
+    /// Whether another tab is on screen instead of this window.
+    pub(crate) fn is_covered(&self, id: NodeId) -> bool {
+        let group = self.tree.group_of(id).filter(|_| !self.tree.is_vacant(id));
+        group.is_some_and(|group| self.shown_tab(group) != Some(id))
     }
 
     /// Ends the fullscreen of windows that would cover some below `top`.
@@ -664,11 +721,20 @@ impl State {
         }
     }
 
+    /// Inserts a node that is not in a tree. What goes next to a tab goes next to all.
     pub(crate) fn attach(&mut self, id: NodeId, to: Place) {
         let at = to.node.or(self.tree.root(to.desktop));
-        let at = at.map(|at| self.avoid_private(to.desktop, at));
+        let at = at.map(|at| {
+            let at = self.avoid_private(to.desktop, self.whole(at));
+            self.whole(at)
+        });
         let ratio = self.config.split_ratio;
         self.tree.attach(to.desktop, id, at, ratio);
+    }
+
+    /// The tabbed split above a node, or else the node.
+    fn whole(&self, id: NodeId) -> NodeId {
+        self.tree.group_of(id).unwrap_or(id)
     }
 
     /// Finds another place for a new window if `at` or its brother is private.
@@ -707,6 +773,7 @@ impl State {
 
     pub(crate) fn set_presel(&mut self, id: NodeId, dir: Option<Direction>, ratio: Option<f64>) {
         let ratio_setting = self.config.split_ratio;
+        let id = self.whole(id);
         if let Some(node) = self.tree.get_mut(id) {
             let presel = node.presel.get_or_insert(Presel {
                 dir: Direction::East,
@@ -731,6 +798,46 @@ impl State {
     /// Takes a node out of its place and inserts it next to another. To `follow`
     /// is to keep the focus on it when it goes to another desktop.
     pub(crate) fn transfer(&mut self, id: NodeId, to: Place, follow: bool) -> bool {
+        self.relocate(id, to, follow, Self::attach)
+    }
+
+    /// Joins a node to another as a tab. Returns false if one of them has no room in
+    /// the layout, or they are together already.
+    fn tab(&mut self, id: NodeId, to: Place) -> bool {
+        let Some(at) = to.node.map(|at| self.whole(at)) else {
+            return false;
+        };
+        let is_together = self.tree.contains(at, id) || self.tree.contains(id, at);
+        let is_vacant = self.tree.is_vacant(id) || self.tree.is_vacant(at);
+        let is_stuck = !self.is_active(to.desktop) && self.is_stuck(id);
+        let join = |state: &mut Self, id, _: Place| state.tree.join(id, at);
+        !is_together && !is_vacant && !is_stuck && self.relocate(id, to, true, join)
+    }
+
+    /// Puts a node beside the tabs that it was one of.
+    fn untab(&mut self, id: NodeId) -> bool {
+        let Some(group) = self.tree.group_of(id) else {
+            return false;
+        };
+        // Its brother takes the place of their parent.
+        let is_child = self.tree.get(id).is_some_and(|n| n.parent == Some(group));
+        let beside = if is_child {
+            self.tree.brother(id)
+        } else {
+            Some(group)
+        };
+        let to = beside.and_then(|id| self.place_of(id));
+        to.is_some_and(|to| self.transfer(id, to, false))
+    }
+
+    /// Takes a node out of its place, and has `attach` insert it at another.
+    fn relocate(
+        &mut self,
+        id: NodeId,
+        to: Place,
+        follow: bool,
+        attach: impl FnOnce(&mut Self, NodeId, Place),
+    ) -> bool {
         let Some(from) = self.tree.desktop_of(id) else {
             return false;
         };
@@ -753,7 +860,7 @@ impl State {
         // A focused split may be gone too.
         let lost_focus = focus.is_some() && self.desktop(from).focus.is_none();
         let had_focus = self.desktop(to.desktop).focus.is_some();
-        self.attach(id, to);
+        attach(self, id, to);
         self.adapt_between(id, from, to.desktop);
         // Before sticky windows come along, so that none of them is chosen.
         if !had_focus && !self.tree.is_hidden(id) {
@@ -847,6 +954,7 @@ impl State {
                 self.refocus(on, None);
             }
         }
+        self.show_focused_tabs();
         let mut ends = [(on_a, focus_a), (on_b, focus_b)].into_iter();
         let end = ends.find(|(on, _)| *on == shown);
         // A window that goes from one monitor to another stays on screen.
@@ -910,7 +1018,8 @@ impl State {
             let gap = gap_of(&self.config, desktop);
             let rect = Rect::new(x + gap, y + gap, width - gap, height - gap);
             let is_monocle = desktop.layout == Layout::Monocle;
-            self.tree.layout(desktop.id, rect, is_monocle);
+            let strip = self.config.tab_height;
+            self.tree.layout(desktop.id, rect, is_monocle, strip);
         }
         // Unlike in bspwm, a split loses the focus with its last visible window.
         let is_hidden =
@@ -919,6 +1028,16 @@ impl State {
         for id in hidden.map(|desktop| desktop.id).collect::<Vec<_>>() {
             self.desktop_mut(id).focus = None;
             self.refocus(id, None);
+        }
+        self.show_focused_tabs();
+    }
+
+    /// Brings tabs with the focus on screen, however they got it.
+    fn show_focused_tabs(&mut self) {
+        let focused = self.desktops.iter().filter_map(|desktop| desktop.focus);
+        let is_covered = |&id: &NodeId| self.tree.window(id).is_some() && self.is_covered(id);
+        for id in focused.filter(is_covered).collect::<Vec<_>>() {
+            self.restack(id, true);
         }
     }
 
@@ -968,14 +1087,16 @@ impl State {
         }
     }
 
-    /// Whether a tiled window has its desktop for itself. One in monocle layout
+    /// Whether a tiled window, or its tabs, have the desktop for themselves. One in monocle layout
     /// never does, since the others are below it.
     fn is_alone(&self, id: NodeId) -> bool {
         let desktop = self.tree.desktop_of(id).map(|id| self.desktop(id));
         let desktop = desktop.filter(|desktop| desktop.layout == Layout::Tiled);
         desktop.is_some_and(|desktop| {
             let mut leaves = self.tree.leaves(desktop.id).into_iter();
-            leaves.all(|other| other == id || self.tree.is_vacant(other))
+            let group = self.tree.group_of(id);
+            let is_same = |other| group.is_some() && self.tree.group_of(other) == group;
+            leaves.all(|other| other == id || self.tree.is_vacant(other) || is_same(other))
         })
     }
 
@@ -999,7 +1120,10 @@ impl State {
     /// Where the windows on screen go, from the bottom to the top.
     pub fn placements(&self) -> Vec<Placement> {
         let shown: BTreeSet<_> = self.leaves_on_screen().collect();
-        let is_visible = |id: &&NodeId| shown.contains(id) && !self.tree.is_hidden(**id);
+        let covered = self.covered();
+        let is_visible = |id: &&NodeId| {
+            shown.contains(id) && !self.tree.is_hidden(**id) && !covered.contains(id)
+        };
         let stack = self.stack.iter().filter(is_visible);
         stack.map(|&id| self.placement(id)).collect()
     }
@@ -1019,6 +1143,56 @@ impl State {
             }
         }
         (places, self.config.presel_feedback_color)
+    }
+
+    /// Everything to colour on screen, above the tiled windows and below the others.
+    pub fn colored(&self) -> Vec<(Rect, Color)> {
+        let (places, color) = self.preselected();
+        let mut colored: Vec<_> = places.into_iter().map(|place| (place, color)).collect();
+        for monitor in &self.monitors {
+            colored.extend(self.strips_on(self.desktop(monitor.shown)));
+        }
+        colored
+    }
+
+    /// The strips above tabs, with a part for each tab.
+    fn strips_on(&self, desktop: &Desktop) -> Vec<(Rect, Color)> {
+        let mut strips = Vec::new();
+        let gap = gap_of(&self.config, desktop);
+        let groups = self.tree.on_desktop(desktop.id).into_iter();
+        let groups = groups.filter(|&id| self.tree.has_flag(id, Flag::Tabbed));
+        for group in groups.filter(|_| desktop.layout == Layout::Tiled) {
+            let mut tabs = self.tree.leaves_below(group);
+            tabs.retain(|&id| !self.tree.is_vacant(id));
+            let shown = self.shown_tab(group);
+            let node = |id| self.tree.get(id).map(|node| node.rect).unwrap_or_default();
+            let (Some(tab), Rect { x, y, width, .. }) = (shown.map(node), node(group)) else {
+                continue;
+            };
+            let most = self.config.lone_window_max_width;
+            let is_limited = most > 0 && shown.is_some_and(|id| self.is_alone(id));
+            let whole = width - gap;
+            let width = if is_limited { whole.min(most) } else { whole };
+            let x = x + (whole - width) / 2;
+            let count = tabs.len() as i32;
+            let edge = |at: i32| x + width * at / count;
+            for (at, id) in (0..).zip(tabs) {
+                // One pixel between two, if there is room.
+                let part = edge(at + 1) - edge(at);
+                let part = part - i32::from(at + 1 < count && part > 1);
+                let has_focus = desktop.focus.is_some_and(|f| self.tree.contains(f, id));
+                let color = if Some(id) != shown {
+                    self.config.normal_border_color
+                } else if has_focus {
+                    self.placement(id).color
+                } else {
+                    self.config.active_border_color
+                };
+                strips.push((Rect::new(edge(at), y, part, tab.y - y), color));
+            }
+        }
+        strips.retain(|(rect, _)| rect.width > 0 && rect.height > 0);
+        strips
     }
 
     fn preselected_on(&self, desktop: &Desktop) -> Vec<Rect> {
@@ -1100,8 +1274,9 @@ impl State {
             let position = history.position(|place| place.node == Some(id));
             position.unwrap_or(usize::MAX)
         };
+        let covered = self.covered();
         self.leaves_on_screen()
-            .filter(|&id| !is_inside(id) && !self.tree.is_hidden(id))
+            .filter(|&id| !is_inside(id) && !self.tree.is_hidden(id) && !covered.contains(&id))
             .map(|id| (id, self.frame(id)))
             .filter(|(_, frame)| origin.has_on_side(*frame, dir))
             .map(|(id, frame)| (id, (origin.boundary_distance(frame, dir), age(id))))
@@ -1130,6 +1305,13 @@ impl State {
         let id = id.filter(|&id| self.tree.get(id).is_some());
         let id = id.ok_or_else(String::new)?;
         match *action {
+            NodeAction::Tab(ref to) => {
+                let to = find(to)?;
+                return self.tab(id, to).then_some(false).ok_or_else(String::new);
+            }
+            NodeAction::Untab => {
+                return self.untab(id).then_some(false).ok_or_else(String::new);
+            }
             NodeAction::Focus(_) => {
                 let done = self.focus(id);
                 return done.then_some(false).ok_or_else(String::new);
@@ -1184,7 +1366,7 @@ impl State {
                 return Err(String::new());
             }
             NodeAction::Preselect { dir, toggle } => {
-                let presel = self.tree.get(id).and_then(|node| node.presel);
+                let presel = self.tree.get(self.whole(id)).and_then(|node| node.presel);
                 if toggle && presel.is_some_and(|presel| presel.dir == dir) {
                     self.cancel_presel(id);
                 } else {
@@ -1213,7 +1395,13 @@ impl State {
                 return Ok(false);
             }
             NodeAction::SetFlag(flag, value) => {
+                let is_tab = flag == Flag::Tabbed;
+                let id = if is_tab { self.whole(id) } else { id };
                 let value = value.unwrap_or(!self.tree.has_flag(id, flag));
+                if is_tab {
+                    let done = self.tree.set_tabbed(id, value);
+                    return done.then_some(true).ok_or_else(String::new);
+                }
                 self.set_flag(id, flag, value);
                 return Ok(flag == Flag::Hidden);
             }
@@ -1243,6 +1431,7 @@ impl State {
     }
 
     fn cancel_presel(&mut self, id: NodeId) {
+        let id = self.whole(id);
         if let Some(node) = self.tree.get_mut(id) {
             node.presel = None;
         }
@@ -1447,6 +1636,7 @@ impl State {
             ConfigName::BorderlessMonocle => config.borderless_monocle.to_string(),
             ConfigName::GaplessMonocle => config.gapless_monocle.to_string(),
             ConfigName::LoneWindowMaxWidth => config.lone_window_max_width.to_string(),
+            ConfigName::TabHeight => config.tab_height.to_string(),
             ConfigName::PreselFeedback => config.presel_feedback.to_string(),
             ConfigName::PreselFeedbackColor => config.presel_feedback_color.to_string(),
             ConfigName::FocusFollowsPointer => config.focus_follows_pointer.to_string(),
@@ -1602,6 +1792,7 @@ impl State {
                     ConfigKey::BorderlessMonocle(v) => self.config.borderless_monocle = v,
                     ConfigKey::GaplessMonocle(v) => self.config.gapless_monocle = v,
                     ConfigKey::LoneWindowMaxWidth(v) => self.config.lone_window_max_width = v,
+                    ConfigKey::TabHeight(v) => self.config.tab_height = v,
                     ConfigKey::PreselFeedback(v) => self.config.presel_feedback = v,
                     ConfigKey::PreselFeedbackColor(v) => self.config.presel_feedback_color = v,
                     ConfigKey::FocusFollowsPointer(v) => self.config.focus_follows_pointer = v,
@@ -1730,6 +1921,9 @@ impl State {
             } => {
                 value["splitType"] = json!(axis);
                 value["splitRatio"] = json!(ratio);
+                if node.flags.tabbed {
+                    value["tabbed"] = json!(true);
+                }
                 value["firstChild"] = self.describe(*first);
                 value["secondChild"] = self.describe(*second);
             }
