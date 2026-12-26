@@ -111,6 +111,9 @@ pub struct State {
     /// Not saved. The compositor reports it again.
     #[serde(skip)]
     area: Rect,
+    /// What bars leave of it for tiled windows.
+    #[serde(skip)]
+    free_area: Rect,
     /// In the order that the user gave them. There is always one.
     pub(crate) desktops: Vec<Desktop>,
     pub(crate) last_desktop: u32,
@@ -139,6 +142,7 @@ impl Default for State {
             tree: Tree::default(),
             config,
             area: Rect::default(),
+            free_area: Rect::default(),
             desktops: vec![desktop],
             last_desktop: 1,
             shown: DesktopId(1),
@@ -514,8 +518,15 @@ impl State {
         }
     }
 
+    /// Sets the area of the monitor, without any bars.
     pub fn set_area(&mut self, area: Rect) {
-        self.area = area;
+        self.set_areas(area, area);
+    }
+
+    /// Sets the area of the monitor and the part of it that bars leave free. Only
+    /// tiled windows avoid bars, as with the padding of a monitor in bspwm.
+    pub fn set_areas(&mut self, area: Rect, free: Rect) {
+        (self.area, self.free_area) = (area, free);
         self.arrange();
     }
 
@@ -784,7 +795,7 @@ impl State {
             y,
             width,
             height,
-        } = self.area;
+        } = self.free_area;
         for desktop in &self.desktops {
             let gap = gap_of(&self.config, desktop);
             let rect = Rect::new(x + gap, y + gap, width - gap, height - gap);
@@ -1337,13 +1348,20 @@ impl State {
 
     /// Everything, in the shape of `bspc query -T -m`.
     fn describe_monitor(&self) -> Value {
+        let (area, free) = (self.area, self.free_area);
         let desktops = self.desktops.iter();
         json!({
             "name": MONITOR,
             "windowGap": self.config.window_gap,
             "borderWidth": self.config.border_width,
             "focusedDesktopId": self.shown,
-            "rectangle": self.area,
+            "rectangle": area,
+            "padding": {
+                "top": free.y - area.y,
+                "right": area.x + area.width - free.x - free.width,
+                "bottom": area.y + area.height - free.y - free.height,
+                "left": free.x - area.x,
+            },
             "desktops": desktops.map(|d| self.describe_desktop(d)).collect::<Value>(),
         })
     }

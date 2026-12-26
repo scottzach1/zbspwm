@@ -115,6 +115,8 @@ week, without missing anything.
   `bspc monitor` options are unknown.
 - `bspc subscribe` only knows `report`, without `--fifo`. A report is sent when
   it differs from the last one, and a reader that is slow skips to the newest.
+- Bars reserve space by themselves, which shows as the `padding` of the monitor.
+  `top_padding` and the other three do not exist.
 - `bspc subscribe` ends when zbspwm restarts, so a bar has to run it again.
   bspwm keeps the connection.
 - `query -N -d last` lists every node of that desktop. bspwm lists only the one

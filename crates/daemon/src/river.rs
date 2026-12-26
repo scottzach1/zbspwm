@@ -13,6 +13,9 @@ use zbspwm_core::{
 };
 use zbspwm_hotkeys::{Hotkeys, Key};
 
+use crate::protocol::layer_shell::river_layer_shell_output_v1::{self, RiverLayerShellOutputV1};
+use crate::protocol::layer_shell::river_layer_shell_seat_v1::{self, RiverLayerShellSeatV1};
+use crate::protocol::layer_shell::river_layer_shell_v1::RiverLayerShellV1;
 use crate::protocol::window_management::river_node_v1::RiverNodeV1;
 use crate::protocol::window_management::river_output_v1::{self, RiverOutputV1};
 use crate::protocol::window_management::river_seat_v1::{self, Modifiers, RiverSeatV1};
@@ -29,6 +32,7 @@ use crate::spawn;
 /// The versions in river 0.5.2.
 const WINDOW_MANAGER_VERSION: u32 = 6;
 const XKB_BINDINGS_VERSION: u32 = 3;
+const LAYER_SHELL_VERSION: u32 = 1;
 /// How long to wait for the next key of a chain, as in sxhkd.
 const CHAIN_TIMEOUT: Duration = Duration::from_secs(3);
 
@@ -38,7 +42,7 @@ const REPEAT_INTERVAL: Duration = Duration::from_millis(25);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Status {
-    /// River has not yet said whether it accepts zbspwm.
+    /// River has not yet said whether it accepts zbspwm, or where windows can go.
     Waiting,
     Refused,
     Running,
@@ -119,12 +123,39 @@ impl ManagedWindow {
 
 struct Output {
     proxy: RiverOutputV1,
+    /// Its bars, menus and wallpaper, if river supports them.
+    layers: Option<RiverLayerShellOutputV1>,
     area: Rect,
+    /// What bars leave of it. River tells it shortly after the output.
+    free_area: Option<Rect>,
+    /// Whether bars and menus open here if they do not choose.
+    is_default: bool,
     removed: bool,
+}
+
+impl Output {
+    fn is_ready(&self) -> bool {
+        self.layers.is_none() || self.free_area.is_some()
+    }
+}
+
+/// Whether a bar or menu has the keyboard.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LayerFocus {
+    None,
+    /// Until zbspwm gives it to a window.
+    Shared,
+    Exclusive,
 }
 
 struct Seat {
     proxy: RiverSeatV1,
+    layers: Option<RiverLayerShellSeatV1>,
+    layer_focus: LayerFocus,
+    /// What was last given the keyboard.
+    focused: Option<NodeId>,
+    /// The user clicked a window, which takes the keyboard back from a bar.
+    clicked: bool,
     keys: Option<RiverXkbBindingsSeatV1>,
     /// Each with whether it is enabled.
     bindings: BTreeMap<Key, (RiverXkbBindingV1, bool)>,
@@ -137,6 +168,7 @@ pub struct River {
     queue: QueueHandle<Self>,
     manager: Option<RiverWindowManagerV1>,
     bindings: Option<RiverXkbBindingsV1>,
+    layer_shell: Option<RiverLayerShellV1>,
     status: Status,
     quitting: bool,
     /// Also true while it is not certain that the session is unlocked.
@@ -180,6 +212,7 @@ impl River {
             queue,
             manager: None,
             bindings: None,
+            layer_shell: None,
             status: Status::Waiting,
             quitting: false,
             locked: maybe_locked,
@@ -287,11 +320,19 @@ impl River {
         }
     }
 
+    /// Whether the area for windows is not known yet. They stay as they are, which
+    /// avoids a second layout after each restart.
+    fn is_waiting(&self) -> bool {
+        let output = self.outputs.first();
+        output.is_some_and(|output| !output.is_ready())
+    }
+
     fn manage(&mut self) {
         let Some(manager) = self.manager.clone() else {
             return;
         };
-        if self.status == Status::Waiting {
+        // The first commands should already find the area.
+        if self.status == Status::Waiting && !self.is_waiting() {
             self.status = Status::Running;
         }
         self.update_outputs();
@@ -302,8 +343,10 @@ impl River {
                 window.proxy.close();
             }
         }
-        self.shown = self.state.placements();
-        if let Some(output) = self.outputs.first() {
+        if !self.is_waiting() {
+            self.shown = self.state.placements();
+        }
+        if let Some(output) = self.outputs.first().filter(|output| output.is_ready()) {
             for placement in &self.shown {
                 let mut windows = self.windows.iter_mut();
                 if let Some(window) = windows.find(|w| w.node == Some(placement.node)) {
@@ -356,13 +399,21 @@ impl River {
         }
         self.outputs.retain(|output| {
             if output.removed {
+                if let Some(layers) = &output.layers {
+                    layers.destroy();
+                }
                 output.proxy.destroy();
             }
             !output.removed
         });
         // One monitor for now. Without any, the last layout stays.
-        if let Some(output) = self.outputs.first() {
-            self.state.set_area(output.area);
+        if let Some(output) = self.outputs.first_mut().filter(|output| output.is_ready()) {
+            let free = output.free_area.unwrap_or(output.area);
+            self.state.set_areas(output.area, free);
+            if let Some(layers) = output.layers.as_ref().filter(|_| !output.is_default) {
+                layers.set_default();
+                output.is_default = true;
+            }
         }
     }
 
@@ -382,7 +433,7 @@ impl River {
             self.match_windows();
         }
         // The split direction depends on the area, so wait until there is one.
-        if self.outputs.is_empty() {
+        if !self.outputs.first().is_some_and(Output::is_ready) {
             return;
         }
         let state = &mut self.state;
@@ -427,6 +478,9 @@ impl River {
                 }
                 if let Some(keys) = &seat.keys {
                     keys.destroy();
+                }
+                if let Some(layers) = &seat.layers {
+                    layers.destroy();
                 }
                 seat.proxy.destroy();
                 // Its keys never go up.
@@ -534,13 +588,20 @@ impl River {
 
     /// Sent every time. When an X11 menu closes, river has no focus and starts a
     /// manage sequence to get it back, but does not say so.
-    fn update_focus(&self) {
+    fn update_focus(&mut self) {
         let focused = self.state.focused();
         let window = self
             .windows
             .iter()
             .find(|w| focused.is_some() && w.node == focused);
-        for seat in &self.seats {
+        for seat in &mut self.seats {
+            let clicked = std::mem::take(&mut seat.clicked);
+            let is_new = focused.is_some() && seat.focused != focused;
+            // A bar or menu keeps it until there is a reason to take it back.
+            if seat.layer_focus == LayerFocus::Shared && !is_new && !clicked {
+                continue;
+            }
+            seat.focused = focused;
             match window {
                 Some(window) => seat.proxy.focus_window(&window.proxy),
                 None => seat.proxy.clear_focus(),
@@ -550,6 +611,10 @@ impl River {
 
     fn render(&mut self) {
         let Some(manager) = &self.manager else { return };
+        if self.is_waiting() {
+            manager.render_finish();
+            return;
+        }
         let stacked: Vec<_> = self.shown.iter().map(|p| p.node).collect();
         if stacked != self.stacked {
             for node in &stacked {
@@ -624,6 +689,9 @@ impl Dispatch<WlRegistry, ()> for River {
             && version >= XKB_BINDINGS_VERSION
         {
             river.bindings = Some(registry.bind(name, XKB_BINDINGS_VERSION, queue, ()));
+        } else if interface == RiverLayerShellV1::interface().name && version >= LAYER_SHELL_VERSION
+        {
+            river.layer_shell = Some(registry.bind(name, LAYER_SHELL_VERSION, queue, ()));
         }
     }
 }
@@ -664,13 +732,24 @@ impl Dispatch<RiverWindowManagerV1, ()> for River {
                 visible: None,
                 closed: false,
             }),
-            Event::Output { id } => river.outputs.push(Output {
-                proxy: id,
-                area: Rect::default(),
-                removed: false,
-            }),
+            Event::Output { id } => {
+                let shell = river.layer_shell.as_ref();
+                river.outputs.push(Output {
+                    layers: shell.map(|shell| shell.get_output(&id, queue, id.clone())),
+                    proxy: id,
+                    area: Rect::default(),
+                    free_area: None,
+                    is_default: false,
+                    removed: false,
+                });
+            }
             Event::Seat { id } => {
+                let shell = river.layer_shell.as_ref();
                 river.seats.push(Seat {
+                    layers: shell.map(|shell| shell.get_seat(&id, queue, id.clone())),
+                    layer_focus: LayerFocus::None,
+                    focused: None,
+                    clicked: false,
                     proxy: id,
                     keys: None,
                     bindings: BTreeMap::new(),
@@ -797,8 +876,52 @@ impl Dispatch<RiverSeatV1, ()> for River {
                 if let Some(node) = river.window_mut(&window).and_then(|w| w.node) {
                     river.state.focus(node);
                 }
+                if let Some(seat) = river.seats.iter_mut().find(|s| s.proxy == *proxy) {
+                    seat.clicked = true;
+                }
             }
             _ => {}
+        }
+    }
+}
+
+impl Dispatch<RiverLayerShellOutputV1, RiverOutputV1> for River {
+    fn event(
+        river: &mut Self,
+        _: &RiverLayerShellOutputV1,
+        event: river_layer_shell_output_v1::Event,
+        proxy: &RiverOutputV1,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        let river_layer_shell_output_v1::Event::NonExclusiveArea {
+            x,
+            y,
+            width,
+            height,
+        } = event;
+        if let Some(output) = river.outputs.iter_mut().find(|o| o.proxy == *proxy) {
+            output.free_area = Some(Rect::new(x, y, width, height));
+        }
+    }
+}
+
+impl Dispatch<RiverLayerShellSeatV1, RiverSeatV1> for River {
+    fn event(
+        river: &mut Self,
+        _: &RiverLayerShellSeatV1,
+        event: river_layer_shell_seat_v1::Event,
+        proxy: &RiverSeatV1,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        use river_layer_shell_seat_v1::Event;
+        if let Some(seat) = river.seats.iter_mut().find(|s| s.proxy == *proxy) {
+            seat.layer_focus = match event {
+                Event::FocusExclusive => LayerFocus::Exclusive,
+                Event::FocusNonExclusive => LayerFocus::Shared,
+                Event::FocusNone => LayerFocus::None,
+            };
         }
     }
 }
@@ -844,3 +967,4 @@ impl Dispatch<RiverXkbBindingsSeatV1, ()> for River {
 
 delegate_noop!(River: RiverNodeV1);
 delegate_noop!(River: RiverXkbBindingsV1);
+delegate_noop!(River: RiverLayerShellV1);

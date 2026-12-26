@@ -928,6 +928,28 @@ fn open(state: &mut State, app_id: &str, title: &str) -> NodeId {
 }
 
 #[test]
+fn only_tiled_windows_avoid_bars() {
+    let (mut state, ids) = state(3);
+    let area = Rect::new(100, 50, 1000, 600);
+    state.set_areas(area, Rect::new(100, 80, 960, 550));
+    run(&mut state, "config window_gap 0").unwrap();
+    run(&mut state, "config border_width 0").unwrap();
+    let content = |state: &State, at: usize| state.placement(ids[at]).content;
+    assert_eq!(content(&state, 0), Rect::new(100, 80, 480, 550));
+    run(&mut state, "node -t fullscreen").unwrap();
+    assert_eq!(content(&state, 2), area);
+    run(&mut state, "node -t floating").unwrap();
+    state.set_size(ids[2], 200, 100);
+    assert_eq!(content(&state, 2), Rect::new(500, 300, 200, 100));
+    let monitor: serde_json::Value =
+        serde_json::from_str(&run(&mut state, "query -T -m").unwrap()).unwrap();
+    let padding = serde_json::json!({"top": 30, "right": 40, "bottom": 20, "left": 0});
+    assert_eq!(monitor["padding"], padding);
+    state.set_area(area);
+    assert_eq!(content(&state, 0), Rect::new(100, 50, 500, 600));
+}
+
+#[test]
 fn rules_choose_by_app_id_and_title() {
     let (mut state, _) = state(0);
     for rule in [

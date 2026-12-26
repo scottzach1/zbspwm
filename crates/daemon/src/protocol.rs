@@ -30,3 +30,15 @@ pub mod xkb_bindings {
     use interfaces::*;
     wayland_scanner::generate_client_code!("../../protocol/river-xkb-bindings-v1.xml");
 }
+
+pub mod layer_shell {
+    use super::window_management::*;
+    use wayland_client;
+
+    mod interfaces {
+        use crate::protocol::window_management::interfaces::*;
+        wayland_scanner::generate_interfaces!("../../protocol/river-layer-shell-v1.xml");
+    }
+    use interfaces::*;
+    wayland_scanner::generate_client_code!("../../protocol/river-layer-shell-v1.xml");
+}

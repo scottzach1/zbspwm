@@ -29,7 +29,11 @@ eventually() {
 windows() { [[ $(bspc query -N -d | wc -l) == $(($1 ? 2 * $1 - 1 : 0)) ]]; }
 # Waits for a new zbspwm to take over the socket.
 socket_id() { stat -c '%i %y' "$BSPWM_SOCKET"; }
-replaced() { [[ -S $BSPWM_SOCKET && $(socket_id) != "$old" ]]; }
+replaced() {
+	local new
+	# There is none for a moment.
+	new=$(socket_id) && [[ $new != "$old" ]]
+}
 # Closing the locker's input unlocks. A crash would leave the session locked.
 lock() {
 	: >"$dir/lock"
@@ -366,6 +370,57 @@ modes=$(tree | jq -r '.. | select(.client? != null) | "\(.client.className) \(.c
 [[ $modes == "dialog floating fixed floating parent tiled " ]] || fail "wrong states: $modes"
 exec {windows}>&-
 eventually "the windows with wishes did not close" in_place 6
+
+# Bars. One that shares the keyboard keeps it until another window gets the focus.
+id_of() { tree | jq --arg name "$1" '.. | select(.client? != null and .client.className == $name).id'; }
+padding() { [[ $(bspc query -T -m | jq -c .padding) == "{\"bottom\":0,\"left\":0,\"right\":0,\"top\":$1}" ]]; }
+open_bar() {
+	: >"$dir/bar"
+	exec {bar_input}> >(target/debug/examples/bar "$1" >"$dir/bar")
+	eventually "the bar did not open" grep -q open "$dir/bar"
+	eventually "the bar has no space" padding 30
+	eventually "windows are below the bar" in_place 6
+}
+typed() { [[ $(grep -c typed "$dir/bar") == "$1" ]]; }
+before=$(tree | jq .focusedNodeId)
+bspc node "$(id_of w1)" -f
+open_bar shared
+wtype -s 100 x
+eventually "the bar did not get the keyboard" typed 1
+# This starts a manage sequence, but does not move the focus.
+bspc config split_ratio 0.5
+wtype -s 100 x
+eventually "the bar lost the keyboard" typed 2
+bspc node "$(id_of w2)" -f
+keyboard after-bar
+typed 2 || fail "the bar and a window got the same keys"
+old=$(socket_id)
+bspc wm -r
+eventually "zbspwm did not restart" replaced
+# River gives the area before the windows are laid out.
+padding 30 || fail "the bar has no space after a restart"
+eventually "windows are below the bar after a restart" in_place 6
+exec {bar_input}>&-
+eventually "the space of the bar did not come back" padding 0
+eventually "the windows did not take the space of the bar" in_place 6
+open_bar shared
+wtype -s 100 x
+eventually "the bar did not get the keyboard again" typed 1
+# A click counts even on the window that would have the focus.
+read -r x y < <(focused_window | jq -r '"\(.rectangle.x + 40) \(.rectangle.y + 40)"')
+target/debug/examples/click "$x" "$y" 1280 720
+keyboard after-click
+exec {bar_input}>&-
+eventually "the bar did not close" padding 0
+open_bar exclusive
+bspc node "$(id_of w1)" -f
+wtype -s 100 x
+eventually "the bar lost the keyboard to a window" typed 1
+exec {bar_input}>&-
+eventually "the bar did not close" padding 0
+keyboard without-bar
+bspc node "$before" -f
+
 # This one has to stay hidden through the restart and the crash below.
 bspc desktop -f III
 # Not all bspc commands change it.
@@ -382,8 +437,8 @@ eventually "the third desktop is still on screen" in_place 6
 
 # The start script learns what kind of start it is, and its rules are not doubled.
 levels() { [[ $(tr '\n' ' ' <"$dir/levels") == "$1" && $(bspc rule -l) == "from-bspwmrc:*:* => state=floating" ]]; }
-# The tests above restarted it twice.
-levels "0 3 3 " || fail "bspwmrc did not run at each start"
+# The tests above restarted it three times.
+levels "0 3 3 3 " || fail "bspwmrc did not run at each start"
 # A new zbspwm has to find the same tree, focus and settings.
 same_tree() { [[ $(tree) == "$before" ]]; }
 bspc config window_gap 20
@@ -404,7 +459,7 @@ wait "$restart" || fail "the restart was refused"
 if wait "$late"; then fail "a command was accepted and lost by the restart"; fi
 eventually "zbspwm did not restart" replaced
 eventually "the layout did not survive a restart" same_tree
-eventually "bspwmrc did not run after a restart" levels "0 3 3 3 "
+eventually "bspwmrc did not run after a restart" levels "0 3 3 3 3 "
 wtype -M alt -k Return -m alt
 eventually "the hotkey did not survive a restart" windows 6
 bspc node -c
@@ -418,21 +473,21 @@ crash() {
 }
 crash
 eventually "the layout did not survive a crash" same_tree
-eventually "bspwmrc did not run after a crash" levels "0 3 3 3 1 "
+eventually "bspwmrc did not run after a crash" levels "0 3 3 3 3 1 "
 eventually "the restored windows are not where the tree says" in_place 20
 
 # A start script that cannot run leaves the saved rules alone.
 chmod -x "$dir/config/zbspwm/bspwmrc"
 crash
 grep -q "cannot run '$dir/config/zbspwm/bspwmrc'" "$dir/log" || fail "nothing says that bspwmrc cannot run"
-levels "0 3 3 3 1 " || fail "the rules are gone without bspwmrc"
+levels "0 3 3 3 3 1 " || fail "the rules are gone without bspwmrc"
 # Without a home directory, there is no usual one, not even in the working directory.
 mkdir -p "$dir/.config/zbspwm" "$dir/.config/sxhkd"
 printf '#!/bin/sh\necho wrong >>"%s/levels"\n' "$dir" >"$dir/.config/zbspwm/bspwmrc"
 chmod +x "$dir/.config/zbspwm/bspwmrc"
 echo not_a_key_either >"$dir/.config/sxhkd/sxhkdrc"
 HOME='' XDG_CONFIG_HOME=.config crash
-levels "0 3 3 3 1 " || fail "a bspwmrc in the working directory ran"
+levels "0 3 3 3 3 1 " || fail "a bspwmrc in the working directory ran"
 ! grep -q not_a_key_either "$dir/log" || fail "a sxhkdrc in the working directory was read"
 # Another script is found from the working directory, and not in PATH.
 mkdir "$dir/bin"
@@ -440,7 +495,7 @@ printf '#!/bin/sh\necho wrong >>"%s/levels"\n' "$dir" >"$dir/bin/other"
 sed 's/^echo "/&other /' "$dir/config/zbspwm/bspwmrc" >"$dir/other"
 chmod +x "$dir/bin/other" "$dir/other"
 PATH=$dir/bin:$PATH crash -c other
-eventually "zbspwm did not run the script after -c" levels "0 3 3 3 1 other 1 "
+eventually "zbspwm did not run the script after -c" levels "0 3 3 3 3 1 other 1 "
 
 # River does not say whether it locked meanwhile, so hotkeys wait for a click.
 count=$(tree | jq '[.. | select(.client? != null)] | length')
