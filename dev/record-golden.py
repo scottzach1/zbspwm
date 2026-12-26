@@ -134,6 +134,23 @@ def action(rng):
     ])()
 
 
+def rule(rng):
+    """Random arguments for `bspc rule`."""
+    pick = rng.choice
+    if rng.random() < 0.2:
+        return ["rule", "-r", pick(["head", "tail", "^1", "^2", "*:*:*", "first:*:*"])]
+    effects = rng.sample([
+        "desktop=" + pick(["^1", "^2", "^3", "a", "next", "last", "any.!occupied", "none"]),
+        "node=" + pick(["@/", "biggest", "last", "@parent", "@/2", "@^2:/", "west", "newest.marked"]),
+        "state=" + pick(MODES), "state=" + pick(MODES), "state=wrong",
+        "hidden=on", "sticky=on", "follow=on", "focus=off",
+        "private=on", "locked=on", "marked=on",
+        "split_dir=" + pick(DIRECTIONS), "split_ratio=" + pick(["0.2", "0.7", "2"]),
+    ], pick([1, 1, 2, 3]))
+    names = pick(["first", "second", "*"]), pick(["", "", "*", "first"]), pick(["", "", "*", "title"])
+    return ["rule", "-a", ":".join(names), *pick([[], ["-o"]]), *effects]
+
+
 class Session:
     def __init__(self, work):
         self.work = work
@@ -207,9 +224,13 @@ class Session:
         # It can go on moving windows back and forth by a pixel.
         raise Stop
 
-    def open(self):
+    def open(self, name, title):
         before = set(self.windows)
-        process = self.run("xterm", env=self.env, stderr=subprocess.DEVNULL)
+        process = self.run(
+            "xterm", "-class", name, "-name", name, "-T", title,
+            # A shell would change the title.
+            "-e", "sleep", "infinity",
+            env=self.env, stderr=subprocess.DEVNULL)
         new = wait_for("a window", lambda: set(self.leaves()) - before)
         node = new.pop()
         self.windows[node] = (self.opened, process)
@@ -252,8 +273,8 @@ class Session:
     def step(self, rng, steps_before):
         count = len(self.windows)
         op = rng.choices(
-            ["open", "close", "find", "node", "wm", "config", "desktop", "list"],
-            [20, 9, 25, 60, 6, 8, 25, 10])[0]
+            ["open", "close", "find", "node", "wm", "config", "desktop", "list", "rule"],
+            [20, 9, 25, 60, 6, 8, 25, 10, 8])[0]
         if not steps_before:
             return self.finish({"op": "desktop", "arg": ["monitor", "-d", "a", "b", "c", "d"]})
         if count == 0 and op in ["close", "node"]:
@@ -263,7 +284,8 @@ class Session:
         entry = {"op": op}
         before, shown = self.desktops()
         if op == "open":
-            entry["floating"] = self.open()
+            entry["name"], entry["title"] = rng.choice(["first", "second"]), rng.choice(["title", "other"])
+            entry["floating"] = self.open(entry["name"], entry["title"])
         elif op == "close":
             history = self.history()
             entry["arg"] = self.close(rng.choice(sorted(self.windows)))
@@ -305,13 +327,15 @@ class Session:
                 if not before[shown]["focusedNodeId"] and re.search("older|newer", " ".join(args)):
                     # A failing command still moves on in bspwm's paused history.
                     args = ["node", "-E"]
-                if "-t" in args and "-z" in args[args.index("-t"):]:
+                if "-t" in args and re.search("-z|west|east|north|south", " ".join(args[args.index("-t"):])):
                     # bspwm still measures with the old size of the window.
                     args = args[:args.index("-t") + 2]
                 # Windows have a ratio in bspwm too, although nothing uses it.
                 # zbspwm has none, so only record what happens to splits.
                 if "-r" in args:
                     args[1:] = ["@parent"] + args[args.index("-r"):][:2]
+            elif op == "rule":
+                args = rule(rng)
             elif op == "wm":
                 args = ["wm", "-h", rng.choice(["on", "on", "off"])]
             elif op == "desktop":
@@ -342,7 +366,7 @@ class Session:
         return {(h["desktopId"], h["nodeId"]) for h in history}
 
     def finish(self, entry):
-        if entry["op"] in ["node", "wm", "config", "desktop"]:
+        if entry["op"] in ["node", "wm", "config", "desktop", "rule"]:
             before = self.history()
             entry["ok"] = self.bspc(*entry["arg"])[0]
             exists = {d["id"] for d in self.desktops()[0]}

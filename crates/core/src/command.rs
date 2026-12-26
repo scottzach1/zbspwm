@@ -6,6 +6,7 @@
 use std::str::FromStr;
 
 use crate::desktop::{DesktopAction, DesktopFilter, DesktopSelector, Layout, MonitorAction};
+use crate::rule::{self, RuleAction};
 use crate::selector::{Filter, Selector};
 use crate::{Axis, Color, Direction, Mode, NodeId};
 
@@ -22,6 +23,7 @@ pub enum Command {
         actions: Vec<DesktopAction>,
     },
     Monitor(MonitorAction),
+    Rule(RuleAction),
     QueryTree(Target),
     QueryNodes(Query),
     QueryDesktops {
@@ -190,7 +192,7 @@ fn axis(word: &str) -> Option<Axis> {
     })
 }
 
-fn boolean(word: &str) -> Option<bool> {
+pub(crate) fn boolean(word: &str) -> Option<bool> {
     Some(match word {
         "true" | "on" => true,
         "false" | "off" => false,
@@ -198,8 +200,18 @@ fn boolean(word: &str) -> Option<bool> {
     })
 }
 
+pub(crate) fn mode(word: &str) -> Option<Mode> {
+    Some(match word {
+        "tiled" => Mode::Tiled,
+        "pseudo_tiled" => Mode::PseudoTiled,
+        "floating" => Mode::Floating,
+        "fullscreen" => Mode::Fullscreen,
+        _ => return None,
+    })
+}
+
 /// A number between 0 and 1, without either.
-fn fraction(word: &str) -> Option<f64> {
+pub(crate) fn fraction(word: &str) -> Option<f64> {
     word.parse().ok().filter(|&f| f > 0.0 && f < 1.0)
 }
 
@@ -359,15 +371,9 @@ fn node(rest: &[&str]) -> Result<Command, String> {
             }
             "-t" | "--state" => words.value(|word| {
                 let (word, toggle) = word.strip_prefix('~').map_or((word, false), |w| (w, true));
-                let mode = match word {
-                    "tiled" => Some(Mode::Tiled),
-                    "pseudo_tiled" => Some(Mode::PseudoTiled),
-                    "floating" => Some(Mode::Floating),
-                    "fullscreen" => Some(Mode::Fullscreen),
-                    "" if toggle => None,
-                    _ => return None,
-                };
-                Some(NodeAction::SetMode { mode, toggle })
+                let mode = mode(word);
+                let is_known = mode.is_some() || (toggle && word.is_empty());
+                is_known.then_some(NodeAction::SetMode { mode, toggle })
             })?,
             "-y" | "--type" => NodeAction::Split(words.value(|word| match word {
                 "next" | "prev" => Some(None),
@@ -640,6 +646,7 @@ impl Command {
             ["node", rest @ ..] => node(rest),
             ["desktop", rest @ ..] => desktop(rest),
             ["monitor", rest @ ..] => monitor(rest),
+            ["rule", rest @ ..] => rule::parse(rest),
             ["query", rest @ ..] => query(rest),
             ["config", rest @ ..] => config(rest),
             ["subscribe", rest @ ..] => subscribe(rest),

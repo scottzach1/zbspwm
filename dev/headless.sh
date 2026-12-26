@@ -329,6 +329,28 @@ bspc node any.hidden.window -g hidden=off
 bspc node last -f
 eventually "the hidden window did not come back" in_place 6
 windows "$count" || fail "hiding a window closed one"
+
+# Rules, with a hidden window that is on whichever desktop is shown. The windows
+# that follow have wishes instead.
+bspc rule -a dropdown sticky=on state=floating hidden=on
+[[ $(bspc rule -l) == "dropdown:*:* => sticky=on state=floating hidden=on" ]] || fail "the rule is not listed"
+before=$(tree | jq .focusedNodeId)
+foot --app-id dropdown 2>/dev/null &
+eventually "the dropdown window did not open" windows $((count + 1))
+[[ $(tree | jq .focusedNodeId) == "$before" ]] || fail "a hidden window took the focus"
+bspc desktop -f II
+bspc node any.hidden.window -g hidden=off -f
+eventually "the dropdown window does not float in the middle" floats 0
+bspc node -c
+eventually "the dropdown window did not close" windows 0
+bspc desktop -f I
+bspc rule -r dropdown
+exec {windows}> >(target/debug/examples/windows)
+eventually "the windows with wishes did not open" windows $((count + 3))
+modes=$(tree | jq -r '.. | select(.client? != null) | "\(.client.className) \(.client.state)"' | grep -E '^(parent|dialog|fixed)' | sort | tr '\n' ' ')
+[[ $modes == "dialog floating fixed floating parent tiled " ]] || fail "wrong states: $modes"
+exec {windows}>&-
+eventually "the windows with wishes did not close" in_place 6
 # This one has to stay hidden through the restart and the crash below.
 bspc desktop -f III
 # Not all bspc commands change it.

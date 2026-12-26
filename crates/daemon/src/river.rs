@@ -8,7 +8,9 @@ use wayland_client::protocol::wl_registry::{self, WlRegistry};
 use wayland_client::{
     Connection, Dispatch, Proxy, QueueHandle, delegate_noop, event_created_child,
 };
-use zbspwm_core::{Color, Command, Effect, Mode, NodeId, Placement, Rect, State, Window};
+use zbspwm_core::{
+    Color, Command, Effect, Mode, NodeId, Placement, Rect, RuleAction, State, Window, Wishes,
+};
 use zbspwm_hotkeys::{Hotkeys, Key};
 
 use crate::protocol::window_management::river_node_v1::RiverNodeV1;
@@ -60,6 +62,10 @@ struct ManagedWindow {
     mode: Option<Mode>,
     /// The window asked to become fullscreen, or to stop.
     wants_fullscreen: Option<bool>,
+    /// It belongs to another window, as a dialog does.
+    has_parent: bool,
+    /// Its smallest size is also its largest.
+    is_fixed: bool,
     /// Unknown at first, because an earlier zbspwm may have hidden it.
     visible: Option<bool>,
     closed: bool,
@@ -235,6 +241,7 @@ impl River {
                 | Command::QueryDesktops { .. }
                 | Command::GetConfig(..)
                 | Command::Subscribe(_)
+                | Command::Rule(RuleAction::List)
         );
         let result = self.state.apply(command);
         let Some(manager) = &self.manager else {
@@ -380,7 +387,11 @@ impl River {
         }
         let state = &mut self.state;
         for window in self.windows.iter_mut().filter(|w| w.node.is_none()) {
-            window.node = Some(state.add_window(window.info.clone()));
+            let wishes = Wishes {
+                floating: window.has_parent || window.is_fixed,
+                fullscreen: window.wants_fullscreen.take() == Some(true),
+            };
+            window.node = Some(state.open_window(window.info.clone(), wishes));
             window.prepare();
         }
         for window in &mut self.windows {
@@ -648,6 +659,8 @@ impl Dispatch<RiverWindowManagerV1, ()> for River {
                 answered: false,
                 mode: None,
                 wants_fullscreen: None,
+                has_parent: false,
+                is_fixed: false,
                 visible: None,
                 closed: false,
             }),
@@ -701,6 +714,23 @@ impl Dispatch<RiverWindowV1, ()> for River {
             Event::ExitFullscreenRequested => {
                 if let Some(window) = river.window_mut(proxy) {
                     window.wants_fullscreen = Some(false);
+                }
+            }
+            Event::Parent { parent } => {
+                if let Some(window) = river.window_mut(proxy) {
+                    window.has_parent = parent.is_some();
+                }
+            }
+            Event::DimensionsHint {
+                min_width,
+                min_height,
+                max_width,
+                max_height,
+            } => {
+                if let Some(window) = river.window_mut(proxy) {
+                    window.is_fixed = min_width > 0
+                        && min_height > 0
+                        && (min_width, min_height) == (max_width, max_height);
                 }
             }
             Event::AppId { app_id } => {

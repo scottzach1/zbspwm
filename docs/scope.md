@@ -66,6 +66,17 @@ week, without missing anything.
 - Windows have an app id and a title, but no separate class and instance. Both
   match the app id, so rules that rely on the instance, such as `win0` for
   JetBrains, need rewriting.
+- Rules know `node`, `desktop`, `state`, `split_dir`, `split_ratio`,
+  `rectangle`, `center`, `follow`, `focus` and the flags. As in bspwm, anything
+  else has no effect, which here includes `monitor`, `layer`, `border`, `manage`
+  and `honor_size_hints`.
+- Rules survive a restart of zbspwm. There can be 500, with 500 bytes each.
+- `bspc rule -r foot` removes the rule that `bspc rule -a foot …` added. bspwm
+  needs `foot:*:*`.
+- A window that would float but opens fullscreen stays fullscreen. bspwm lets it
+  float at once.
+- With `focus=off`, a window that is alone on its desktop still gets the
+  keyboard. In bspwm nothing has it.
 - zbspwm reads `sxhkdrc` itself, so sxhkd does not run. Commands use the same
   shell, `$SXHKD_SHELL` or `$SHELL`. `pkill -USR1 sxhkd` has no effect: use
   `bspc wm -r`, which keeps the layout.
@@ -86,8 +97,8 @@ week, without missing anything.
   it has picked, `node -v` and `node -z` fail.
 - `node -v` on a fullscreen window counts once it floats again. bspwm also moves
   it on screen until the next layout.
-- `node -t pseudo_tiled -z …` resizes from the new size of the window. bspwm uses
-  the old one when both are in one command.
+- After `node -t` in the same command, `-z` and directions such as `-f east` use
+  the new size of the window. bspwm uses the old one.
 - `node -C` leaves hidden windows where they are. bspwm moves the first one.
 - Swapping a hidden window onto a desktop never gives it the focus there.
 - A sticky window stays on screen when desktops are removed or change places.

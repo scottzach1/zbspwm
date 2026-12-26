@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use crate::command::is_desktop_name;
 use crate::desktop::MAX_DESKTOPS;
 use crate::history::{History, Place};
+use crate::rule::{self, Rule, Wishes};
 use crate::{
     Axis, Command, ConfigKey, ConfigName, Desktop, DesktopId, Direction, Effect, Flag, Kind,
     Layout, Mode, NodeAction, NodeId, Outcome, Presel, Query, Rect, Target, Tree, Window,
@@ -101,7 +102,7 @@ pub struct Placement {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct State {
-    tree: Tree,
+    pub(crate) tree: Tree,
     pub(crate) config: Config,
     /// Not saved. The compositor reports it again.
     #[serde(skip)]
@@ -117,6 +118,7 @@ pub struct State {
     /// See `lose_focus`. Only during a command.
     #[serde(skip)]
     lost_focus: bool,
+    pub(crate) rules: Vec<Rule>,
 }
 
 impl Default for State {
@@ -139,6 +141,7 @@ impl Default for State {
             history: History::default(),
             stack: Vec::new(),
             lost_focus: false,
+            rules: Vec::new(),
         }
     }
 }
@@ -157,7 +160,11 @@ impl State {
     /// using the layout.
     pub fn from_json(text: &str) -> Option<Self> {
         let mut state: Self = serde_json::from_str(text).ok()?;
-        if !state.tree.is_valid() || !state.config.is_valid() || !state.has_valid_desktops() {
+        if !state.tree.is_valid()
+            || !state.config.is_valid()
+            || !state.has_valid_desktops()
+            || !rule::are_valid(&state.rules)
+        {
             return None;
         }
         let (tree, desktops) = (&state.tree, &state.desktops);
@@ -297,7 +304,7 @@ impl State {
     }
 
     /// Focuses a node on its desktop, or without one the most recent there.
-    fn refocus(&mut self, desktop: DesktopId, node: Option<NodeId>) {
+    pub(crate) fn refocus(&mut self, desktop: DesktopId, node: Option<NodeId>) {
         if desktop == self.shown {
             self.show(desktop, node);
             return;
@@ -356,7 +363,7 @@ impl State {
     }
 
     /// Puts the windows below a node at the top or bottom of their layer.
-    fn restack(&mut self, top: NodeId, raise: bool) {
+    pub(crate) fn restack(&mut self, top: NodeId, raise: bool) {
         for id in self.tree.leaves_below(top) {
             let layer = self.layer(id);
             self.stack.retain(|&other| other != id);
@@ -508,13 +515,9 @@ impl State {
         self.arrange();
     }
 
-    /// Adds a window next to the focused one, and focuses it.
+    /// Adds a window that has no wishes of its own.
     pub fn add_window(&mut self, window: Window) -> NodeId {
-        let id = self.tree.add_leaf(window);
-        self.attach(id, self.here());
-        self.arrange();
-        self.focus(id);
-        id
+        self.open_window(window, Wishes::default())
     }
 
     pub fn remove_window(&mut self, id: NodeId) {
@@ -551,7 +554,7 @@ impl State {
         }
     }
 
-    fn attach(&mut self, id: NodeId, to: Place) {
+    pub(crate) fn attach(&mut self, id: NodeId, to: Place) {
         let at = to.node.or(self.tree.root(to.desktop));
         let at = at.map(|at| self.avoid_private(to.desktop, at));
         let ratio = self.config.split_ratio;
@@ -592,7 +595,7 @@ impl State {
         at
     }
 
-    fn set_presel(&mut self, id: NodeId, dir: Option<Direction>, ratio: Option<f64>) {
+    pub(crate) fn set_presel(&mut self, id: NodeId, dir: Option<Direction>, ratio: Option<f64>) {
         let ratio_setting = self.config.split_ratio;
         if let Some(node) = self.tree.get_mut(id) {
             let presel = node.presel.get_or_insert(Presel {
@@ -1175,10 +1178,15 @@ impl State {
 
     pub fn apply(&mut self, command: Command) -> Result<Outcome, String> {
         let result = self.run(command);
+        self.finish();
+        result
+    }
+
+    /// Ends a command, see `lose_focus`.
+    pub(crate) fn finish(&mut self) {
         if std::mem::take(&mut self.lost_focus) && self.focused().is_some() {
             self.refocus(self.shown, None);
         }
-        result
     }
 
     fn run(&mut self, command: Command) -> Result<Outcome, String> {
@@ -1213,6 +1221,7 @@ impl State {
                     self.act_on_desktop(id, from, action)?;
                 }
             }
+            Command::Rule(action) => outcome.reply = self.act_on_rules(action)?,
             Command::Monitor(action) => self.act_on_monitor(action)?,
             Command::QueryTree(target) => {
                 let is_everything = target == Target::Everything;

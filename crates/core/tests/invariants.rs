@@ -134,6 +134,13 @@ const OTHERS: &[&str] = &[
     "monitor -o b a",
     "desktop -l next",
     "desktop DESKTOP -l monocle",
+    "rule -a a -o desktop=DESKTOP hidden=on",
+    "rule -a a -o desktop=DESKTOP follow=on",
+    "rule -a a -o node=NODE split_dir=north",
+    "rule -a a -o state=fullscreen focus=off",
+    "rule -a a -o node=NODE sticky=on state=floating",
+    "rule -a a node=NODE focus=off",
+    "rule -r head",
     "wm -h off",
     "wm -h on",
     "config window_gap 30",
@@ -238,7 +245,10 @@ fn random_commands(seed: u64) {
         match random.below(7) {
             0 if windows < most => {
                 at.0 = format!("seed {seed}, step {step}: open");
-                state.add_window(Window::default());
+                state.add_window(Window {
+                    app_id: random.pick(&["a", "b"]).into(),
+                    ..Window::default()
+                });
                 windows += 1;
             }
             1 if windows > 0 => {

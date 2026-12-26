@@ -1,6 +1,6 @@
 //! Cases that cannot be recorded from bspwm.
 
-use zbspwm_core::{Color, Command, Effect, NodeId, Rect, State, Window};
+use zbspwm_core::{Color, Command, Effect, Mode, NodeId, Rect, State, Window, Wishes};
 
 fn state(windows: usize) -> (State, Vec<NodeId>) {
     let mut state = State::default();
@@ -156,6 +156,12 @@ fn rejects_bad_commands() {
         "desktop -l ~tiled",
         "config gapless_monocle maybe",
         "node -g marked=maybe",
+        "rule",
+        "rule -a",
+        "rule -a x",
+        "rule -r",
+        "rule -l -l",
+        "rule -x",
         "node -C up",
         "node -c -f west",
         "node --follow",
@@ -910,4 +916,147 @@ fn windows_that_leave_fullscreen_together_go_to_their_layers() {
     run(&mut state, "desktop -f a").unwrap();
     run(&mut state, "node -t tiled").unwrap();
     assert_eq!(state.stack(), [ids[2], ids[0], ids[1]]);
+}
+
+fn open(state: &mut State, app_id: &str, title: &str) -> NodeId {
+    let window = Window {
+        app_id: app_id.into(),
+        title: title.into(),
+        ..Window::default()
+    };
+    state.open_window(window, Wishes::default())
+}
+
+#[test]
+fn rules_choose_by_app_id_and_title() {
+    let (mut state, _) = state(0);
+    for rule in [
+        "rule -a foot state=floating",
+        "rule -a foot::*secret* locked=on",
+        "rule -a *::secret private=on",
+        "rule -a foot:other marked=on",
+        "rule -a fo\\:ot -o locked = on",
+        // Not all of this makes sense, but the rest counts.
+        "rule -a name=foot instance=x state=floating",
+        "rule -a wrong state=on border=off sticky hidden=on",
+    ] {
+        run(&mut state, rule).unwrap();
+    }
+    let mut look = |app_id: &str, title: &str| {
+        let id = open(&mut state, app_id, title);
+        let node = state.tree().get(id).unwrap();
+        let (mode, flags) = (node.shape.mode, node.flags);
+        (mode, flags.locked, flags.private, flags.marked)
+    };
+    assert_eq!(look("foot", ""), (Mode::Floating, false, false, false));
+    assert_eq!(look("foot", "secret"), (Mode::Floating, false, true, false));
+    assert_eq!(look("fo:ot", ""), (Mode::Tiled, true, false, false));
+    assert_eq!(look("fo:ot", ""), (Mode::Tiled, false, false, false));
+    assert_eq!(look("wrong", ""), (Mode::Tiled, false, false, false));
+    assert_eq!(look("name=foot", ""), (Mode::Floating, false, false, false));
+}
+
+#[test]
+fn rules_choose_the_place_and_size() {
+    let (mut state, ids) = state(2);
+    run(&mut state, "monitor -d a b").unwrap();
+    run(&mut state, "rule -a there desktop=b").unwrap();
+    run(&mut state, "rule -a follow desktop=b follow=on").unwrap();
+    run(
+        &mut state,
+        "rule -a beside node=@/1 split_dir=north split_ratio=0.25",
+    )
+    .unwrap();
+    run(&mut state, "rule -a quiet focus=off").unwrap();
+    run(
+        &mut state,
+        "rule -a size state=floating rectangle=300x200+110+70",
+    )
+    .unwrap();
+    run(
+        &mut state,
+        "rule -a middle rectangle=300x200+110+70 center=on",
+    )
+    .unwrap();
+    let beside = open(&mut state, "beside", "");
+    let split = state.tree().get(beside).unwrap().parent.unwrap();
+    assert_eq!(state.tree().children(split), Some((beside, ids[0])));
+    assert_eq!(state.tree().ratio(split), Some(0.25));
+    assert_eq!(state.focused(), Some(beside));
+    open(&mut state, "quiet", "");
+    assert_eq!(state.focused(), Some(beside));
+    let size = open(&mut state, "size", "");
+    assert_eq!(state.placement(size).content, Rect::new(111, 71, 300, 200));
+    let middle = open(&mut state, "middle", "");
+    run(&mut state, "node -t floating").unwrap();
+    assert_eq!(
+        state.placement(middle).content,
+        Rect::new(450, 250, 300, 200)
+    );
+    let there = open(&mut state, "there", "");
+    assert_eq!(state.focused(), Some(middle));
+    assert_eq!(state.desktops()[1].focus, Some(there));
+    let follow = open(&mut state, "follow", "");
+    assert_eq!(state.focused(), Some(follow));
+    assert_eq!(state.shown(), state.desktops()[1].id);
+}
+
+#[test]
+fn rules_can_be_listed_and_removed() {
+    let (mut state, _) = state(0);
+    for rule in [
+        "a state=tiled",
+        "b:c:d -o hidden=on",
+        "b sticky=on",
+        "e x=y",
+        "f x=y",
+    ] {
+        run(&mut state, &format!("rule -a {rule}")).unwrap();
+    }
+    let saved = state.to_json().unwrap();
+    assert_eq!(State::from_json(&saved).unwrap().to_json().unwrap(), saved);
+    let all = "a:*:* => state=tiled\nb:c:d -> hidden=on\nb:*:* => sticky=on\n";
+    assert!(run(&mut state, "rule -l").unwrap().starts_with(all));
+    run(&mut state, "rule -r ^1 tail b ^0 ^9 nothing").unwrap();
+    assert_eq!(run(&mut state, "rule -l").unwrap(), "e:*:* => x=y\n");
+    run(&mut state, "rule -r *").unwrap();
+    run(&mut state, "rule -r head tail").unwrap();
+    assert_eq!(run(&mut state, "rule -l").unwrap(), "");
+}
+
+#[test]
+fn limits_rules() {
+    let (mut state, _) = state(0);
+    let long = "x".repeat(500);
+    assert!(run(&mut state, &format!("rule -a {long} a=b")).is_err());
+    for _ in 0..500 {
+        run(&mut state, "rule -a x y=z").unwrap();
+    }
+    assert!(run(&mut state, "rule -a x y=z").is_err());
+    let saved = state.to_json().unwrap();
+    assert!(State::from_json(&saved).is_some());
+    assert!(State::from_json(&saved.replacen("y=z", &long, 1)).is_none());
+}
+
+#[test]
+fn dialogs_float_unless_a_rule_says_otherwise() {
+    let (mut state, _) = state(1);
+    let window = |app_id: &str| Window {
+        app_id: app_id.into(),
+        ..Window::default()
+    };
+    let mut wishes = Wishes {
+        floating: true,
+        ..Wishes::default()
+    };
+    run(&mut state, "rule -a tiled state=tiled").unwrap();
+    let mut open = |app_id, wishes| {
+        let id = state.open_window(window(app_id), wishes);
+        let shape = state.tree().get(id).unwrap().shape;
+        (shape.mode, shape.last)
+    };
+    assert_eq!(open("dialog", wishes).0, Mode::Floating);
+    assert_eq!(open("tiled", wishes).0, Mode::Tiled);
+    wishes.fullscreen = true;
+    assert_eq!(open("game", wishes), (Mode::Fullscreen, Mode::Floating));
 }

@@ -147,9 +147,11 @@ fn matches_bspwm() {
             match step["op"].as_str().unwrap() {
                 "open" => {
                     let identifier = opened.len().to_string();
+                    let text = |name: &str| step[name].as_str().unwrap_or_default().into();
                     let id = state.add_window(Window {
                         identifier,
-                        ..Window::default()
+                        app_id: text("name"),
+                        title: text("title"),
                     });
                     state.set_floating(id, rect(&step["floating"]));
                     opened.push(id);

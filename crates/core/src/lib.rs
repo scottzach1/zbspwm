@@ -6,6 +6,7 @@ mod command;
 mod desktop;
 mod geometry;
 mod history;
+mod rule;
 mod selector;
 mod state;
 mod tree;
@@ -16,6 +17,7 @@ pub use command::{
 pub use desktop::{Desktop, DesktopAction, DesktopFilter, DesktopSelector, Layout, MonitorAction};
 pub use geometry::{Direction, Rect};
 pub use history::Place;
+pub use rule::{Rule, RuleAction, Wishes};
 pub use selector::{Filter, Selector};
 pub use state::{Color, Config, Placement, State};
 pub use tree::{Axis, DesktopId, Flags, Kind, Mode, Node, NodeId, Presel, Shape, Tree, Window};
