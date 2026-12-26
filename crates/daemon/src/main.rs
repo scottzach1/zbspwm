@@ -7,7 +7,9 @@ mod socket;
 mod spawn;
 
 use std::error::Error;
+use std::ffi::OsString;
 use std::io::ErrorKind;
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Instant;
 
@@ -18,6 +20,7 @@ use wayland_client::backend::WaylandError;
 use river::{River, Status};
 use saved::Saved;
 use socket::Socket;
+use zwm_hotkeys::Hotkeys;
 
 /// Also set on hangup, when reading reports the error.
 const READABLE: PollFlags = PollFlags::IN.union(PollFlags::HUP).union(PollFlags::ERR);
@@ -40,10 +43,45 @@ fn save(river: &mut River, saved: &mut Saved) {
     }
 }
 
+/// The file given with `--sxhkdrc`, or nothing for the usual one.
+fn arguments() -> Result<Option<PathBuf>, String> {
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    match args.as_slice() {
+        [] => Ok(None),
+        [option, file] if option == "--sxhkdrc" => Ok(Some(file.into())),
+        _ => Err("usage: zwm [--sxhkdrc FILE]".into()),
+    }
+}
+
+/// Where sxhkd looks for its config.
+fn usual_sxhkdrc(variable: impl Fn(&str) -> Option<OsString>) -> PathBuf {
+    let set = |name| variable(name).filter(|value| !value.is_empty());
+    let home = || PathBuf::from(set("HOME").unwrap_or_default()).join(".config");
+    let config = set("XDG_CONFIG_HOME").map_or_else(home, PathBuf::from);
+    config.join("sxhkd/sxhkdrc")
+}
+
+/// Reads the hotkeys. Without a file there is still one to open a terminal, since
+/// nothing else could be started.
+fn hotkeys(file: PathBuf) -> Hotkeys {
+    let text = std::fs::read_to_string(&file).unwrap_or_else(|error| {
+        let terminal = std::env::var("TERMINAL").unwrap_or_else(|_| "foot".into());
+        eprintln!("zwm: cannot read {}: {error}", file.display());
+        eprintln!("zwm: Alt+Return opens a terminal");
+        format!("alt + Return\n\t{terminal}\n")
+    });
+    let (hotkeys, warnings) = zwm_hotkeys::parse(&text);
+    for warning in warnings {
+        eprintln!("zwm: {}: {warning}", file.display());
+    }
+    Hotkeys::new(hotkeys)
+}
+
 /// Returns when a new zwm should replace this one, and whether the session may be
 /// locked.
 fn run() -> Result<bool, Box<dyn Error>> {
-    let variable = |name| std::env::var_os(name);
+    let variable = |name: &str| std::env::var_os(name);
+    let sxhkdrc = arguments()?.unwrap_or_else(|| usual_sxhkdrc(variable));
     let display = variable("WAYLAND_DISPLAY").unwrap_or_default();
     let path = socket::path(variable("XDG_RUNTIME_DIR").as_deref(), Some(&display))?;
     let mut saved = Saved::new(path.with_extension("json"), &path.with_file_name(&display))?;
@@ -56,6 +94,7 @@ fn run() -> Result<bool, Box<dyn Error>> {
         path.clone(),
         earlier.flatten(),
         maybe_locked,
+        hotkeys(sxhkdrc),
     );
     connection.display().get_registry(&queue.handle(), ());
     queue.roundtrip(&mut river)?;
@@ -88,7 +127,9 @@ fn run() -> Result<bool, Box<dyn Error>> {
             continue;
         };
 
-        let timeout = socket.as_ref().and_then(Socket::deadline).map(|deadline| {
+        let deadline = socket.as_ref().and_then(Socket::deadline);
+        let timeout = deadline.into_iter().chain(river.deadline()).min();
+        let timeout = timeout.map(|deadline| {
             let left = deadline.saturating_duration_since(Instant::now());
             // Round up, so the client is really late when poll returns.
             Timespec {
@@ -118,6 +159,7 @@ fn run() -> Result<bool, Box<dyn Error>> {
             drop(events);
         }
         queue.dispatch_pending(&mut river)?;
+        river.check_time();
         if let Some(socket) = &mut socket {
             socket.serve(|args| river.command(args));
         }

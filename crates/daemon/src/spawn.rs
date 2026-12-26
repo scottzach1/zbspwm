@@ -7,15 +7,22 @@ use std::process::{Command, Stdio};
 
 use rustix::process::{WaitOptions, wait};
 
+/// Runs a command from `sxhkdrc` in the shell that sxhkd would use.
 #[allow(clippy::zombie_processes, reason = "reap() collects them")]
-pub fn start(program: &str, socket: &Path) {
-    let child = Command::new(program)
+pub fn run(command: &str, socket: &Path) {
+    let variable = |name| std::env::var_os(name).filter(|value| !value.is_empty());
+    let shell = variable("SXHKD_SHELL").or_else(|| variable("SHELL"));
+    let child = Command::new(shell.unwrap_or_else(|| "/bin/sh".into()))
+        .arg("-c")
+        .arg(command)
+        // A signal to zwm's group, such as Ctrl+C in a terminal, is not for it.
+        .process_group(0)
         .env("BSPWM_SOCKET", socket)
         .env_remove(LOCKED)
         .stdin(Stdio::null())
         .spawn();
     if let Err(error) = child {
-        eprintln!("zwm: cannot start {program}: {error}");
+        eprintln!("zwm: cannot run '{command}': {error}");
     }
 }
 

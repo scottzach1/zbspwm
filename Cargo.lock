@@ -300,6 +300,7 @@ dependencies = [
  "wayland-protocols-wlr",
  "wayland-scanner",
  "zwm-core",
+ "zwm-hotkeys",
 ]
 
 [[package]]

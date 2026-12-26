@@ -1,12 +1,15 @@
 //! Connects the core to river: its events go in, and the layout comes out.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 use wayland_client::protocol::wl_registry::{self, WlRegistry};
 use wayland_client::{
     Connection, Dispatch, Proxy, QueueHandle, delegate_noop, event_created_child,
 };
 use zwm_core::{Color, Command, Effect, NodeId, Placement, Rect, State, Window};
+use zwm_hotkeys::{Hotkeys, Key};
 
 use crate::protocol::window_management::river_node_v1::RiverNodeV1;
 use crate::protocol::window_management::river_output_v1::{self, RiverOutputV1};
@@ -16,14 +19,15 @@ use crate::protocol::window_management::river_window_v1::{
     self, Capabilities, Edges, RiverWindowV1,
 };
 use crate::protocol::xkb_bindings::river_xkb_binding_v1::{self, RiverXkbBindingV1};
+use crate::protocol::xkb_bindings::river_xkb_bindings_seat_v1::{self, RiverXkbBindingsSeatV1};
 use crate::protocol::xkb_bindings::river_xkb_bindings_v1::RiverXkbBindingsV1;
 use crate::spawn;
 
 /// The versions in river 0.5.2.
 const WINDOW_MANAGER_VERSION: u32 = 6;
 const XKB_BINDINGS_VERSION: u32 = 3;
-/// Alt+Return opens a terminal, until zwm reads sxhkdrc.
-const RETURN_KEY: u32 = 0xff0d;
+/// How long to wait for the next key of a chain, as in sxhkd.
+const CHAIN_TIMEOUT: Duration = Duration::from_secs(3);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Status {
@@ -62,8 +66,11 @@ struct Output {
 
 struct Seat {
     proxy: RiverSeatV1,
-    binding: Option<RiverXkbBindingV1>,
-    enabled: bool,
+    keys: Option<RiverXkbBindingsSeatV1>,
+    /// Each with whether it is enabled.
+    bindings: BTreeMap<Key, (RiverXkbBindingV1, bool)>,
+    /// The next key goes to zwm, even if it is not a hotkey.
+    eats_next: bool,
     removed: bool,
 }
 
@@ -81,6 +88,9 @@ pub struct River {
     windows: Vec<ManagedWindow>,
     outputs: Vec<Output>,
     seats: Vec<Seat>,
+    hotkeys: Hotkeys,
+    /// When to give up on a chain of hotkeys.
+    chain_ends: Option<Instant>,
     /// What the last manage sequence decided. Render sequences use this, because
     /// a command may have changed the state since, while windows have not.
     shown: Vec<Placement>,
@@ -101,6 +111,7 @@ impl River {
         socket: PathBuf,
         saved: Option<State>,
         maybe_locked: bool,
+        hotkeys: Hotkeys,
     ) -> Self {
         Self {
             queue,
@@ -116,6 +127,8 @@ impl River {
             windows: Vec::new(),
             outputs: Vec::new(),
             seats: Vec::new(),
+            hotkeys,
+            chain_ends: None,
             shown: Vec::new(),
             closing: Vec::new(),
             socket,
@@ -288,8 +301,11 @@ impl River {
     fn update_seats(&mut self) {
         self.seats.retain(|seat| {
             if seat.removed {
-                if let Some(binding) = &seat.binding {
+                for (binding, _) in seat.bindings.values() {
                     binding.destroy();
+                }
+                if let Some(keys) = &seat.keys {
+                    keys.destroy();
                 }
                 seat.proxy.destroy();
             }
@@ -299,18 +315,72 @@ impl River {
             return;
         };
         // River leaves bindings active on the lock screen, so turn them off.
-        let enabled = !self.locked;
+        let wanted = if self.locked {
+            BTreeSet::new()
+        } else {
+            self.hotkeys.wanted()
+        };
+        // A wrong key ends a chain, and should not reach the window.
+        let eats_next = self.hotkeys.in_chain() && !self.hotkeys.is_locked();
         for seat in &mut self.seats {
-            let binding = seat.binding.get_or_insert_with(|| {
-                bindings.get_xkb_binding(&seat.proxy, RETURN_KEY, Modifiers::Mod1, &self.queue, ())
-            });
-            if seat.enabled != enabled {
-                if enabled {
+            for &key in &wanted {
+                seat.bindings.entry(key).or_insert_with(|| {
+                    let modifiers = Modifiers::from_bits_retain(key.modifiers);
+                    let queue = &self.queue;
+                    let binding =
+                        bindings.get_xkb_binding(&seat.proxy, key.keysym, modifiers, queue, key);
+                    (binding, false)
+                });
+            }
+            for (key, (binding, enabled)) in &mut seat.bindings {
+                let want = wanted.contains(key);
+                if want && !*enabled {
                     binding.enable();
-                } else {
+                } else if !want && *enabled {
                     binding.disable();
                 }
-                seat.enabled = enabled;
+                *enabled = want;
+            }
+            let keys = seat
+                .keys
+                .get_or_insert_with(|| bindings.get_seat(&seat.proxy, &self.queue, ()));
+            if eats_next {
+                keys.ensure_next_key_eaten();
+            } else if seat.eats_next {
+                keys.cancel_ensure_next_key_eaten();
+            }
+            seat.eats_next = eats_next;
+        }
+    }
+
+    fn key(&mut self, key: Key, released: bool) {
+        // It may have been on its way when the session locked.
+        if self.locked {
+            return;
+        }
+        if let Some(hotkey) = self.hotkeys.key(key, released) {
+            spawn::run(&hotkey.command, &self.socket);
+        }
+        // A chain that repeats its last key has no end but Escape.
+        let waits = self.hotkeys.in_chain() && !self.hotkeys.is_locked();
+        self.chain_ends = waits.then(|| Instant::now() + CHAIN_TIMEOUT);
+    }
+
+    fn abort_chain(&mut self) {
+        self.hotkeys.abort();
+        self.chain_ends = None;
+    }
+
+    /// When `check_time` has something to do.
+    pub fn deadline(&self) -> Option<Instant> {
+        self.chain_ends
+    }
+
+    pub fn check_time(&mut self) {
+        if self.chain_ends.is_some_and(|end| end <= Instant::now()) {
+            self.abort_chain();
+            if let Some(manager) = &self.manager {
+                manager.manage_dirty();
             }
         }
     }
@@ -405,7 +475,10 @@ impl Dispatch<RiverWindowManagerV1, ()> for River {
             Event::Finished => river.status = Status::Finished,
             Event::ManageStart => river.manage(),
             Event::RenderStart => river.render(),
-            Event::SessionLocked => (river.locked, river.lock_reported) = (true, true),
+            Event::SessionLocked => {
+                (river.locked, river.lock_reported) = (true, true);
+                river.abort_chain();
+            }
             Event::SessionUnlocked => river.locked = false,
             Event::Window { id } => river.windows.push(ManagedWindow {
                 render: id.get_node(queue, ()),
@@ -423,8 +496,9 @@ impl Dispatch<RiverWindowManagerV1, ()> for River {
             Event::Seat { id } => {
                 river.seats.push(Seat {
                     proxy: id,
-                    binding: None,
-                    enabled: false,
+                    keys: None,
+                    bindings: BTreeMap::new(),
+                    eats_next: false,
                     removed: false,
                 });
             }
@@ -524,19 +598,34 @@ impl Dispatch<RiverSeatV1, ()> for River {
     }
 }
 
-impl Dispatch<RiverXkbBindingV1, ()> for River {
+impl Dispatch<RiverXkbBindingV1, Key> for River {
     fn event(
         river: &mut Self,
         _: &RiverXkbBindingV1,
         event: river_xkb_binding_v1::Event,
+        key: &Key,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            river_xkb_binding_v1::Event::Pressed => river.key(*key, false),
+            river_xkb_binding_v1::Event::Released => river.key(*key, true),
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<RiverXkbBindingsSeatV1, ()> for River {
+    fn event(
+        river: &mut Self,
+        _: &RiverXkbBindingsSeatV1,
+        event: river_xkb_bindings_seat_v1::Event,
         (): &(),
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        // The key may have been on its way when the session locked.
-        if matches!(event, river_xkb_binding_v1::Event::Pressed) && !river.locked {
-            let terminal = std::env::var("TERMINAL").unwrap_or_else(|_| "foot".into());
-            spawn::start(&terminal, &river.socket);
+        if matches!(event, river_xkb_bindings_seat_v1::Event::AteUnboundKey) {
+            river.abort_chain();
         }
     }
 }

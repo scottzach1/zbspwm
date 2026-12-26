@@ -20,11 +20,11 @@ where windows go. If zwm dies, river and every application keep running.
 | Crate | Contains | Must not contain |
 |---|---|---|
 | `core` | Tree, layout, history, command parsing, state | Wayland, sockets, processes, time |
+| `hotkeys` | Reading `sxhkdrc`, and which command a key or chain runs | The same as `core` |
 | `daemon` | Event loop, river adapter, control socket, starting programs | Layout or focus policy |
 | `client` | The `bspc`-compatible command | Any logic beyond sending arguments |
 
-`hotkeys` becomes a fourth crate when `sxhkdrc` parsing starts. IPC formatting
-stays in `core` unless it grows enough to justify its own crate.
+IPC formatting stays in `core` unless it grows enough to justify its own crate.
 
 ## Rules
 
@@ -65,7 +65,7 @@ last manage sequence**, never the newer state in `core`.
 | Protocol | For | Needed |
 |---|---|---|
 | `river-window-management-v1` | Windows, outputs, focus | M1 |
-| `river-xkb-bindings-v1` | Hotkeys: one fixed binding first, `sxhkdrc` in M3 | M1 |
+| `river-xkb-bindings-v1` | Hotkeys from `sxhkdrc` | M1 |
 | `river-layer-shell-v1` | Bars, launchers, notifications and wallpaper. River closes their surfaces unless zwm binds this | M3 |
 
 River's development branch also has `river-workspace-v1`, which would publish

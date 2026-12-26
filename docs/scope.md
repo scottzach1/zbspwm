@@ -28,7 +28,7 @@ week, without missing anything.
 | Selectors | `@/`, `@parent`, `biggest`, `last`, `older`, `newer` | M2 |
 | Focus history | Last, older and newer window, and pausing with `wm -h` | M2 |
 | Settings | Those in `bspwmrc`, per-desktop `window_gap`, and reading values back | M2, M3 |
-| Hotkeys | One fixed binding in M1 to prove the path. Then `sxhkdrc`, with `{a,b}` and `{1-9}` sequences, chords, `@` key release and reload | M1, M3 |
+| Hotkeys | One fixed binding in M1 to prove the path. Then `sxhkdrc`, with `{a,b}` and `{1-9}` sequences, chains such as `a ; b`, and `@` key release. `bspc wm -r` reads it again | M1, M3 |
 | Desktops | Named by `bspc monitor -d`, selected by position (`^1`), `next`, `prev`, `last` and `.local`, to focus or send to | M3 |
 | Window states | Tiled, pseudo-tiled, floating, fullscreen, monocle | M3 |
 | Flags | Hidden, sticky, locked, private in M3. Marked in M4 | M3, M4 |
@@ -66,6 +66,14 @@ week, without missing anything.
 - Windows have an app id and a title, but no separate class and instance. Both
   match the app id, so rules that rely on the instance, such as `win0` for
   JetBrains, need rewriting.
+- zwm reads `sxhkdrc` itself, so sxhkd does not run. Commands use the same
+  shell, `$SXHKD_SHELL` or `$SHELL`. `pkill -USR1 sxhkd` has no effect: use
+  `bspc wm -r`, which keeps the layout.
+- In a chain of hotkeys, a key that does not belong to it ends the chain and
+  does not reach the window.
+- `~key`, which also passes the key to the window, only runs the command. A
+  leading `;`, which makes sxhkd wait for the command, is ignored. Mouse
+  buttons do not work yet, nor do the modifiers `any`, `lock` and `mod2`.
 - Environment settings for X11, such as `wmname`, have no equivalent.
 - Nothing in a command runs unless all of it can be understood. bspwm runs the
   words before a mistake.

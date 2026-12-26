@@ -39,9 +39,23 @@ echo "\$\$" >"$dir/pid"
 exec "$zwm"
 INIT
 chmod +x "$dir/init"
+mkdir -p "$dir/config/sxhkd"
+cat >"$dir/config/sxhkd/sxhkdrc" <<SXHKDRC
+alt + Return
+	foot
+super + z ; {a,b}
+	printf {a,b} >>$dir/ran
+super + r : {h,l}
+	printf {h,l} >>$dir/ran
+super + @c
+	printf released >>$dir/ran
+super + not_a_key
+	printf wrong >>$dir/ran
+SXHKDRC
 # Left by an earlier river, whose window was just closed. It must have no effect.
 printf '1-1\n{}' >"$dir/zwm-wayland-1.json"
-env -u DISPLAY -u WAYLAND_DISPLAY XDG_RUNTIME_DIR="$dir" TERMINAL=foot \
+export XDG_CONFIG_HOME=$dir/config SHELL=/bin/sh
+env -u DISPLAY -u WAYLAND_DISPLAY XDG_RUNTIME_DIR="$dir" \
 	WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1 \
 	river -c "$dir/init" >"$dir/log" 2>&1 &
 river=$!
@@ -129,6 +143,31 @@ bspc node -s east
 [[ $(tree) != "$before" ]] || fail "the swap did nothing"
 eventually "the swap is not on screen" in_place 6
 keyboard second
+
+# Chains of hotkeys. Letters that start the words are hotkeys inside a chain, so
+# the words only arrive whole after it has ended.
+ran() { [[ $(cat "$dir/ran" 2>/dev/null) == "$1" ]]; }
+press() { wtype -s 100 "$@"; }
+grep -q "there is no key 'not_a_key'" "$dir/log" || fail "a wrong hotkey gave no warning"
+press -M logo -k z -m logo
+press -k b
+eventually "the chain did not run" ran b
+keyboard before
+press -M logo -k z -m logo
+press -k x
+keyboard broken
+press -M logo -k z -m logo
+sleep 3.1
+keyboard later
+press -M logo -k r -m logo
+press -k h -k l -k h
+eventually "the chain does not repeat" ran bhlh
+press -k Escape
+keyboard hello
+wtype -s 100 -M logo -P c -s 500 -p c -m logo &
+sleep 0.4
+ran bhlh || fail "a release hotkey ran when the key went down"
+eventually "the release hotkey did not run" ran bhlhreleased
 
 # A new zwm has to find the same tree, focus and settings.
 same_tree() { [[ $(tree) == "$before" ]]; }

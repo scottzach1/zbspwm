@@ -20,4 +20,10 @@ else
 	exit 1
 fi
 unset BSPWM_SOCKET
-exec river -c "exec '$PWD/target/debug/zwm'"
+# The desktop takes keys with super, so use alt here, and ctrl + alt for both.
+hotkeys=$(mktemp)
+sed '/^[^#[:space:]]/ { s/super + alt/ctrl + alt/; s/super/alt/ }' \
+	"${XDG_CONFIG_HOME:-$HOME/.config}/sxhkd/sxhkdrc" >"$hotkeys" 2>/dev/null ||
+	printf 'alt + Return\n\t%s\n' "${TERMINAL:-foot}" >"$hotkeys"
+trap 'rm "$hotkeys"' EXIT
+river -c "exec '$PWD/target/debug/zwm' --sxhkdrc '$hotkeys'"

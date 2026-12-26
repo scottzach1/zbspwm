@@ -69,8 +69,9 @@ It includes `dev/headless.sh`, which tests zwm in a real river without a screen,
 is skipped unless river, foot, wtype, grim, jq and bspc are installed.
 
 `dev/nested.sh` opens river in a window on the current desktop, to try zwm by hand.
-Alt+Return opens a terminal. Inside it, `bspc` controls this zwm and not the
-desktop's own window manager.
+It uses your `sxhkdrc` with alt in place of super, because the desktop takes keys
+with super. Inside it, `bspc` controls this zwm and not the desktop's own window
+manager, but other commands in `sxhkdrc` act on the desktop.
 
 When a mistake turns up that could happen again, add a rule for it with the fix:
 
