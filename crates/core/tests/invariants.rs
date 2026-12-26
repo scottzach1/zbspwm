@@ -204,57 +204,75 @@ fn check(state: &State, windows: usize, at: &str) {
     );
 }
 
+/// What is being done, which also has to be known when that panics.
+struct Step(String);
+
+impl Drop for Step {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            eprintln!("stopped at {}", self.0);
+        }
+    }
+}
+
 #[test]
 fn random_commands_keep_the_state_whole() {
     // More of them can be tried with ZBSPWM_SEEDS=NUMBER.
-    let seeds = std::env::var("ZBSPWM_SEEDS").map_or(150, |seeds| seeds.parse().unwrap());
-    for seed in 1..=seeds {
-        let mut random = Random(seed * 0x9E37_79B9);
-        let mut state = State::default();
-        state.set_area(Rect::new(0, 0, 1280, 720));
-        let mut windows = 0;
-        let most = 2 + random.below(8);
-        for step in 0..150 {
-            let at;
-            match random.below(7) {
-                0 if windows < most => {
-                    state.add_window(Window::default());
-                    windows += 1;
-                    at = format!("seed {seed}, step {step}: open");
-                }
-                1 if windows > 0 => {
-                    let (id, _) = state.tree().windows().nth(random.below(windows)).unwrap();
-                    state.remove_window(id);
-                    windows -= 1;
-                    at = format!("seed {seed}, step {step}: close {id:?}");
-                }
-                2 if windows > 0 => {
-                    // What the compositor reports about a window.
-                    let (id, _) = state.tree().windows().nth(random.below(windows)).unwrap();
-                    let size = |random: &mut Random| 1 + random.below(2000) as i32;
-                    match random.below(5) {
-                        0 => state.set_fullscreen(id, true),
-                        1 => state.set_fullscreen(id, false),
-                        2 => _ = state.focus(id),
-                        _ => state.set_size(id, size(&mut random), size(&mut random)),
-                    }
-                    at = format!("seed {seed}, step {step}: report about {id:?}");
-                }
-                _ => {
-                    let desktops = state.desktops().iter();
-                    let ids = desktops.flat_map(|desktop| state.tree().on_desktop(desktop.id));
-                    let text = command(&mut random, &ids.collect::<Vec<_>>());
-                    at = format!("seed {seed}, step {step}: {text}");
-                    let words: Vec<_> = text.split(' ').collect();
-                    let command = Command::parse(&words).unwrap_or_else(|e| panic!("{at}: {e}"));
-                    let outcome = state.apply(command).unwrap_or_default();
-                    if let Some(Effect::Close(ids)) = outcome.effect {
-                        windows -= ids.len();
-                        ids.into_iter().for_each(|id| state.remove_window(id));
-                    }
+    let seeds = std::env::var("ZBSPWM_SEEDS").map_or(500, |seeds| seeds.parse().unwrap());
+    let threads = std::thread::available_parallelism().map_or(1, usize::from);
+    std::thread::scope(|scope| {
+        for first in 1..=threads as u64 {
+            scope.spawn(move || (first..=seeds).step_by(threads).for_each(random_commands));
+        }
+    });
+}
+
+fn random_commands(seed: u64) {
+    let mut random = Random(seed * 0x9E37_79B9);
+    let mut state = State::default();
+    state.set_area(Rect::new(0, 0, 1280, 720));
+    let mut windows = 0;
+    let mut at = Step(String::new());
+    let most = 2 + random.below(8);
+    for step in 0..150 {
+        match random.below(7) {
+            0 if windows < most => {
+                at.0 = format!("seed {seed}, step {step}: open");
+                state.add_window(Window::default());
+                windows += 1;
+            }
+            1 if windows > 0 => {
+                let (id, _) = state.tree().windows().nth(random.below(windows)).unwrap();
+                at.0 = format!("seed {seed}, step {step}: close {id:?}");
+                state.remove_window(id);
+                windows -= 1;
+            }
+            2 if windows > 0 => {
+                // What the compositor reports about a window.
+                let (id, _) = state.tree().windows().nth(random.below(windows)).unwrap();
+                at.0 = format!("seed {seed}, step {step}: report about {id:?}");
+                let size = |random: &mut Random| 1 + random.below(2000) as i32;
+                match random.below(5) {
+                    0 => state.set_fullscreen(id, true),
+                    1 => state.set_fullscreen(id, false),
+                    2 => _ = state.focus(id),
+                    _ => state.set_size(id, size(&mut random), size(&mut random)),
                 }
             }
-            check(&state, windows, &at);
+            _ => {
+                let desktops = state.desktops().iter();
+                let ids = desktops.flat_map(|desktop| state.tree().on_desktop(desktop.id));
+                let text = command(&mut random, &ids.collect::<Vec<_>>());
+                at.0 = format!("seed {seed}, step {step}: {text}");
+                let words: Vec<_> = text.split(' ').collect();
+                let command = Command::parse(&words).unwrap_or_else(|e| panic!("{}: {e}", at.0));
+                let outcome = state.apply(command).unwrap_or_default();
+                if let Some(Effect::Close(ids)) = outcome.effect {
+                    windows -= ids.len();
+                    ids.into_iter().for_each(|id| state.remove_window(id));
+                }
+            }
         }
+        check(&state, windows, &at.0);
     }
 }

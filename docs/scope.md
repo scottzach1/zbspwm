@@ -108,6 +108,8 @@ week, without missing anything.
   can make it forget most of them, and `last` then finds nothing.
 - `bspc monitor -o` succeeds when it gets more names than there are desktops.
 - Tree commands fail on an empty desktop. bspwm calls them a success.
+- Only what can be seen has the focus. A split loses it with its last visible
+  window, and a desktop where all windows are hidden has none.
 - When a focused split disappears because a window below it closes or moves,
   another node gets the focus. bspwm then has none.
 - Desktop ids are small numbers too, so a plain number is a name first.

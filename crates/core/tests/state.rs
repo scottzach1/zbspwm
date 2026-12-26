@@ -893,6 +893,7 @@ fn a_saved_sticky_window_is_on_screen() {
     let damaged = saved.replace("\"shown\":1", "\"shown\":2");
     assert_ne!(damaged, saved);
     let mut loaded = State::from_json(&damaged).unwrap();
+    assert!(run(&mut loaded, "query -N -n any.sticky").is_err());
     run(&mut loaded, "node any.locked -d b --follow").unwrap();
 }
 
