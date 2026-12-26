@@ -185,6 +185,10 @@ fn matches_bspwm() {
             // A restart at any point must not change anything.
             let mut loaded = State::from_json(&state.to_json().unwrap()).unwrap();
             loaded.set_area(rect(&golden["area"]));
+            // The compositor tells what the windows are again.
+            for (id, window) in state.tree().windows() {
+                *loaded.window_mut(id).unwrap() = window.clone();
+            }
             for state in [&state, &loaded] {
                 let expected = step["desktops"].as_array().unwrap();
                 assert_eq!(state.desktops().len(), expected.len(), "{at}");

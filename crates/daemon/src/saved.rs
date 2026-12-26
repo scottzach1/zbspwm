@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 
 use zbspwm_core::State;
 
-/// Far more than any real layout needs.
-const MAX_SIZE: u64 = 1 << 20;
+/// More than the limits of a state allow, so that whatever is saved can be loaded.
+const MAX_SIZE: u64 = 16 << 20;
 
 pub struct Saved {
     path: PathBuf,

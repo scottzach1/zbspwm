@@ -938,6 +938,7 @@ fn rules_choose_by_app_id_and_title() {
         "rule -a fo\\:ot -o locked = on",
         // Not all of this makes sense, but the rest counts.
         "rule -a name=foot instance=x state=floating",
+        "rule -a foot state=wrong",
         "rule -a wrong state=on border=off sticky hidden=on",
     ] {
         run(&mut state, rule).unwrap();
@@ -996,6 +997,9 @@ fn rules_choose_the_place_and_size() {
     let there = open(&mut state, "there", "");
     assert_eq!(state.focused(), Some(middle));
     assert_eq!(state.desktops()[1].focus, Some(there));
+    run(&mut state, "rule -a both node=0xFFFF node=@a:/1 desktop=b").unwrap();
+    let both = open(&mut state, "both", "");
+    assert_eq!(state.tree().desktop_of(both), Some(state.desktops()[0].id));
     let follow = open(&mut state, "follow", "");
     assert_eq!(state.focused(), Some(follow));
     assert_eq!(state.shown(), state.desktops()[1].id);
@@ -1019,6 +1023,12 @@ fn rules_can_be_listed_and_removed() {
     assert!(run(&mut state, "rule -l").unwrap().starts_with(all));
     run(&mut state, "rule -r ^1 tail b ^0 ^9 nothing").unwrap();
     assert_eq!(run(&mut state, "rule -l").unwrap(), "e:*:* => x=y\n");
+    for rule in ["g::one", "g::two", "g::three"] {
+        run(&mut state, &format!("rule -a {rule} x=y")).unwrap();
+    }
+    run(&mut state, "rule -r ^2 g:*:three").unwrap();
+    let left = "e:*:* => x=y\ng:*:two => x=y\n";
+    assert_eq!(run(&mut state, "rule -l").unwrap(), left);
     run(&mut state, "rule -r *").unwrap();
     run(&mut state, "rule -r head tail").unwrap();
     assert_eq!(run(&mut state, "rule -l").unwrap(), "");
@@ -1036,6 +1046,26 @@ fn limits_rules() {
     let saved = state.to_json().unwrap();
     assert!(State::from_json(&saved).is_some());
     assert!(State::from_json(&saved.replacen("y=z", &long, 1)).is_none());
+}
+
+#[test]
+fn the_largest_state_can_be_saved() {
+    let (mut state, _) = state(0);
+    // JSON needs six bytes for this character, and two for a quote.
+    let rule = format!("rule -a {} a=b", "\u{1}".repeat(495));
+    for _ in 0..500 {
+        run(&mut state, &rule).unwrap();
+    }
+    let name = "\"".repeat(255);
+    run(
+        &mut state,
+        &format!("monitor -d{}", format!(" {name}").repeat(1000)),
+    )
+    .unwrap();
+    // The windows of a full tree need less than 4 MiB. The daemon reads 16 MiB.
+    let saved = state.to_json().unwrap();
+    assert!((1 << 20..8 << 20).contains(&saved.len()), "{}", saved.len());
+    assert!(State::from_json(&saved).is_some());
 }
 
 #[test]

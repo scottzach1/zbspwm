@@ -31,7 +31,10 @@ pub enum Axis {
 pub struct Window {
     /// The compositor's name for the window. Stable across restarts.
     pub identifier: String,
+    // Not saved, because the compositor tells them again. They can be long and change often.
+    #[serde(skip)]
     pub app_id: String,
+    #[serde(skip)]
     pub title: String,
 }
 
