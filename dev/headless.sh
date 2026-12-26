@@ -49,7 +49,8 @@ echo "\$\$" >"$dir/pid"
 exec "$zbspwm"
 INIT
 chmod +x "$dir/init"
-mkdir -p "$dir/config/sxhkd"
+mkdir -p "$dir/config/sxhkd" "$dir/config/foot"
+printf '[key-bindings]\nfullscreen=F11\n' >"$dir/config/foot/foot.ini"
 cat >"$dir/config/sxhkd/sxhkdrc" <<SXHKDRC
 alt + Return
 	foot
@@ -275,11 +276,28 @@ bspc node -f last
 eventually "the window is still fullscreen without the focus" not_fullscreen
 bspc node -f last
 eventually "the window does not float again" floats 40
+# In its place in the layout, but not larger than it was.
+bspc node -v 0 1 -z right -300 0 -z bottom 0 -200 -t pseudo_tiled
+pseudo_tiled() {
+	local x y w h width height
+	read -r x y w h width height <<<"$(focused_window | jq -r '(.rectangle | "\(.x) \(.y) \(.width - 6) \(.height - 6)"),
+		(.client.floatingRectangle | "\(.width + 2) \(.height + 2)")' | tr '\n' ' ')"
+	((width < w || height < h)) || return 1
+	((width = width < w ? width : w, height = height < h ? height : h, x += (w - width) / 2, y += (h - height) / 2))
+	grim -t ppm "$dir/screen"
+	[[ $(at "$x" "$y") == 00ff00 && $(at $((x + width - 1)) $((y + height - 1))) == 00ff00 ]]
+}
+eventually "the window is not in the center of its place" pseudo_tiled
 bspc node -t tiled
 eventually "the window is not back in the layout" in_place 6
 foot --fullscreen 2>/dev/null &
 eventually "a window cannot open fullscreen" fullscreen
 [[ $(focused_window | jq -r .client.state) == fullscreen ]] || fail "the tree does not say fullscreen"
+# It asks for the opposite after this key.
+wtype -k F11
+eventually "a window cannot leave fullscreen" not_fullscreen
+wtype -k F11
+eventually "a window cannot become fullscreen again" fullscreen
 bspc node -c
 eventually "the fullscreen window did not close" in_place 6
 bspc desktop -l monocle

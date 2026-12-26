@@ -454,9 +454,10 @@ fn desktop(rest: &[&str]) -> Result<Command, String> {
     Ok(Command::Desktop { target, actions })
 }
 
-/// A desktop's name. A line break would split a line of the report for bars.
+/// A desktop's name. A line break would split a line of the report for bars, and
+/// a thousand very long names would not fit in the saved state.
 pub(crate) fn is_desktop_name(word: &str) -> bool {
-    !word.is_empty() && !word.contains(char::is_control)
+    (1..=255).contains(&word.len()) && !word.contains(char::is_control)
 }
 
 fn name(word: &str) -> Option<String> {

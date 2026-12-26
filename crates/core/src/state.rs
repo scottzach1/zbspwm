@@ -368,25 +368,39 @@ impl State {
     pub fn set_floating(&mut self, id: NodeId, rect: Rect) {
         if let Some(node) = self.tree.get_mut(id) {
             node.shape.floating = Some(rect.clamp_to_window());
+            node.shape.is_centered = false;
         }
     }
 
-    /// Notes the size that a window chose for floating. It appears in the center.
+    /// Notes the size that a window chose for floating.
     pub fn set_size(&mut self, id: NodeId, width: i32, height: i32) {
         let Some(shape) = self.tree.get(id).map(|node| node.shape) else {
             return;
         };
-        let (area, border) = (self.area, self.config.border_width);
-        let middle =
-            |start: i32, length: i32, size: i32| start + (length - size).max(0) / 2 - border;
-        let (x, y) = shape.floating.map_or_else(
-            || {
-                let x = middle(area.x, area.width, width);
-                (x, middle(area.y, area.height, height))
-            },
-            |old| (old.x, old.y),
-        );
+        let frame = self.frame(id);
+        let is_limited = |old: Rect| (old.width, old.height) != (frame.width, frame.height);
+        // In a small place a window cannot say how large it wants to float.
+        if shape.mode == Mode::PseudoTiled && shape.floating.is_some_and(is_limited) {
+            return;
+        }
+        let is_centered = shape.floating.is_none() || shape.is_centered;
+        let (x, y) = match shape.floating {
+            Some(old) if !is_centered => (old.x, old.y),
+            _ => {
+                let (area, border) = (self.area, self.config.border_width);
+                let middle = |start: i32, length: i32, size: i32| {
+                    start + (length - size).max(0) / 2 - border
+                };
+                (
+                    middle(area.x, area.width, width),
+                    middle(area.y, area.height, height),
+                )
+            }
+        };
         self.set_floating(id, Rect::new(x, y, width, height));
+        if let Some(node) = self.tree.get_mut(id) {
+            node.shape.is_centered = is_centered;
+        }
     }
 
     pub fn set_area(&mut self, area: Rect) {

@@ -70,7 +70,8 @@ impl ManagedWindow {
     }
 
     /// Tells the window how it is shown, and proposes a size.
-    fn inform(&mut self, placement: &Placement, output: &RiverOutputV1) {
+    fn inform(&mut self, placement: &Placement, output: &Output) {
+        let area = output.area;
         let old = self.mode.replace(placement.mode);
         if old != Some(placement.mode) {
             let is_floating = placement.mode == Mode::Floating;
@@ -80,8 +81,16 @@ impl ManagedWindow {
                 Edges::all()
             };
             self.proxy.set_tiled(edges);
+            // For the size that it chooses itself.
+            let border = 2 * placement.border;
+            let (width, height) = if is_floating {
+                (area.width - border, area.height - border)
+            } else {
+                (0, 0)
+            };
+            self.proxy.set_dimension_bounds(width.max(0), height.max(0));
             if placement.mode == Mode::Fullscreen {
-                self.proxy.fullscreen(output);
+                self.proxy.fullscreen(&output.proxy);
                 self.proxy.inform_fullscreen();
             } else if matches!(old, None | Some(Mode::Fullscreen)) {
                 self.proxy.exit_fullscreen();
@@ -288,7 +297,7 @@ impl River {
             for placement in &self.shown {
                 let mut windows = self.windows.iter_mut();
                 if let Some(window) = windows.find(|w| w.node == Some(placement.node)) {
-                    window.inform(placement, &output.proxy);
+                    window.inform(placement, output);
                 }
             }
         }

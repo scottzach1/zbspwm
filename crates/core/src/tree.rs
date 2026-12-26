@@ -56,6 +56,9 @@ pub struct Shape {
     /// Where the window goes when it floats, from the corner of its border and
     /// with the size of its content. Unknown until it has chosen a size.
     pub floating: Option<Rect>,
+    /// Whether it stays in the center when its size changes. It does until
+    /// somebody moves or resizes it.
+    pub is_centered: bool,
 }
 
 impl Shape {

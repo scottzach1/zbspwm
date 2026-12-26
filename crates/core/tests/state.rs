@@ -481,6 +481,9 @@ fn limits_the_number_of_desktops() {
     assert!(run(&mut state, &format!("monitor -a{many}")).is_err());
     assert_eq!(state.desktops().len(), 601);
     assert!(State::from_json(&state.to_json().unwrap()).is_some());
+    let name = "x".repeat(256);
+    assert!(run(&mut state, &format!("desktop -n {name}")).is_err());
+    run(&mut state, &format!("desktop -n {}", &name[1..])).unwrap();
 }
 
 #[test]
@@ -516,6 +519,37 @@ fn reports_desktops_for_bars() {
         assert_eq!(outcome.effect, Some(Effect::Report(count)));
     }
     assert_eq!(state.tree().leaves(state.desktops()[0].id), ids);
+}
+
+#[test]
+fn a_window_that_answers_late_floats_in_the_center() {
+    let (mut state, ids) = state(2);
+    run(&mut state, "node -t floating").unwrap();
+    // The size it still had, and then its answer.
+    state.set_size(ids[1], 480, 590);
+    state.set_size(ids[1], 300, 200);
+    let content = |state: &State| state.placement(ids[1]).content;
+    assert_eq!(content(&state), Rect::new(450, 250, 300, 200));
+    run(&mut state, "node -z right 10 0").unwrap();
+    state.set_size(ids[1], 200, 200);
+    assert_eq!(content(&state), Rect::new(450, 250, 200, 200));
+}
+
+#[test]
+fn a_small_place_does_not_change_the_floating_size() {
+    let (mut state, ids) = state(2);
+    run(&mut state, "node -t floating").unwrap();
+    state.set_size(ids[1], 700, 200);
+    run(&mut state, "node -t pseudo_tiled").unwrap();
+    assert!(state.placement(ids[1]).content.width < 500);
+    state.set_size(ids[1], 400, 200);
+    run(&mut state, "node -t floating").unwrap();
+    assert_eq!(state.placement(ids[1]).content.width, 700);
+    // It may change where there is room.
+    run(&mut state, "node @brother -t floating").unwrap();
+    run(&mut state, "node -t pseudo_tiled").unwrap();
+    state.set_size(ids[1], 600, 200);
+    assert_eq!(state.placement(ids[1]).content.width, 600);
 }
 
 #[test]
