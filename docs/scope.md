@@ -94,18 +94,14 @@ week, without missing anything.
   - `bspc config tab_height 6` is the height of the strip, up to 255, where 0 is
     none. The tab on screen has the colour of a focused border, or that of an
     active one while the focus is elsewhere
-- `bspc node --emphasis 2` makes a window count for two when balancing, and
-  balances its desktop. It is not in bspwm. The window keeps that wherever it
-  goes, so later uses of `--balance` respect it, but nothing balances by itself.
+- `bspc node --emphasis 2` balances the desktop as `bspc node @/ --balance` does,
+  but the window counts for two. It is not in bspwm. Nothing remembers that, so the
+  next balance is an even one again, unless it says something else.
   - What it shares is the area. In a row of windows that is the width, but one
     above another also makes both of them wider
-  - It can be from 0.1 to 10. `+0.5` and `-0.5` change it up to there, `1` is the
-    usual, and `~2` switches between 2 and that
-  - On a split it multiplies what is below, until one of its sides is gone
-  - Tabs count as one. All of them have the emphasis of the window that the first
-    one joined, or of the split that they were made from, and changing it is for
-    all too. A window has its own again when it leaves
-  - `bspc query -T` has it as `emphasis`, unless it is 1
+  - It can be from 0.1 to 10
+  - On a split it is for everything below. Tabs count as one, whichever has the
+    focus
 - `bspc config lone_window_max_width 2000` is not in bspwm. The only tiled window
   on a desktop then gets no wider than that, with its borders, and stays in the
   middle. It takes its usual place once another one opens, and has the whole

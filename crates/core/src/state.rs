@@ -6,12 +6,11 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::command::{Emphasis, is_desktop_name};
+use crate::command::is_desktop_name;
 use crate::desktop::MAX_DESKTOPS;
 use crate::event::Watch;
 use crate::history::{History, Place};
 use crate::rule::{self, Pattern, Rule, Wishes};
-use crate::tree::EMPHASIS;
 use crate::{
     Axis, Command, ConfigKey, ConfigName, Desktop, DesktopId, Direction, Effect, Flag, Kind,
     Layout, Mode, Modifier, Monitor, MonitorId, NodeAction, NodeId, Outcome, PointerAction, Presel,
@@ -1427,27 +1426,14 @@ impl State {
             NodeAction::Flip(axis) => self.tree.flip(id, axis),
             NodeAction::Rotate(quarters) => self.tree.rotate(id, quarters),
             NodeAction::Equalize => self.tree.equalize(id, self.config.split_ratio),
-            NodeAction::Balance => self.tree.balance(id),
-            NodeAction::Emphasize(change) => self.emphasize(self.whole(id), change),
+            NodeAction::Balance => self.tree.balance(id, None),
+            NodeAction::Emphasize(times) => {
+                let root = self.tree.ancestors(id).last().unwrap_or(id);
+                self.tree.balance(root, Some((self.whole(id), times)));
+            }
             NodeAction::Circulate { forward } => self.circulate(id, forward),
         }
         Ok(true)
-    }
-
-    /// Changes the emphasis of a node as far as possible, and balances its desktop.
-    fn emphasize(&mut self, id: NodeId, change: Emphasis) {
-        let root = self.tree.ancestors(id).last().unwrap_or(id);
-        let Some(node) = self.tree.get_mut(id) else {
-            return;
-        };
-        let emphasis = match change {
-            Emphasis::Toggle(value) if node.emphasis == value => 1.0,
-            Emphasis::Set(value) | Emphasis::Toggle(value) => value,
-            // Without what is left after several steps, such as 0.30000000000000004.
-            Emphasis::Change(value) => ((node.emphasis + value) * 1000.0).round() / 1000.0,
-        };
-        node.emphasis = emphasis.clamp(*EMPHASIS.start(), *EMPHASIS.end());
-        self.tree.balance(root);
     }
 
     fn cancel_presel(&mut self, id: NodeId) {
@@ -1921,9 +1907,6 @@ impl State {
             "firstChild": null,
             "secondChild": null,
         });
-        if node.emphasis != 1.0 {
-            value["emphasis"] = json!(node.emphasis);
-        }
         match &node.kind {
             Kind::Leaf(window) => {
                 value["client"] = json!({

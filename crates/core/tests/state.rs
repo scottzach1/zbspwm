@@ -2206,128 +2206,60 @@ fn some_windows_count_for_more() {
     for (command, expected) in [
         ("@/ -B", [33.0, 33.0, 33.0]),
         ("--emphasis 2", [25.0, 25.0, 50.0]),
-        // It lasts, wherever the window goes.
-        ("@/ -E", [50.0, 25.0, 25.0]),
-        ("@/ -B", [25.0, 25.0, 50.0]),
-        ("--emphasis +1", [20.0, 20.0, 60.0]),
+        // Nothing remembers it.
+        ("@/ -B", [33.0, 33.0, 33.0]),
+        ("--emphasis 3", [20.0, 20.0, 60.0]),
         ("--emphasis 0.5", [40.0, 40.0, 20.0]),
-        ("--emphasis ~2", [25.0, 25.0, 50.0]),
-        ("--emphasis ~2", [33.0, 33.0, 33.0]),
+        ("west --emphasis 2", [25.0, 50.0, 25.0]),
         // For both below the split.
         ("@parent --emphasis 2", [20.0, 40.0, 40.0]),
-        ("--emphasis 3", [11.0, 22.0, 67.0]),
+        ("--emphasis 1", [33.0, 33.0, 33.0]),
         // A hidden one does not count.
-        ("-g hidden=on", [33.0, 67.0, 67.0]),
+        ("-g hidden=on --emphasis 5", [50.0, 50.0, 50.0]),
+        ("west --emphasis 2", [67.0, 33.0, 33.0]),
     ] {
         run(&mut state, &format!("node {command}")).unwrap();
-        if command.starts_with("-g") {
-            run(&mut state, "node @/ -B").unwrap();
-        }
         assert_eq!(widths(&state), expected, "{command}");
     }
-    let loaded = State::from_json(&state.to_json().unwrap()).unwrap();
-    assert_eq!(loaded.tree().get(ids[2]).unwrap().emphasis, 3.0);
-    for wrong in ["0", "11", "nan", "inf", "+nan", "~0", "~", "x"] {
+    for wrong in ["0", "11", "nan", "inf", "~2", "+0.5", "-0.5", "x"] {
         assert!(
             run(&mut state, &format!("node --emphasis {wrong}")).is_err(),
             "{wrong}"
         );
     }
-    let tree = run(&mut state, "query -T -d").unwrap();
-    assert_eq!(tree.matches("\"emphasis\":").count(), 2);
 }
 
 #[test]
 fn tabs_have_one_emphasis() {
-    let shares = |state: &mut State, ids: &[NodeId]| {
-        run(state, "node @/ -B").unwrap();
-        let rect = |id: &NodeId| state.tree().get(*id).unwrap().rect;
-        let widths = ids.iter().map(|id| f64::from(rect(id).width) / 994.0);
-        widths
-            .map(|share| (share * 100.0).round())
-            .collect::<Vec<_>>()
-    };
-    let start = || {
-        let (mut state, ids) = state(4);
-        run(&mut state, "node @/ -y vertical").unwrap();
-        run(&mut state, "node @parent -y vertical").unwrap();
-        run(&mut state, "node @parent#@parent -y vertical").unwrap();
-        run(&mut state, "node --emphasis 2").unwrap();
-        (state, ids)
-    };
-    // The group has that of the window it is made around.
-    let (mut state, ids) = start();
-    let [first, .., other, big] = ids[..] else {
-        panic!()
-    };
-    run(&mut state, "node west --tab focused").unwrap();
-    assert_eq!(shares(&mut state, &[first, big]), [25.0, 50.0]);
-    run(&mut state, "node --emphasis 1").unwrap();
-    assert_eq!(shares(&mut state, &[first, big]), [33.0, 33.0]);
-    // Each window has its own when they part.
-    let mut apart = state.clone();
-    for command in ["node --untab", "node @parent -g tabbed=off"] {
-        run(&mut state, command).unwrap();
-        run(&mut state, "node @parent -y vertical").unwrap();
-        assert_eq!(
-            shares(&mut state, &[first, other, big]),
-            [20.0, 20.0, 40.0],
-            "{command}"
-        );
-        std::mem::swap(&mut state, &mut apart);
-    }
-    // One that joins another does not change its size, but has its own later.
-    let (mut state, _) = start();
-    run(&mut state, "node --tab west").unwrap();
-    assert_eq!(shares(&mut state, &[first, big]), [33.0, 33.0]);
-    run(&mut state, "node --untab").unwrap();
-    run(&mut state, "node @parent -y vertical").unwrap();
-    assert_eq!(shares(&mut state, &[first, other, big]), [20.0, 20.0, 40.0]);
-}
-
-#[test]
-fn tabs_in_other_tabs_have_no_emphasis_later() {
-    let (mut state, ids) = state(3);
-    run(&mut state, "node --emphasis 2").unwrap();
-    run(&mut state, &format!("node west --tab 0x{:X}", ids[2].0)).unwrap();
-    for command in ["node @/ -g tabbed=on", "node -g tabbed=off", "node @/ -B"] {
-        run(&mut state, command).unwrap();
-    }
-    let split = state.tree().get(ids[2]).unwrap().parent.unwrap();
-    assert_eq!(state.tree().get(split).unwrap().emphasis, 1.0);
-    // One of four parts, as the last window counts for two.
-    let root = state.tree().root(state.shown()).unwrap();
-    assert_eq!(state.tree().ratio(root), Some(0.25));
-}
-
-#[test]
-fn emphasis_changes_in_steps() {
-    let (mut state, ids) = state(2);
-    for (step, expected) in [
-        ("0.1", 0.1),
-        ("+0.1", 0.2),
-        ("+0.1", 0.3),
-        ("~0.3", 1.0),
-        ("-0.5", 0.5),
-        ("-3", 0.1),
-        ("+100", 10.0),
+    let (mut state, ids) = state(4);
+    for command in [
+        "node @/ -y vertical",
+        "node @parent -y vertical",
+        "node @parent#@parent -y vertical",
+        "node west --tab focused",
+        "node @/ -B",
     ] {
-        run(&mut state, &format!("node --emphasis {step}")).unwrap();
-        let emphasis = state.tree().get(ids[1]).unwrap().emphasis;
-        assert_eq!(emphasis, expected, "{step}");
+        run(&mut state, command).unwrap();
+    }
+    let width = |state: &State, id: NodeId| state.tree().get(id).unwrap().rect.width;
+    let widths = |state: &State| [ids[0], ids[3]].map(|id| (width(state, id) * 100 + 497) / 994);
+    assert_eq!(widths(&state), [33, 33]);
+    // It is for all of them, whichever has the focus.
+    for command in ["node --emphasis 2", "node next.same_tabs --emphasis 2"] {
+        run(&mut state, command).unwrap();
+        assert_eq!(widths(&state), [25, 50], "{command}");
+        run(&mut state, "node @/ -B").unwrap();
     }
 }
 
 #[test]
-fn a_state_without_emphasis_is_fine() {
+fn a_state_from_an_older_version_is_fine() {
     let (state, ids) = state(2);
     let saved = state.to_json().unwrap();
-    let old = saved
-        .replace("\"emphasis\":1.0,", "")
-        .replace(",\"tabbed\":false", "");
-    assert!(!old.contains("emphasis") && !old.contains("tabbed"));
+    let old = saved.replace(",\"tabbed\":false", "");
+    let old = old.replace("\"presel\"", "\"emphasis\":2.0,\"presel\"");
+    assert!(old.contains("emphasis") && !old.contains("tabbed"));
     let loaded = State::from_json(&old).unwrap();
-    assert_eq!(loaded.tree().get(ids[0]).unwrap().emphasis, 1.0);
-    let bad = saved.replace("\"emphasis\":1.0", "\"emphasis\":0.0");
-    assert!(State::from_json(&bad).is_none());
+    assert_eq!(loaded.tree().leaves(loaded.shown()), ids);
+    assert_eq!(loaded.to_json().unwrap(), saved);
 }
