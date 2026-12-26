@@ -12,3 +12,14 @@ repository = "https://github.com/scottzach1/zwm"
 serde = { version = "1", features = ["derive"] }
 # Exact ratios, so a reloaded layout is not off by a pixel.
 serde_json = { version = "1", features = ["float_roundtrip"] }
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+allow_attributes_without_reason = "warn"
+dbg_macro = "warn"
+panic = "warn"
+todo = "warn"
+undocumented_unsafe_blocks = "warn"
+unwrap_used = "warn"

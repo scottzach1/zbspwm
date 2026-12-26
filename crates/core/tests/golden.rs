@@ -1,6 +1,8 @@
 //! Replays sequences recorded from the real bspwm (see `dev/record-golden.py`)
 //! and compares the whole tree after every step.
 
+#![allow(clippy::unwrap_used, reason = "a test should stop at bad data")]
+
 use serde_json::{Value, json};
 use zwm_core::{Command, Kind, NodeId, Rect, State, Window};
 

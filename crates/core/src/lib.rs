@@ -1,5 +1,7 @@
 //! Window management logic, with no Wayland, sockets or clocks.
 
+#![forbid(unsafe_code)]
+
 mod command;
 mod geometry;
 mod state;

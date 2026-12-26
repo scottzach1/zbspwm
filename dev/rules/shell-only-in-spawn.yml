@@ -1,0 +1,15 @@
+id: shell-only-in-spawn
+language: rust
+severity: error
+message: only spawn.rs may run shell code, a window title in it could run commands
+note: >-
+  Call the helper in crates/daemon/src/spawn.rs with code from the user's own
+  config, and pass other values as arguments or environment variables.
+ignores: [crates/daemon/src/spawn.rs]
+rule:
+  kind: call_expression
+  all:
+    - has: { field: function, regex: '\.\s*args?$' }
+    - has:
+        field: arguments
+        has: { kind: string_literal, regex: '^"-[a-z]*c"$', stopBy: end }

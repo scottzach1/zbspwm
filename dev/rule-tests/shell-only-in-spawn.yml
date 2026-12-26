@@ -1,0 +1,10 @@
+id: shell-only-in-spawn
+valid:
+  - "fn f() { Command::new(\"kill\").arg(format!(\"{pid}\")); }"
+  - "fn f() { parse(&[\"node\", \"-c\"]); }"
+  - "fn f() { Ok(match args { [\"node\", \"-c\"] => Close, _ => None }) }"
+invalid:
+  - "fn f() { Command::new(\"sh\").arg(\"-c\").arg(code); }"
+  - "fn f() { c.arg(\"-c\"); c.arg(format!(\"notify {title}\")); }"
+  - "fn f() { Command::new(\"bash\").args([\"-lc\", &code]); }"
+  - "fn f() { Command::new(\"sh\").args(&[\"-c\", &code, \"--\", x]); }"
