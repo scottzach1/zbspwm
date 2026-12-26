@@ -1,13 +1,16 @@
 zwm is a reimplementation of bspwm's window management model, and parts of it
-are ported from bspwm (https://github.com/baskerville/bspwm). Those parts stay
-under bspwm's licence, reproduced below.
+are ported from bspwm (https://github.com/baskerville/bspwm). The hotkeys in
+crates/hotkeys, including the list of key names, are ported from sxhkd
+(https://github.com/baskerville/sxhkd). Those parts stay under the licence of
+both, reproduced below.
 
 The files in protocol/ come from river (https://codeberg.org/river/river) and
 are under the MIT licence included in each file.
 
 -------------------------------------------------------------------------------
 
-Copyright (c) 2012, Bastien Dejean
+Copyright (c) 2012, Bastien Dejean (bspwm)
+Copyright (c) 2013, Bastien Dejean (sxhkd)
 All rights reserved.
 
 Redistribution and use in source and binary forms, with or without

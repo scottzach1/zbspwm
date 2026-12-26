@@ -1,9 +1,9 @@
 id: core-is-pure
 language: rust
 severity: error
-message: core must not touch files, sockets, processes, time or the environment
+message: core and hotkeys must not touch files, sockets, processes, time or the environment
 note: Return an Effect and let the daemon do it. See docs/architecture.md.
-files: [crates/core/src/**]
+files: [crates/core/src/**, crates/hotkeys/src/**]
 utils:
   outside-world:
     kind: identifier
