@@ -52,17 +52,26 @@ struct Files {
     sxhkdrc: Option<PathBuf>,
 }
 
+const MISSING: &str = "zbspwm: a file is missing";
+
 /// The files given as arguments, or nothing for the usual ones.
 fn arguments() -> Result<Files, String> {
     let mut files = Files::default();
     let mut args = std::env::args_os().skip(1);
     while let Some(option) = args.next() {
         let file = match option.to_str() {
-            Some("-c") => &mut files.bspwmrc,
+            // Not to be searched in PATH.
+            Some("-c") => {
+                let file = args.next().ok_or(MISSING)?;
+                let file =
+                    std::path::absolute(file).map_err(|error| format!("zbspwm: -c: {error}"))?;
+                files.bspwmrc = Some(file);
+                continue;
+            }
             Some("--sxhkdrc") => &mut files.sxhkdrc,
             _ => return Err("usage: zbspwm [-c BSPWMRC] [--sxhkdrc FILE]".into()),
         };
-        *file = Some(args.next().ok_or("zbspwm: a file is missing")?.into());
+        *file = Some(args.next().ok_or(MISSING)?.into());
     }
     Ok(files)
 }
@@ -112,8 +121,10 @@ fn run() -> Result<bool, Box<dyn Error>> {
     let files = arguments()?;
     let usual = |file: &str| config_home().join(file);
     let sxhkdrc = files.sxhkdrc.unwrap_or_else(|| usual("sxhkd/sxhkdrc"));
-    // Not bspwm's own, which may start programs for X11.
-    let mut bspwmrc = Some(files.bspwmrc.unwrap_or_else(|| usual("zbspwm/bspwmrc")));
+    // Not bspwm's own, which may start programs for X11. Without a home, this could
+    // be anyone's.
+    let own = Some(usual("zbspwm/bspwmrc")).filter(|file| file.is_absolute() && file.exists());
+    let mut bspwmrc = files.bspwmrc.or(own);
     let display = variable("WAYLAND_DISPLAY").unwrap_or_default();
     let path = socket::path(variable("XDG_RUNTIME_DIR").as_deref(), Some(&display))?;
     let mut saved = Saved::new(path.with_extension("json"), &path.with_file_name(&display))?;
@@ -152,10 +163,11 @@ fn run() -> Result<bool, Box<dyn Error>> {
             }
             Status::Running if socket.is_none() => {
                 socket = Some(Socket::bind(path.clone())?);
-                if let Some(script) = bspwmrc.take().filter(|script| script.exists()) {
-                    // It adds the saved ones again.
+                if let Some(script) = bspwmrc.take()
+                    && spawn::start(&script, run_level, &path)
+                {
+                    // It adds them again. Its commands wait until after this.
                     let _ = river.command(&["rule", "-r", "*:*:*"]);
-                    spawn::start(&script, run_level, &path);
                 }
             }
             Status::Running | Status::Stopping => {}

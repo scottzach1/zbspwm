@@ -78,7 +78,7 @@ printf '1-1\n{}' >"$dir/zbspwm-wayland-1.json"
 export XDG_CONFIG_HOME=$dir/config SHELL=/bin/sh
 env -u DISPLAY -u WAYLAND_DISPLAY XDG_RUNTIME_DIR="$dir" \
 	WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1 \
-	river -c "$dir/init" >"$dir/log" 2>&1 &
+	river -c "$dir/init" >>"$dir/log" 2>&1 &
 river=$!
 eventually "river did not start" test -s "$dir/display"
 export XDG_RUNTIME_DIR=$dir WAYLAND_DISPLAY
@@ -410,13 +410,29 @@ eventually "the hotkey did not survive a restart" windows 6
 bspc node -c
 eventually "a window did not close after a restart" windows 5
 before=$(tree)
-old=$(socket_id)
-kill -9 "$(cat "$dir/pid")"
-"$zbspwm" 2>>"$dir/log" &
-eventually "zbspwm did not start after a crash" replaced
+crash() {
+	old=$(socket_id)
+	kill -9 "$(cat "$dir/pid")"
+	(cd "$dir" && echo "$BASHPID" >pid && exec "$zbspwm" "$@" 2>>"$dir/log") &
+	eventually "zbspwm did not start after a crash" replaced
+}
+crash
 eventually "the layout did not survive a crash" same_tree
 eventually "bspwmrc did not run after a crash" levels "0 3 3 3 1 "
 eventually "the restored windows are not where the tree says" in_place 20
+
+# A start script that cannot run leaves the saved rules alone.
+chmod -x "$dir/config/zbspwm/bspwmrc"
+crash
+grep -q "cannot run '$dir/config/zbspwm/bspwmrc'" "$dir/log" || fail "nothing says that bspwmrc cannot run"
+levels "0 3 3 3 1 " || fail "the rules are gone without bspwmrc"
+# Another script is found from the working directory, and not in PATH.
+mkdir "$dir/bin"
+printf '#!/bin/sh\necho wrong >>"%s/levels"\n' "$dir" >"$dir/bin/other"
+sed 's/^echo "/&other /' "$dir/config/zbspwm/bspwmrc" >"$dir/other"
+chmod +x "$dir/bin/other" "$dir/other"
+PATH=$dir/bin:$PATH crash -c other
+eventually "zbspwm did not run the script after -c" levels "0 3 3 3 1 other 1 "
 
 # River does not say whether it locked meanwhile, so hotkeys wait for a click.
 count=$(tree | jq '[.. | select(.client? != null)] | length')

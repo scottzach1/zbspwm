@@ -17,14 +17,15 @@ pub fn run(command: &str, socket: &Path) {
 }
 
 /// Runs the user's start script, which has to be executable as in bspwm.
-pub fn start(script: &Path, run_level: &str, socket: &Path) {
+/// Returns whether it runs.
+pub fn start(script: &Path, run_level: &str, socket: &Path) -> bool {
     let mut command = Command::new(script);
     command.arg(run_level);
-    detach(command, socket, &script.to_string_lossy());
+    detach(command, socket, &script.to_string_lossy())
 }
 
 #[allow(clippy::zombie_processes, reason = "reap() collects them")]
-fn detach(mut command: Command, socket: &Path, name: &str) {
+fn detach(mut command: Command, socket: &Path, name: &str) -> bool {
     let child = command
         // A signal to zbspwm's group, such as Ctrl+C in a terminal, is not for it.
         .process_group(0)
@@ -32,9 +33,10 @@ fn detach(mut command: Command, socket: &Path, name: &str) {
         .env_remove(LOCKED)
         .stdin(Stdio::null())
         .spawn();
-    if let Err(error) = child {
+    if let Err(error) = &child {
         eprintln!("zbspwm: cannot run '{name}': {error}");
     }
+    child.is_ok()
 }
 
 /// Tells the next zbspwm about the lock screen during a restart.
