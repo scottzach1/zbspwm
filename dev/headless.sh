@@ -293,10 +293,10 @@ eventually "the window is not back in the layout" in_place 6
 foot --fullscreen 2>/dev/null &
 eventually "a window cannot open fullscreen" fullscreen
 [[ $(focused_window | jq -r .client.state) == fullscreen ]] || fail "the tree does not say fullscreen"
-# It asks for the opposite after this key.
-wtype -k F11
+# It asks for the opposite after this key. The pause is for its new keyboard.
+wtype -s 100 -k F11
 eventually "a window cannot leave fullscreen" not_fullscreen
-wtype -k F11
+wtype -s 100 -k F11
 eventually "a window cannot become fullscreen again" fullscreen
 bspc node -c
 eventually "the fullscreen window did not close" in_place 6
