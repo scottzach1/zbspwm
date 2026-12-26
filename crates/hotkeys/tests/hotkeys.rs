@@ -91,3 +91,34 @@ fn only_harmless_keys_work_on_the_lock_screen() {
         [mute]
     );
 }
+
+#[test]
+fn mouse_buttons_are_hotkeys_too() {
+    let text = "super + button{1,2,3,8,9}\n\techo {left,middle,right,back,forward}\n\
+                button8\n\techo alone\nsuper + r ; button1\n\techo chain\n";
+    let (hotkeys, warnings) = parse(text);
+    assert_eq!(warnings, [""; 0]);
+    let codes: Vec<_> = hotkeys[..5].iter().map(|h| h.chain[0].key).collect();
+    let mut hotkeys = Hotkeys::new(hotkeys);
+    for (key, (code, name)) in codes.into_iter().zip([
+        (0x110, "left"),
+        (0x112, "middle"),
+        (0x111, "right"),
+        (0x113, "back"),
+        (0x114, "forward"),
+    ]) {
+        assert_eq!((key.button(), key.modifiers), (Some(code), 64));
+        assert_eq!(ran(&mut hotkeys, key), Some(format!("echo {name}")));
+    }
+    assert_eq!(letter('a', 0).button(), None);
+    // On its own, the left button only works once the chain has begun.
+    let left = |keys: &Hotkeys| {
+        let mut wanted = keys.wanted().into_iter();
+        wanted.find(|key| key.modifiers == 0 && key.button() == Some(0x110))
+    };
+    assert_eq!(left(&hotkeys), None);
+    hotkeys.key(letter('r', 64), false);
+    let left = left(&hotkeys).expect("the chain waits for it");
+    assert_eq!(ran(&mut hotkeys, left).as_deref(), Some("echo chain"));
+    assert!(hotkeys.wanted_on_lock_screen().is_empty());
+}

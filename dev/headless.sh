@@ -100,6 +100,8 @@ super + @c
 	printf released >>$dir/ran
 XF86AudioMute
 	printf muted >>$dir/ran
+super + button2
+	printf clicked >>$dir/clicks
 super + not_a_key
 	printf wrong >>$dir/ran
 SXHKDRC
@@ -259,6 +261,7 @@ hold() {
 	mouse "$@"
 	wait "$holding"
 }
+clicked() { [[ $(cat "$dir/clicks") == "$1" ]]; }
 places() { tree | jq -c "[.. | select(.client? != null and (.id == $w1 or .id == $w2)).id]"; }
 swapped() { [[ $(places) != "$old" ]]; }
 place() { tree | jq -c --argjson id "$w3" '.. | select(.id? == $id and .client?).client.floatingRectangle'; }
@@ -681,6 +684,14 @@ test_windows() {
 	goal=$(place | jq -c '.x += 15 | .width -= 15 | .y += 25 | .height -= 25')
 	hold "$((x + 30)),$((y - 20))" +right "$((x + 45)),$((y + 5))" -right
 	eventually "the mouse did not resize a floating window" moved "$goal"
+	# A hotkey has the middle button instead of the action that is the default, and
+	# the button does not repeat.
+	bspc subscribe pointer_action >"$dir/actions" &
+	listener=$!
+	hold "$from" +middle "$to" -middle
+	eventually "a mouse button did not run its hotkey" clicked clicked
+	kill "$listener"
+	[[ ! -s $dir/actions ]] || fail "the middle button also resized a window"
 	bspc node "$w3" -t tiled
 	bspc config focus_follows_pointer false
 	bspc node "$before" -f

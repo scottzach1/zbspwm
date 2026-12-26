@@ -54,7 +54,7 @@ week, without missing anything.
 | Compositors other than river | Not planned, but the core does not depend on river |
 | A new config language or settings window | Shell scripts and `sxhkdrc`, as in bspwm |
 | Being a system-wide hotkey daemon | swhkd |
-| `external_rules_command` | Not for now. `bspwmrc` sets it, but the script does not exist |
+| `external_rules_command` | `bspc subscribe node_add` in a script that then moves the window |
 
 ## Known differences from bspwm
 
@@ -125,8 +125,12 @@ week, without missing anything.
 - In a chain of hotkeys, a key that does not belong to it ends the chain and
   does not reach the window.
 - `~key`, which also passes the key to the window, only runs the command. A
-  leading `;`, which makes sxhkd wait for the command, is ignored. Mouse
-  buttons do not work yet, nor do the modifiers `any`, `lock` and `mod2`.
+  leading `;`, which makes sxhkd wait for the command, is ignored. The modifiers
+  `any`, `lock` and `mod2` do not work.
+- `button1` to `button3`, `button8` and `button9` work in hotkeys, but the wheel
+  does not, as river does not offer it. The first three need a modifier, or no
+  window would get a click. A hotkey goes before a `pointer_action` on the same
+  button.
 - A symbol such as `exclam` does not also name the shift that types it: write
   `super + exclam`, not `super + shift + exclam`. `super + shift + 1` works.
 - With several keyboard layouts, hotkeys use the first one, whichever is active.

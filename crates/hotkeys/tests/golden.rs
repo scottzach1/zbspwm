@@ -107,7 +107,15 @@ fn says_what_it_cannot_use() {
     for (keys, reason) in [
         ("super + nonsense", "there is no key 'nonsense'"),
         ("super", "there is no key"),
-        ("button1", "mouse buttons do not work yet"),
+        (
+            "super + button4",
+            "river does not support the mouse wheel in hotkeys",
+        ),
+        ("super + button10", "there is no key 'button10'"),
+        (
+            "~button1",
+            "no window would get a click any more. Add a modifier",
+        ),
         ("any + a", "river does not support 'any'"),
     ] {
         let (hotkeys, warnings) = parse(&format!("{keys}\n\techo\nb\n\techo\n"));

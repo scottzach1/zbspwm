@@ -25,12 +25,35 @@ const MOD3: u32 = 32;
 const MOD4: u32 = 64;
 const MOD5: u32 = 128;
 
-/// A key with the modifiers that have to be held.
+/// No keysym has this bit. With it, the rest is Linux's code for a mouse button.
+const BUTTON: u32 = 1 << 31;
+/// What X11 calls 1 to 3, 8 and 9. The buttons in between are the wheel.
+const BUTTONS: [(&str, u32); 5] = [
+    ("button1", 0x110),
+    ("button2", 0x112),
+    ("button3", 0x111),
+    ("button8", 0x113),
+    ("button9", 0x114),
+];
+
+/// A key or mouse button, with the modifiers that have to be held.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Key {
     pub keysym: u32,
     /// X11's bits, which river shares.
     pub modifiers: u32,
+}
+
+impl Key {
+    /// Linux's code for the mouse button, if it is not a key.
+    pub fn button(self) -> Option<u32> {
+        (self.keysym & BUTTON != 0).then_some(self.keysym & !BUTTON)
+    }
+
+    /// Whether it is a mouse button that every window needs.
+    fn is_plain_click(self) -> bool {
+        self.modifiers == 0 && matches!(self.button(), Some(0x110..=0x112))
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -156,10 +179,25 @@ fn parse_chain(text: &[u8]) -> Result<Vec<Chord>, String> {
         at = next;
         chain.push(parse_chord(&chord, separators.contains(&b':'))?);
     }
-    if chain.is_empty() {
-        return Err("there is no key".into());
+    match chain.first() {
+        None => Err("there is no key".into()),
+        Some(first) if first.key.is_plain_click() => {
+            Err("no window would get a click any more. Add a modifier".into())
+        }
+        Some(_) => Ok(chain),
     }
-    Ok(chain)
+}
+
+fn parse_button(name: &str) -> Result<u32, String> {
+    if let Some((_, code)) = BUTTONS.iter().find(|(button, _)| *button == name) {
+        return Ok(BUTTON | code);
+    }
+    Err(match name {
+        "button4" | "button5" | "button6" | "button7" => {
+            "river does not support the mouse wheel in hotkeys".into()
+        }
+        _ => format!("there is no key '{name}'"),
+    })
 }
 
 fn parse_chord(text: &[u8], locks: bool) -> Result<Chord, String> {
@@ -191,10 +229,7 @@ fn parse_chord(text: &[u8], locks: bool) -> Result<Chord, String> {
             "any" | "lock" | "mod2" => return Err(format!("river does not support '{name}'")),
             _ => match KEYSYMS.get(&*name) {
                 Some(&found) => keysym = Some(found),
-                None if name.starts_with("button") => {
-                    return Err("mouse buttons do not work yet".into());
-                }
-                None => return Err(format!("there is no key '{name}'")),
+                None => keysym = Some(parse_button(&name)?),
             },
         }
     }

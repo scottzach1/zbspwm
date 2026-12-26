@@ -215,6 +215,35 @@ struct Dragged {
     released: bool,
 }
 
+/// What tells zbspwm about a hotkey.
+enum Binding {
+    Key(RiverXkbBindingV1),
+    Button(RiverPointerBindingV1),
+}
+
+impl Binding {
+    fn enable(&self) {
+        match self {
+            Self::Key(binding) => binding.enable(),
+            Self::Button(binding) => binding.enable(),
+        }
+    }
+
+    fn disable(&self) {
+        match self {
+            Self::Key(binding) => binding.disable(),
+            Self::Button(binding) => binding.disable(),
+        }
+    }
+
+    fn destroy(&self) {
+        match self {
+            Self::Key(binding) => binding.destroy(),
+            Self::Button(binding) => binding.destroy(),
+        }
+    }
+}
+
 struct Seat {
     proxy: RiverSeatV1,
     layers: Option<RiverLayerShellSeatV1>,
@@ -226,7 +255,7 @@ struct Seat {
     chosen: bool,
     keys: Option<RiverXkbBindingsSeatV1>,
     /// Each with whether it is enabled.
-    bindings: BTreeMap<Key, (RiverXkbBindingV1, bool)>,
+    bindings: BTreeMap<Key, (Binding, bool)>,
     /// The next key goes to zbspwm, even if it is not a hotkey.
     eats_next: bool,
     pointer: Pointer,
@@ -709,12 +738,18 @@ impl River {
                 seat.bindings.entry(key).or_insert_with(|| {
                     let modifiers = Modifiers::from_bits_retain(key.modifiers);
                     let queue = &self.queue;
+                    if let Some(button) = key.button() {
+                        let binding = seat
+                            .proxy
+                            .get_pointer_binding(button, modifiers, queue, key);
+                        return (Binding::Button(binding), false);
+                    }
                     let binding =
                         bindings.get_xkb_binding(&seat.proxy, key.keysym, modifiers, queue, key);
                     // As in sxhkd, a hotkey does not depend on the keyboard
                     // layout that is active.
                     binding.set_layout_override(0);
-                    (binding, false)
+                    (Binding::Key(binding), false)
                 });
             }
             for (key, (binding, enabled)) in &mut seat.bindings {
@@ -759,9 +794,15 @@ impl River {
                     })
                     .collect();
             }
-            for ((button, enabled), action) in pointer.buttons.iter_mut().zip(actions) {
+            let hotkeys = || seat.bindings.iter().filter(|(_, (_, enabled))| *enabled);
+            for (at, (button, enabled)) in pointer.buttons.iter_mut().enumerate() {
+                // Only one of the two can have the button, and somebody asked for
+                // the hotkey, while the action may be the default.
+                let is_hotkey = hotkeys().any(|(key, _)| {
+                    key.modifiers == modifiers && key.button() == Some(BUTTONS[at])
+                });
                 // River leaves them active on the lock screen too.
-                let want = !self.locked && action != PointerAction::None;
+                let want = !self.locked && actions[at] != PointerAction::None && !is_hotkey;
                 if want && !*enabled {
                     button.enable();
                 } else if !want && *enabled {
@@ -1344,6 +1385,24 @@ impl Dispatch<RiverPointerBindingV1, (RiverSeatV1, usize)> for River {
         {
             seat.pointer.pressed = Some(*button);
         }
+    }
+}
+
+impl Dispatch<RiverPointerBindingV1, Key> for River {
+    fn event(
+        river: &mut Self,
+        _: &RiverPointerBindingV1,
+        event: river_pointer_binding_v1::Event,
+        key: &Key,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        use river_pointer_binding_v1::Event;
+        // Buttons do not repeat.
+        match event {
+            Event::Pressed => river.key(*key, false),
+            Event::Released => river.key(*key, true),
+        };
     }
 }
 
