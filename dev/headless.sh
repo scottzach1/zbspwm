@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs zbspwm in a private river without a screen and checks it from outside.
-# Needs river, foot, wtype, grim, jq and bspc. Usage: dev/headless.sh [screenshot.png]
+# Needs river, foot, wtype, wlr-randr, grim, jq and bspc. Usage: dev/headless.sh [screenshot.png]
 # Set ZBSPWM_BUILT to use the programs in target/debug as they are.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -200,11 +200,18 @@ stopped=$(wc -c <"$dir/held")
 ((stopped > held + 1)) || fail "a held hotkey did not repeat again"
 wait "$typing"
 [[ $(wc -c <"$dir/held") == "$stopped" ]] || fail "another key did not stop a held hotkey"
-# A restart in a chain must not leave the next key to the old zbspwm.
+# A restart in a chain must not leave the next key to the old zbspwm. Without a
+# monitor, the windows are still found.
+classes() { [[ $(tree | jq -c '[.. | .className? // empty]') == "$before" ]]; }
+before=$(tree | jq -c '[.. | .className? // empty]')
 press -M logo -k z -m logo
 old=$(socket_id)
+wlr-randr --output HEADLESS-1 --off
 bspc wm -r
 eventually "zbspwm did not restart in a chain" replaced
+eventually "the windows were not found without a monitor" classes
+wlr-randr --output HEADLESS-1 --on
+eventually "the windows did not come back with the monitor" in_place 6
 keyboard whole
 
 # Desktops. The windows of the others are not on screen, and stay as they are.

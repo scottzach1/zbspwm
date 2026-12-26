@@ -1,6 +1,6 @@
 //! Cases that cannot be recorded from bspwm.
 
-use zbspwm_core::{Color, Command, Effect, Mode, NodeId, Rect, State, Window, Wishes};
+use zbspwm_core::{Color, Command, Effect, MAX_SAVED, Mode, NodeId, Rect, State, Window, Wishes};
 
 fn state(windows: usize) -> (State, Vec<NodeId>) {
     let mut state = State::default();
@@ -1062,9 +1062,9 @@ fn the_largest_state_can_be_saved() {
         &format!("monitor -d{}", format!(" {name}").repeat(1000)),
     )
     .unwrap();
-    // The windows of a full tree need less than 4 MiB. The daemon reads 16 MiB.
     let saved = state.to_json().unwrap();
-    assert!((1 << 20..8 << 20).contains(&saved.len()), "{}", saved.len());
+    // The windows of a full tree need less than 4 MiB more.
+    assert!(saved.len() + (4 << 20) < MAX_SAVED, "{}", saved.len());
     assert!(State::from_json(&saved).is_some());
 }
 

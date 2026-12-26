@@ -378,12 +378,12 @@ impl River {
             }
             !window.closed
         });
+        if std::mem::take(&mut self.restored) {
+            self.match_windows();
+        }
         // The split direction depends on the area, so wait until there is one.
         if self.outputs.is_empty() {
             return;
-        }
-        if std::mem::take(&mut self.restored) {
-            self.match_windows();
         }
         let state = &mut self.state;
         for window in self.windows.iter_mut().filter(|w| w.node.is_none()) {

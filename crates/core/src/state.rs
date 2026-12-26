@@ -98,6 +98,10 @@ pub struct Placement {
     pub color: Color,
 }
 
+/// The most bytes of JSON to load. More than a state within the other limits needs,
+/// so that whatever is saved can be loaded.
+pub const MAX_SAVED: usize = 16 << 20;
+
 /// An older zbspwm may have saved it, so what is missing gets its default.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]

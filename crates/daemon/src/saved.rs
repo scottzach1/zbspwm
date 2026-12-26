@@ -5,10 +5,10 @@ use std::io::{self, Write};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
-use zbspwm_core::State;
+use zbspwm_core::{MAX_SAVED, State};
 
-/// More than the limits of a state allow, so that whatever is saved can be loaded.
-const MAX_SIZE: u64 = 16 << 20;
+/// With room for the first line.
+const MAX_SIZE: u64 = MAX_SAVED as u64 + 1024;
 
 pub struct Saved {
     path: PathBuf,
