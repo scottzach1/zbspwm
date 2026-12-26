@@ -298,6 +298,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "zbspwm-client"
+version = "0.1.0"
+dependencies = [
+ "rustix",
+]
+
+[[package]]
 name = "zbspwm-core"
 version = "0.1.0"
 dependencies = [

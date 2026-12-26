@@ -27,6 +27,11 @@ against recordings of the real one. What "works" but not quite the same way is i
 | `pointed` | 🚫 | River doesn't always say where the pointer is |
 | `urgent` | 🚫 | Accepted, but river doesn't say when a window wants attention, so nothing ever is |
 
+## `bspc` itself
+
+zbspwm has its own, which does the same. The one from `bspwm` works too. Without
+`$BSPWM_SOCKET`, only zbspwm's finds the session.
+
 ## `bspc node`
 
 | Command | | Notes |

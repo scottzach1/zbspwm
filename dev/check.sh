@@ -29,7 +29,7 @@ scripts() { shellcheck dev/*.sh dev/hooks/*; }
 workflows() { actionlint && zizmor --offline --quiet .github; }
 # GitHub runs this in a container instead, see dev/headless.Dockerfile.
 session() {
-	if type river foot wtype wlr-randr grim jq bspc &>/dev/null; then dev/headless.sh; else echo skip; fi
+	if type river foot wtype wlr-randr grim jq &>/dev/null; then dev/headless.sh; else echo skip; fi
 }
 leaks() { gitleaks git --no-banner --redact --verbose .; }
 # Asks the provider whether a suspected secret works, so it sends nothing

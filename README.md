@@ -7,11 +7,12 @@ separate program. River draws and handles input, and zbspwm decides where
 windows go. If zbspwm crashes, your applications survive, and starting it again
 picks the layout back up.
 
-It speaks bspwm's socket protocol, so you control it with the ordinary `bspc`,
-and it reads your existing `sxhkdrc` itself so `sxhkd` doesn't run. Behaviour is
-checked against the real `bspwm` and `sxhkd`: tests replay random sessions
-recorded from `bspwm` under Xvfb (and random configs and key sequences from
-`sxhkd`), and the results have to match. Much of the code was written by AI.
+It speaks bspwm's socket protocol, so you control it with `bspc` (its own, or
+the one from `bspwm`), and it reads your existing `sxhkdrc` itself so `sxhkd`
+doesn't run. Behaviour is checked against the real `bspwm` and `sxhkd`: tests
+replay random sessions recorded from `bspwm` under Xvfb (and random configs and
+key sequences from `sxhkd`), and the results have to match. Much of the code was
+written by AI.
 
 ## Status
 
@@ -48,6 +49,18 @@ Once running, zbspwm runs `~/.config/zbspwm/bspwmrc`, if there is one and it's
 executable. It works like bspwm's, and so does `-c FILE`. Your existing
 `~/.config/bspwm/bspwmrc` is left alone, since it probably starts X11 programs.
 Copy the `bspc` lines you want to keep.
+
+## Installing it
+
+There are two programs, `zbspwm` and `bspc`. You don't need `bspwm` or `sxhkd`.
+
+```sh
+cargo build --release
+install -t ~/.local/bin target/release/zbspwm target/release/bspc
+```
+
+Have river start it, for example from `~/.config/river/init`, and make sure that
+`~/.local/bin` is in the `PATH` there.
 
 ## Licence
 

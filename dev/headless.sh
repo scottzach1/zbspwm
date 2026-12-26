@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 # Runs zbspwm in a private river without a screen and checks it from outside.
-# Needs river, foot, wtype, wlr-randr, grim, jq and bspc. Usage: dev/headless.sh [PART [screenshot.png]]
+# Needs river, foot, wtype, wlr-randr, grim and jq. Usage: dev/headless.sh [PART [screenshot.png]]
 # Each part has its own river. Without one, they all run at the same time.
 # Set ZBSPWM_BUILT to use the programs in target/debug as they are.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 [[ -n ${ZBSPWM_BUILT:-} ]] || cargo build --quiet --locked --bins --examples
 zbspwm=$PWD/target/debug/zbspwm
+# With the bspc from here, not one that is installed.
+export PATH=$PWD/target/debug:$PATH
 if (($# == 0)); then
 	parts=(keys windows restarts monitors)
 	pids=()

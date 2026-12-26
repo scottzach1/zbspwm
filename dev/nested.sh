@@ -25,7 +25,7 @@ unset BSPWM_SOCKET
 # super and two others.
 ZBSPWM_HOTKEYS=$(mktemp)
 trap 'rm "$ZBSPWM_HOTKEYS"' EXIT
-export ZBSPWM_HOTKEYS ZBSPWM=$PWD/target/debug/zbspwm
+export ZBSPWM_HOTKEYS ZBSPWM=$PWD/target/debug/zbspwm PATH=$PWD/target/debug:$PATH
 sed '/^[^#[:space:]]/ {
 	/super + ctrl + \(alt\|shift\)/b
 	s/super + alt/ctrl + alt/g
