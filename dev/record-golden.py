@@ -170,6 +170,29 @@ def rule(rng):
     return ["rule", "-a", ":".join(names), *pick([[], ["-o"]]), *effects]
 
 
+def setting(rng):
+    """Random arguments for `bspc config`, with a value unless that depends on the old one."""
+    pick = rng.choice
+    border = str(pick([0, 2, 9]))
+    side = pick(["top", "right", "bottom", "left"])
+    where = pick([[], ["-m", monitor_selector(rng, [])], ["-d", desktop_selector(rng)]])
+    return pick([
+        lambda: ["automatic_scheme", pick(["longest_side", "alternate", "spiral"])],
+        lambda: ["automatic_scheme", pick(["alternate", "spiral"])],
+        lambda: ["initial_polarity", pick(["first_child", "second_child"])],
+        lambda: ["removal_adjustment", pick(["true", "false"])],
+        lambda: ["directional_focus_tightness", pick(["high", "low"])],
+        lambda: ["borderless_singleton", pick(["true", "false"])],
+        lambda: ["center_pseudo_tiled", pick(["true", "false"])],
+        lambda: ["single_monocle"],
+        lambda: [*where, side + "_padding", str(pick([-5, 0, 0, 17, 60]))],
+        lambda: [side + "_monocle_padding", str(pick([-5, 0, 0, 17, 60]))],
+        lambda: [*where, "border_width", border],
+        lambda: ["-n", selector(rng), "border_width", border],
+        lambda: ["status_prefix", pick(["W", "", "X:"])],
+    ])()
+
+
 class Session:
     def __init__(self, work):
         self.work = work
@@ -305,7 +328,7 @@ class Session:
         count = len(self.windows)
         op = rng.choices(
             ["open", "close", "find", "node", "wm", "config", "desktop", "list", "rule"],
-            [20, 9, 25, 60, 6, 8, 25, 10, 8])[0]
+            [20, 9, 25, 60, 6, 14, 25, 10, 8])[0]
         if not steps_before:
             return self.finish({"op": "desktop", "arg": ["monitor", "-d", "a", "b", "c", "d"]})
         if count == 0 and op in ["close", "node"]:
@@ -366,6 +389,11 @@ class Session:
                 if "-t" in args and re.search("-z|west|east|north|south", " ".join(args[args.index("-t"):])):
                     # bspwm still measures with the old size of the window.
                     args = args[:args.index("-t") + 2]
+                flag = next((i for i, arg in enumerate(args) if arg.startswith("sticky")), None)
+                if flag:
+                    # A window that was elsewhere comes to the desktop on screen,
+                    # but the rest of the command still looks for it there.
+                    args = args[:flag + 1]
                 # Windows have a ratio in bspwm too, although nothing uses it.
                 # zbspwm has none, so only record what happens to splits.
                 if "-r" in args:
@@ -388,6 +416,15 @@ class Session:
                 args = ["config", "-m", monitor_selector(rng, []), "window_gap", str(rng.choice([0, 4]))]
             elif rng.random() < 0.3:
                 args = ["config", "-d", desktop_selector(rng), "window_gap", str(rng.choice([0, 3, 25]))]
+            elif rng.random() < 0.7:
+                args = ["config", *setting(rng)]
+                if args[1] == "single_monocle":
+                    # bspc fails when asked to set a value that is already set.
+                    old = self.bspc("config", args[1])[1].strip()
+                    args.append("false" if old == "true" else "true")
+                if args[1] == "-n" and not self.bspc("query", "-N", "-n", args[2])[1]:
+                    # bspwm can take a path that leads nowhere for the whole desktop.
+                    args = ["config", "status_prefix", "Y"]
             else:
                 args = ["config", *rng.choice([
                     ("split_ratio", str(round(rng.uniform(0.02, 0.98), 3))),

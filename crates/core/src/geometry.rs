@@ -58,9 +58,13 @@ impl Rect {
     }
 
     /// Whether `other` lies towards `dir` and shares some of the facing edge.
-    /// This is bspwm's default, `directional_focus_tightness high`.
-    pub fn has_on_side(self, other: Rect, dir: Direction) -> bool {
+    /// Loosely, it does not have to reach further than this one there.
+    pub fn has_on_side(self, other: Rect, dir: Direction, loosely: bool) -> bool {
         let beyond = match dir {
+            Direction::North if loosely => other.y <= self.max_y(),
+            Direction::West if loosely => other.x <= self.max_x(),
+            Direction::South if loosely => other.max_y() >= self.y,
+            Direction::East if loosely => other.max_x() >= self.x,
             Direction::North => other.y < self.y,
             Direction::West => other.x < self.x,
             Direction::South => other.max_y() > self.max_y(),

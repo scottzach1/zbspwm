@@ -9,7 +9,8 @@ use crate::command::is_desktop_name;
 use crate::desktop::{Home, MAX_DESKTOPS, parse_id};
 use crate::history::Place;
 use crate::selector::modifiers;
-use crate::{DesktopId, Direction, NodeId, Rect, State};
+use crate::state::is_border;
+use crate::{Config, DesktopId, Direction, NodeId, Padding, Rect, State};
 
 #[derive(
     Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
@@ -32,6 +33,12 @@ pub struct Monitor {
     pub screen: String,
     pub shown: DesktopId,
     pub window_gap: i32,
+    /// Of new desktops, if it is not the one of the settings.
+    #[serde(default)]
+    pub border_width: Option<i32>,
+    /// Besides the room for bars.
+    #[serde(default)]
+    pub padding: Padding,
     /// Not saved, like the next one. The compositor tells them again.
     #[serde(skip)]
     pub area: Rect,
@@ -42,13 +49,15 @@ pub struct Monitor {
 
 impl Monitor {
     /// One that waits for its screen.
-    pub(crate) fn new(id: MonitorId, shown: DesktopId, window_gap: i32) -> Self {
+    pub(crate) fn new(id: MonitorId, shown: DesktopId, config: &Config) -> Self {
         Self {
             id,
             name: UNNAMED.into(),
             screen: String::new(),
             shown,
-            window_gap,
+            window_gap: config.window_gap,
+            border_width: None,
+            padding: config.padding,
             area: Rect::default(),
             free_area: Rect::default(),
         }
@@ -278,8 +287,9 @@ impl State {
             Base::Direction(dir) => {
                 let origin = self.monitor(from).area;
                 let others = self.monitors.iter().filter(|monitor| monitor.id != from);
+                let loosely = self.config.directional_focus_is_loose;
                 others
-                    .filter(|m| origin.has_on_side(m.area, *dir) && fits(&m.id))
+                    .filter(|m| origin.has_on_side(m.area, *dir, loosely) && fits(&m.id))
                     .min_by_key(|m| origin.boundary_distance(m.area, *dir))
                     .map(|m| m.id)
             }
@@ -461,7 +471,7 @@ impl State {
             area: screen.area,
             free_area: screen.free_area,
             // It shows none yet.
-            ..Monitor::new(id, DesktopId::default(), self.config.window_gap)
+            ..Monitor::new(id, DesktopId::default(), &self.config)
         });
         for (desktop, _) in guests {
             let from = self.desktop(desktop).monitor;
@@ -541,6 +551,8 @@ impl State {
                 && is_desktop_name(&monitor.name)
                 && monitor.screen.len() <= 255
                 && i16::try_from(monitor.window_gap).is_ok()
+                && monitor.border_width.is_none_or(is_border)
+                && monitor.padding.is_valid()
                 && desktops(monitor.id).any(|desktop| desktop.id == monitor.shown)
         };
         let ids = || self.monitors.iter().map(|monitor| monitor.id);

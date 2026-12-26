@@ -1238,13 +1238,17 @@ impl Dispatch<RiverSeatV1, ()> for River {
             }
             // A click, or the same by touch or pen.
             Event::WindowInteraction { window } => {
-                seat.chosen = true;
                 // Windows cannot be reached on the lock screen. The first
                 // sequence may still report a click from before a lock.
                 if !river.lock_reported && river.status == Status::Running {
                     river.locked = false;
                 }
-                if let Some(node) = river.window_mut(&window).and_then(|w| w.node) {
+                let mut windows = river.windows.iter();
+                let node = windows.find(|w| w.proxy == window).and_then(|w| w.node);
+                let can_focus = river.state.config().click_to_focus;
+                // A bar or launcher may have the keyboard instead of the focused window.
+                seat.chosen |= can_focus || node.is_some() && node == river.state.focused();
+                if let Some(node) = node.filter(|_| can_focus) {
                     river.state.focus(node);
                 }
             }

@@ -5,7 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Direction, Flag, Rect};
+use crate::state::is_border;
+use crate::{Direction, Flag, Rect, Scheme};
 
 /// The smallest cell bspwm gives a window.
 const MIN_CELL: i32 = 32;
@@ -70,6 +71,8 @@ pub struct Shape {
     /// Whether it stays in the center when its size changes. It does until
     /// somebody moves or resizes it.
     pub is_centered: bool,
+    /// The width of its border, if it is not the one of the settings.
+    pub border: Option<i32>,
 }
 
 impl Shape {
@@ -179,6 +182,15 @@ struct Needs {
     vacant: BTreeSet<NodeId>,
     /// The height of the strip above tabs.
     strip: i32,
+}
+
+/// How to insert a node.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Insertion {
+    pub scheme: Scheme,
+    /// Whether the new one comes before the one that is there.
+    pub first: bool,
+    pub ratio: f64,
 }
 
 /// Cuts a rectangle in two, `fence` pixels from its start.
@@ -335,7 +347,12 @@ impl Tree {
             return;
         };
         let presel = self.node_mut(at).presel.take();
-        self.attach(desktop, new, Some(at), 0.5);
+        let how = Insertion {
+            scheme: Scheme::default(),
+            first: false,
+            ratio: 0.5,
+        };
+        self.attach(desktop, new, Some(at), how);
         if let Some(split) = self.node(new).parent {
             self.set_tabbed(split, true);
             self.node_mut(split).presel = presel;
@@ -496,7 +513,8 @@ impl Tree {
                 return false;
             };
             let presel_is_valid = node.presel.is_none_or(|p| p.ratio > 0.0 && p.ratio < 1.0);
-            let floating_is_valid = node.shape.floating.is_none_or(Rect::is_valid_window);
+            let floating_is_valid = node.shape.floating.is_none_or(Rect::is_valid_window)
+                && node.shape.border.is_none_or(is_border);
             let is_leaf = matches!(node.kind, Kind::Leaf(_));
             if (is_leaf || is_tab) && node.flags.tabbed || is_tab && node.presel.is_some() {
                 return false;
@@ -570,14 +588,13 @@ impl Tree {
     }
 
     /// Links `new`, which is not in a tree, next to `at`, or to the root of the
-    /// desktop without one. Follows the preselection of `at`, or else splits its longest side and
-    /// puts `new` second.
+    /// desktop without one. Follows the preselection of `at`, or else the scheme.
     pub(crate) fn attach(
         &mut self,
         desktop: DesktopId,
         new: NodeId,
         at: Option<NodeId>,
-        ratio: f64,
+        how: Insertion,
     ) {
         let Some(at) = at.or(self.root(desktop)) else {
             self.roots.insert(desktop, new);
@@ -590,7 +607,27 @@ impl Tree {
             ..
         } = *self.node(at);
         let (axis, ratio, new_first) = match presel {
-            None => (longest_side(rect), ratio, false),
+            None => {
+                let is_tiled = |id: &NodeId| {
+                    let node = self.node(*id);
+                    let is_tiled = node.shape.is_tiled() && !node.flags.hidden;
+                    is_tiled && self.children(*id).is_none()
+                };
+                let is_leaf = self.children(at).is_none();
+                let mut tiled = self.on_desktop(desktop).into_iter().filter(is_tiled);
+                let is_only = tiled.next().is_some() && tiled.next().is_none();
+                let is_only = is_leaf && self.node(at).shape.is_tiled() && is_only;
+                match (how.scheme, parent) {
+                    (Scheme::Spiral, Some(parent)) if !is_only => {
+                        self.attach_in_spiral(new, at, parent);
+                        return;
+                    }
+                    (Scheme::Alternate, Some(parent)) if !is_only => {
+                        (self.other_axis(at, parent), how.ratio, how.first)
+                    }
+                    _ => (longest_side(rect), how.ratio, how.first),
+                }
+            }
             Some(Presel { dir, ratio }) => match dir {
                 Direction::West => (Axis::Vertical, ratio, true),
                 Direction::East => (Axis::Vertical, ratio, false),
@@ -617,10 +654,58 @@ impl Tree {
         }
     }
 
+    /// The other direction than that of the closest split above a node that really
+    /// divides its place. As in bspwm, the node itself does not have to need room.
+    fn other_axis(&self, id: NodeId, parent: NodeId) -> Axis {
+        let divides = |split: &NodeId| {
+            let children = self.children(*split);
+            let has_room = |child| child == id || !self.is_vacant(child);
+            children.is_some_and(|(a, b)| has_room(a) && has_room(b))
+        };
+        let split = self.ancestors(id).find(divides);
+        match self.axis(split.unwrap_or(parent)) {
+            Some(Axis::Horizontal) => Axis::Vertical,
+            _ => Axis::Horizontal,
+        }
+    }
+
+    /// Puts `new` in the place of `at`, whose parent moves to the other side of a new
+    /// split like that one, and turns.
+    fn attach_in_spiral(&mut self, new: NodeId, at: NodeId, parent: NodeId) {
+        let above = self.node(parent).parent;
+        let Kind::Split {
+            axis, ratio, first, ..
+        } = self.node(parent).kind
+        else {
+            return;
+        };
+        let is_first = first == at;
+        let (first, second) = if is_first {
+            (new, parent)
+        } else {
+            (parent, new)
+        };
+        let split = self.add(
+            above,
+            Kind::Split {
+                axis,
+                ratio,
+                first,
+                second,
+            },
+        );
+        self.relink(above, parent, split);
+        self.node_mut(parent).parent = Some(split);
+        self.node_mut(new).parent = Some(split);
+        if !self.is_vacant(new) {
+            self.rotate(parent, if is_first { 1 } else { 3 });
+        }
+    }
+
     /// Takes a node and everything below it out of the tree, but keeps it for
-    /// `attach`. Its brother takes over the parent's place. Returns the parent,
-    /// which is gone.
-    pub(crate) fn detach(&mut self, id: NodeId) -> Option<NodeId> {
+    /// `attach`. Its brother takes over the parent's place, and adjusts to that as the
+    /// scheme says, if there is one. Returns the parent, which is gone.
+    pub(crate) fn detach(&mut self, id: NodeId, scheme: Option<Scheme>) -> Option<NodeId> {
         let brother = self.brother(id);
         let is_vacant = self.is_vacant(id);
         let parent = self.nodes.get_mut(&id)?.parent.take();
@@ -630,8 +715,18 @@ impl Tree {
         };
         let old = self.nodes.remove(&parent)?;
         self.relink(old.parent, parent, brother);
-        if !is_vacant && let Kind::Split { axis, .. } = &mut self.node_mut(brother).kind {
-            *axis = longest_side(old.rect);
+        let was_first = matches!(old.kind, Kind::Split { first, .. } if first == id);
+        match (scheme.filter(|_| !is_vacant), old.parent) {
+            (None, _) => {}
+            (Some(Scheme::Spiral), _) => self.rotate(brother, if was_first { 3 } else { 1 }),
+            (Some(Scheme::Alternate), Some(above)) => {
+                let axis = match self.axis(above) {
+                    Some(Axis::Horizontal) => Axis::Vertical,
+                    _ => Axis::Horizontal,
+                };
+                self.set_axis(brother, Some(axis));
+            }
+            _ => self.set_axis(brother, Some(longest_side(old.rect))),
         }
         // The other tabs stay together, and the place keeps its preselection.
         if old.flags.tabbed {

@@ -68,14 +68,14 @@ impl Modifier {
     }
 }
 
-fn find<T: Copy>(names: &[(&str, T)], text: &str) -> Option<T> {
+pub(crate) fn find<T: Copy>(names: &[(&str, T)], text: &str) -> Option<T> {
     names
         .iter()
         .find(|(name, _)| *name == text)
         .map(|&(_, value)| value)
 }
 
-fn name<T: PartialEq>(names: &[(&'static str, T)], value: T) -> &'static str {
+pub(crate) fn name<T: PartialEq>(names: &[(&'static str, T)], value: T) -> &'static str {
     names
         .iter()
         .find(|(_, other)| *other == value)

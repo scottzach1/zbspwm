@@ -345,9 +345,11 @@ impl State {
             self.set_presel(node, effects.split_dir, effects.split_ratio);
         }
         let desktop = place.desktop;
+        let border = self.desktop(desktop).border_width;
         let id = self.tree.add_leaf(window);
         if let Some(node) = self.tree.get_mut(id) {
             node.shape.mode = effects.mode.unwrap_or_default();
+            node.shape.border = border;
             if wishes.floating && node.shape.mode == Mode::Fullscreen {
                 node.shape.last = Mode::Floating;
             }

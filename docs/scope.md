@@ -189,11 +189,16 @@ week, without missing anything.
   steps or aspect ratio that X11 programs can ask for, which river does not tell.
 - A click on the colour of a preselection reaches the window below it. In bspwm the
   colour is a window of its own, which only takes the focus to that node.
-- Any button on a window focuses it, as with bspwm's `click_to_focus any`, and the
-  window sees the click. That setting, `swallow_first_click`,
-  `pointer_motion_interval` and `pointer_follows_focus` do not exist.
-- Bars reserve space by themselves, which shows as the `padding` of the monitor.
-  `top_padding` and the other three do not exist.
+- `click_to_focus` is `any` or `none`. `button1` and the like mean `any`, as river
+  does not tell which button it was.
+  The window always sees the click: `swallow_first_click` does not exist, and
+  neither do `pointer_motion_interval` and `pointer_follows_focus`.
+- Bars reserve space by themselves. `top_padding` and the like are added to that,
+  and `padding` in `query -T` has both for the monitor.
+- `bspc config -n` changes the borders of windows that exist. If it finds no
+  window, it fails, where bspwm can take a path for the whole desktop.
+- After `node -g sticky` has brought a window from another desktop, the rest of
+  the command follows it. bspwm still looks for it where it was.
 - A bar that shares the keyboard loses it to the focused window when zbspwm
   restarts, because river does not tell the new one about it.
 - `bspc subscribe` ends when zbspwm restarts, so a bar has to run it again.

@@ -10,7 +10,7 @@ use crate::event::Topics;
 use crate::monitor::{MonitorFilter, MonitorSelector};
 use crate::rule::{self, Pattern, RuleAction};
 use crate::selector::{Filter, Selector};
-use crate::{Axis, Color, Direction, Mode, Modifier, NodeId, PointerAction};
+use crate::{Axis, Color, Direction, Mode, Modifier, NodeId, PointerAction, Scheme, Side};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
@@ -54,12 +54,13 @@ pub enum Command {
     Quit,
 }
 
-/// What a setting is for. Only the gap can be different somewhere.
+/// What a setting is for. Only a few can be different somewhere.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Scope {
     Everything,
     Monitor(MonitorSelector),
     Desktop(DesktopSelector),
+    Node(Selector),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -179,7 +180,7 @@ pub enum Flag {
     Tabbed,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum ConfigKey {
     BorderWidth(i32),
     WindowGap(i32),
@@ -191,6 +192,19 @@ pub enum ConfigKey {
     GaplessMonocle(bool),
     LoneWindowMaxWidth(i32),
     TabHeight(i32),
+    BorderlessSingleton(bool),
+    SingleMonocle(bool),
+    CenterPseudoTiled(bool),
+    AutomaticScheme(Scheme),
+    /// Whether a new window comes first.
+    InitialPolarity(bool),
+    RemovalAdjustment(bool),
+    /// Whether it is loose.
+    DirectionalFocusTightness(bool),
+    ClickToFocus(bool),
+    StatusPrefix(String),
+    Padding(Side, i32),
+    MonoclePadding(Side, i32),
     PreselFeedback(bool),
     PreselFeedbackColor(Color),
     FocusFollowsPointer(bool),
@@ -211,11 +225,62 @@ pub enum ConfigName {
     GaplessMonocle,
     LoneWindowMaxWidth,
     TabHeight,
+    BorderlessSingleton,
+    SingleMonocle,
+    CenterPseudoTiled,
+    AutomaticScheme,
+    InitialPolarity,
+    RemovalAdjustment,
+    DirectionalFocusTightness,
+    ClickToFocus,
+    StatusPrefix,
+    Padding(Side),
+    MonoclePadding(Side),
     PreselFeedback,
     PreselFeedbackColor,
     FocusFollowsPointer,
     PointerModifier,
     PointerAction(usize),
+}
+
+impl ConfigName {
+    fn parse(word: &str) -> Option<Self> {
+        Some(match word {
+            "border_width" => Self::BorderWidth,
+            "window_gap" => Self::WindowGap,
+            "split_ratio" => Self::SplitRatio,
+            "normal_border_color" => Self::NormalBorderColor,
+            "focused_border_color" => Self::FocusedBorderColor,
+            "active_border_color" => Self::ActiveBorderColor,
+            "borderless_monocle" => Self::BorderlessMonocle,
+            "gapless_monocle" => Self::GaplessMonocle,
+            "lone_window_max_width" => Self::LoneWindowMaxWidth,
+            "tab_height" => Self::TabHeight,
+            "borderless_singleton" => Self::BorderlessSingleton,
+            "single_monocle" => Self::SingleMonocle,
+            "center_pseudo_tiled" => Self::CenterPseudoTiled,
+            "automatic_scheme" => Self::AutomaticScheme,
+            "initial_polarity" => Self::InitialPolarity,
+            "removal_adjustment" => Self::RemovalAdjustment,
+            "directional_focus_tightness" => Self::DirectionalFocusTightness,
+            "click_to_focus" => Self::ClickToFocus,
+            "status_prefix" => Self::StatusPrefix,
+            "presel_feedback" => Self::PreselFeedback,
+            "presel_feedback_color" => Self::PreselFeedbackColor,
+            "focus_follows_pointer" => Self::FocusFollowsPointer,
+            "pointer_modifier" => Self::PointerModifier,
+            "pointer_action1" => Self::PointerAction(0),
+            "pointer_action2" => Self::PointerAction(1),
+            "pointer_action3" => Self::PointerAction(2),
+            word => {
+                let side = word.strip_suffix("_padding")?;
+                match side.strip_suffix("_monocle") {
+                    Some(side) => Self::MonoclePadding(Side::parse(side)?),
+                    None => Self::Padding(Side::parse(side)?),
+                }
+            }
+        })
+    }
 }
 
 /// Work the caller has to do, because it reaches outside the core.
@@ -293,6 +358,16 @@ pub(crate) fn mode(word: &str) -> Option<Mode> {
 /// A number between 0 and 1, without either.
 pub(crate) fn fraction(word: &str) -> Option<f64> {
     word.parse().ok().filter(|&f| f > 0.0 && f < 1.0)
+}
+
+/// Pixels, as many as bspwm allows.
+fn distance(word: &str) -> Option<i32> {
+    word.parse::<i16>().ok().map(i32::from)
+}
+
+/// Text for the start of a line for bars, which must not become several.
+pub(crate) fn is_prefix(word: &str) -> bool {
+    word.len() <= 255 && !word.contains(char::is_control)
 }
 
 fn handle(word: &str) -> Option<(Option<Direction>, Option<Direction>)> {
@@ -744,53 +819,47 @@ fn query(rest: &[&str]) -> Result<Command, String> {
     }
 }
 
+/// One of two words.
+fn choice(word: &str, no: &str, yes: &str) -> Option<bool> {
+    (word == yes || word == no).then_some(word == yes)
+}
+
 fn config(rest: &[&str]) -> Result<Command, String> {
-    let (scope, rest) = match rest {
-        [option @ ("-m" | "--monitor"), selector, rest @ ..]
-            if rest.first() == Some(&"window_gap") =>
-        {
-            let source = format!("config {option}");
-            (
-                Scope::Monitor(MonitorSelector::parse(&source, selector)?),
-                rest,
-            )
-        }
-        [option @ ("-d" | "--desktop"), selector, rest @ ..]
-            if rest.first() == Some(&"window_gap") =>
-        {
-            let source = format!("config {option}");
-            (
-                Scope::Desktop(DesktopSelector::parse(&source, selector)?),
-                rest,
-            )
-        }
-        rest => (Scope::Everything, rest),
+    let mut words = Words {
+        source: "config",
+        option: "",
+        rest,
     };
-    let (key, value) = match rest {
+    let mut scope = Scope::Everything;
+    // As in bspwm, the last one counts.
+    while let Some(option) = words.rest.first().filter(|word| word.starts_with('-')) {
+        words.option = option;
+        words.next();
+        scope = match *option {
+            "-m" | "--monitor" => Scope::Monitor(words.monitor()?),
+            "-d" | "--desktop" => Scope::Desktop(words.desktop()?),
+            "-n" | "--node" => Scope::Node(words.selector()?),
+            _ => return Err(format!("config: Unknown option: '{option}'.\n")),
+        };
+    }
+    let (key, value) = match words.rest {
         [key] => (*key, None),
         [key, value] => (*key, Some(*value)),
-        _ => return Err("config: Unsupported arguments.\n".into()),
+        _ => return Err("config: Expected a setting, and a value to change it.\n".into()),
     };
-    let name = match key {
-        "border_width" => ConfigName::BorderWidth,
-        "window_gap" => ConfigName::WindowGap,
-        "split_ratio" => ConfigName::SplitRatio,
-        "normal_border_color" => ConfigName::NormalBorderColor,
-        "focused_border_color" => ConfigName::FocusedBorderColor,
-        "active_border_color" => ConfigName::ActiveBorderColor,
-        "borderless_monocle" => ConfigName::BorderlessMonocle,
-        "gapless_monocle" => ConfigName::GaplessMonocle,
-        "lone_window_max_width" => ConfigName::LoneWindowMaxWidth,
-        "tab_height" => ConfigName::TabHeight,
-        "presel_feedback" => ConfigName::PreselFeedback,
-        "presel_feedback_color" => ConfigName::PreselFeedbackColor,
-        "focus_follows_pointer" => ConfigName::FocusFollowsPointer,
-        "pointer_modifier" => ConfigName::PointerModifier,
-        "pointer_action1" => ConfigName::PointerAction(0),
-        "pointer_action2" => ConfigName::PointerAction(1),
-        "pointer_action3" => ConfigName::PointerAction(2),
-        _ => return Err(format!("config: Unknown setting: '{key}'.\n")),
+    let error = || format!("config: Unknown setting: '{key}'.\n");
+    let name = ConfigName::parse(key).ok_or_else(error)?;
+    let fits = match scope {
+        Scope::Everything => true,
+        Scope::Monitor(_) | Scope::Desktop(_) => matches!(
+            name,
+            ConfigName::BorderWidth | ConfigName::WindowGap | ConfigName::Padding(_)
+        ),
+        Scope::Node(_) => name == ConfigName::BorderWidth,
     };
+    if !fits {
+        return Err(format!("config: {key}: This is the same everywhere.\n"));
+    }
     let Some(value) = value else {
         return Ok(Command::GetConfig(scope, name));
     };
@@ -799,9 +868,31 @@ fn config(rest: &[&str]) -> Result<Command, String> {
             let width = value.parse::<u16>().ok();
             width.map(|width| ConfigKey::BorderWidth(width.into()))
         }
-        ConfigName::WindowGap => {
-            let gap = value.parse::<i16>().ok();
-            gap.map(|gap| ConfigKey::WindowGap(gap.into()))
+        ConfigName::WindowGap => distance(value).map(ConfigKey::WindowGap),
+        ConfigName::Padding(side) => distance(value).map(|to| ConfigKey::Padding(side, to)),
+        ConfigName::MonoclePadding(side) => {
+            distance(value).map(|to| ConfigKey::MonoclePadding(side, to))
+        }
+        ConfigName::BorderlessSingleton => boolean(value).map(ConfigKey::BorderlessSingleton),
+        ConfigName::SingleMonocle => boolean(value).map(ConfigKey::SingleMonocle),
+        ConfigName::CenterPseudoTiled => boolean(value).map(ConfigKey::CenterPseudoTiled),
+        ConfigName::AutomaticScheme => Scheme::parse(value).map(ConfigKey::AutomaticScheme),
+        ConfigName::InitialPolarity => {
+            choice(value, "second_child", "first_child").map(ConfigKey::InitialPolarity)
+        }
+        ConfigName::RemovalAdjustment => boolean(value).map(ConfigKey::RemovalAdjustment),
+        ConfigName::DirectionalFocusTightness => {
+            choice(value, "high", "low").map(ConfigKey::DirectionalFocusTightness)
+        }
+        // River does not tell which button it was, so one of them means any.
+        ConfigName::ClickToFocus => match value {
+            "none" => Some(ConfigKey::ClickToFocus(false)),
+            "any" | "button1" | "button2" | "button3" => Some(ConfigKey::ClickToFocus(true)),
+            _ => None,
+        },
+        ConfigName::StatusPrefix => {
+            let is_valid = is_prefix(value);
+            is_valid.then(|| ConfigKey::StatusPrefix(value.into()))
         }
         ConfigName::SplitRatio => fraction(value).map(ConfigKey::SplitRatio),
         ConfigName::NormalBorderColor => Color::parse(value).map(ConfigKey::NormalBorderColor),

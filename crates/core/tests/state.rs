@@ -189,7 +189,12 @@ fn rejects_bad_commands() {
         "monitor -d",
         "query -N --names",
         "query -D -n .window",
-        "config -d focused border_width",
+        "config -d focused border_width x",
+        "config -d focused split_ratio 0.3",
+        "config -n focused window_gap",
+        "config -x focused window_gap",
+        "config middle_padding 3",
+        "config click_to_focus left",
         "config border_width -1",
         "config window_gap 40000",
         "config split_ratio 1",
@@ -702,9 +707,14 @@ fn rejects_desktops_that_do_not_fit() {
         ("\"name\":\"II\"", "\"name\":\"\""),
         ("\"name\":\"II\"", "\"name\":\"a\\nb\""),
         (
-            "\"window_gap\":6,\"monitor\"",
-            "\"window_gap\":99999,\"monitor\"",
+            "\"window_gap\":6,\"border_width\"",
+            "\"window_gap\":99999,\"border_width\"",
         ),
+        ("\"border_width\":1", "\"border_width\":70000"),
+        ("\"border_width\":null", "\"border_width\":-1"),
+        ("\"border\":null", "\"border\":70000"),
+        ("\"padding\":{\"top\":0", "\"padding\":{\"top\":40000"),
+        ("\"status_prefix\":\"W\"", "\"status_prefix\":\"a\\nb\""),
     ] {
         assert!(good.contains(from), "{from} not in {good}");
         assert!(State::from_json(&good.replace(from, to)).is_none(), "{to}");
@@ -716,10 +726,36 @@ fn loads_the_state_of_an_older_zbspwm() {
     let (state, ids) = state(2);
     let mut old: serde_json::Value = serde_json::from_str(&state.to_json().unwrap()).unwrap();
     old["history"].as_object_mut().unwrap().remove("needle");
-    old["config"].as_object_mut().unwrap().remove("window_gap");
+    let remove = |from: &mut serde_json::Value, names: &[&str]| {
+        for name in names {
+            assert!(
+                from.as_object_mut().unwrap().remove(*name).is_some(),
+                "{name}"
+            );
+        }
+    };
+    let new = [
+        "window_gap",
+        "padding",
+        "automatic_scheme",
+        "click_to_focus",
+        "status_prefix",
+    ];
+    remove(&mut old["config"], &new);
+    for (list, names) in [
+        ("monitors", &["border_width", "padding"][..]),
+        ("desktops", &["border_width", "padding", "user_layout"]),
+    ] {
+        old[list]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .for_each(|of| remove(of, names));
+    }
     for node in old["tree"]["nodes"].as_object_mut().unwrap().values_mut() {
         node.as_object_mut().unwrap().remove("flags").unwrap();
         node.as_object_mut().unwrap().remove("presel").unwrap();
+        remove(&mut node["shape"], &["border"]);
     }
     let loaded = State::from_json(&old.to_string()).unwrap();
     assert_eq!(loaded.to_json().unwrap(), state.to_json().unwrap());
@@ -2262,4 +2298,96 @@ fn a_state_from_an_older_version_is_fine() {
     let loaded = State::from_json(&old).unwrap();
     assert_eq!(loaded.tree().leaves(loaded.shown()), ids);
     assert_eq!(loaded.to_json().unwrap(), saved);
+}
+
+#[test]
+fn paddings_come_from_the_closest_place() {
+    let (mut state, ids) = state(1);
+    run(&mut state, "monitor -d I II").unwrap();
+    run(&mut state, "config border_width 0").unwrap();
+    run(&mut state, "config window_gap 0").unwrap();
+    let content = |state: &State| state.placement(ids[0]).content;
+    run(&mut state, "config top_padding 20").unwrap();
+    assert_eq!(content(&state), Rect::new(100, 70, 1000, 580));
+    // Both that of the monitor and that of the desktop count.
+    run(&mut state, "config -d II left_padding 7").unwrap();
+    run(&mut state, "config -d I left_padding 30").unwrap();
+    assert_eq!(content(&state), Rect::new(130, 70, 970, 580));
+    assert_eq!(run(&mut state, "config -d II left_padding").unwrap(), "7\n");
+    // This is only there in monocle.
+    run(&mut state, "config right_monocle_padding 100").unwrap();
+    assert_eq!(content(&state), Rect::new(130, 70, 970, 580));
+    run(&mut state, "desktop -l monocle").unwrap();
+    assert_eq!(content(&state), Rect::new(130, 70, 870, 580));
+    // Nothing is left, but nothing breaks either.
+    run(&mut state, "config bottom_padding 32767").unwrap();
+    assert!(content(&state).height >= 1);
+}
+
+#[test]
+fn borders_can_be_different_somewhere() {
+    let (mut state, ids) = state(2);
+    let border = |state: &State, id| state.placement(id).border;
+    run(&mut state, "config -n any.window.!focused border_width 9").unwrap();
+    assert_eq!([0, 1].map(|i| border(&state, ids[i])), [9, 1]);
+    // New windows take that of their desktop.
+    run(&mut state, "config -d focused border_width 4").unwrap();
+    let new = state.add_window(Window::default());
+    assert_eq!(border(&state, new), 4);
+    // Alone, a window needs none.
+    run(&mut state, "config borderless_singleton true").unwrap();
+    assert_eq!(border(&state, new), 4);
+    ids.iter().for_each(|&id| state.remove_window(id));
+    assert_eq!(border(&state, new), 0);
+}
+
+#[test]
+fn settings_have_the_words_of_bspwm() {
+    let (mut state, _) = state(0);
+    for (name, first, other) in [
+        ("automatic_scheme", "longest_side", "spiral"),
+        ("initial_polarity", "second_child", "first_child"),
+        ("directional_focus_tightness", "high", "low"),
+        ("removal_adjustment", "true", "false"),
+        ("click_to_focus", "any", "none"),
+        ("status_prefix", "W", "bar: "),
+        ("center_pseudo_tiled", "true", "false"),
+        ("single_monocle", "false", "true"),
+        ("borderless_singleton", "false", "true"),
+        ("left_monocle_padding", "0", "-3"),
+    ] {
+        assert_eq!(
+            run(&mut state, &format!("config {name}")).unwrap(),
+            format!("{first}\n")
+        );
+        let change = Command::parse(&["config", name, other]).unwrap();
+        state.apply(change).unwrap();
+        assert_eq!(
+            run(&mut state, &format!("config {name}")).unwrap(),
+            format!("{other}\n")
+        );
+    }
+    // One line for bars stays one line.
+    assert!(Command::parse(&["config", "status_prefix", "a\nb"]).is_err());
+    assert!(run(&mut state, "config -d focused split_ratio 0.3").is_err());
+    assert!(run(&mut state, "config -n focused window_gap 3").is_err());
+}
+
+#[test]
+fn one_window_can_mean_monocle() {
+    let (mut state, ids) = state(2);
+    let layout = |state: &mut State| run(state, "query -D -d .monocle").is_ok();
+    run(&mut state, "config single_monocle true").unwrap();
+    assert!(!layout(&mut state));
+    state.remove_window(ids[0]);
+    assert!(layout(&mut state));
+    // That is no reason to use the whole width.
+    run(&mut state, "config lone_window_max_width 400").unwrap();
+    assert_eq!(state.placement(ids[1]).content.width, 398);
+    run(&mut state, "config lone_window_max_width 0").unwrap();
+    // The user's own choice comes back.
+    state.add_window(Window::default());
+    assert!(!layout(&mut state));
+    run(&mut state, "desktop -l monocle").unwrap();
+    assert!(layout(&mut state));
 }

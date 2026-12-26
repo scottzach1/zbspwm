@@ -4,8 +4,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::history::Place;
+use crate::monitor::Monitor;
 use crate::selector::modifiers;
-use crate::{DesktopId, MonitorId, MonitorSelector, NodeId, State};
+use crate::{DesktopId, MonitorId, MonitorSelector, NodeId, Padding, State};
 
 /// Far more than anyone needs, and few enough for the saved state.
 pub(crate) const MAX_DESKTOPS: usize = 1000;
@@ -15,15 +16,45 @@ pub struct Desktop {
     pub id: DesktopId,
     pub name: String,
     pub window_gap: i32,
+    /// Of new windows, if it is not the one of the settings.
+    #[serde(default)]
+    pub border_width: Option<i32>,
+    /// Besides that of the monitor.
+    #[serde(default)]
+    pub padding: Padding,
     pub monitor: MonitorId,
     /// Where it returns to, if that is gone.
     #[serde(default)]
     pub home: Option<Home>,
     #[serde(default)]
     pub layout: Layout,
+    /// The one that the user chose, if `single_monocle` made it another one.
+    #[serde(default)]
+    pub user_layout: Option<Layout>,
     /// A window, or a split with everything below it. There is always one when
     /// the desktop has a window that is not hidden.
     pub focus: Option<NodeId>,
+}
+
+impl Desktop {
+    pub(crate) fn new(id: DesktopId, name: String, monitor: &Monitor) -> Self {
+        Self {
+            id,
+            name,
+            window_gap: monitor.window_gap,
+            border_width: monitor.border_width,
+            padding: Padding::default(),
+            monitor: monitor.id,
+            home: None,
+            layout: Layout::default(),
+            user_layout: None,
+            focus: None,
+        }
+    }
+
+    pub(crate) fn chosen_layout(&self) -> Layout {
+        self.user_layout.unwrap_or(self.layout)
+    }
 }
 
 /// The place of a desktop whose monitor is gone.
@@ -115,6 +146,8 @@ enum Property {
     /// On screen, on any monitor.
     Active,
     Layout(Layout),
+    /// The one that the user chose.
+    UserLayout(Layout),
     /// On the same monitor as the reference.
     Local,
     /// Holds for no desktop until there are urgent windows.
@@ -137,9 +170,10 @@ impl DesktopFilter {
                 "occupied" => Property::Occupied,
                 "focused" => Property::Focused,
                 "active" => Property::Active,
-                // Nothing but the user changes the layout.
-                "tiled" | "user_tiled" => Property::Layout(Layout::Tiled),
-                "monocle" | "user_monocle" => Property::Layout(Layout::Monocle),
+                "tiled" => Property::Layout(Layout::Tiled),
+                "monocle" => Property::Layout(Layout::Monocle),
+                "user_tiled" => Property::UserLayout(Layout::Tiled),
+                "user_monocle" => Property::UserLayout(Layout::Monocle),
                 "local" => Property::Local,
                 "urgent" => Property::Never,
                 _ => return None,
@@ -264,6 +298,7 @@ impl State {
                 Property::Focused => id == self.shown(),
                 Property::Active => self.is_active(id),
                 Property::Layout(layout) => self.desktop(id).layout == layout,
+                Property::UserLayout(layout) => self.desktop(id).chosen_layout() == layout,
                 Property::Local => self.desktop(id).monitor == self.desktop(from).monitor,
                 Property::Never => false,
             };
@@ -352,16 +387,10 @@ impl State {
     pub(crate) fn add_desktop(&mut self, monitor: MonitorId, name: String) -> DesktopId {
         self.last_desktop += 1;
         let id = DesktopId(self.last_desktop);
-        self.desktops.push(Desktop {
-            id,
-            name,
-            window_gap: self.monitor(monitor).window_gap,
-            monitor,
-            home: None,
-            layout: Layout::default(),
-            focus: None,
-        });
+        let desktop = Desktop::new(id, name, self.monitor(monitor));
+        self.desktops.push(desktop);
         self.sort_desktops();
+        self.choose_layouts();
         id
     }
 
@@ -610,7 +639,7 @@ impl State {
             }
             DesktopAction::Bubble { forward: false } => self.swap_desktops(at, at - 1, false),
             DesktopAction::SetLayout(layout) => {
-                let old = self.desktops[at].layout;
+                let old = self.desktops[at].chosen_layout();
                 let new = layout.unwrap_or(match old {
                     Layout::Tiled => Layout::Monocle,
                     Layout::Monocle => Layout::Tiled,
@@ -618,7 +647,8 @@ impl State {
                 if new == old {
                     return Err(String::new());
                 }
-                self.desktops[at].layout = new;
+                let desktop = &mut self.desktops[at];
+                (desktop.layout, desktop.user_layout) = (new, None);
                 self.arrange();
             }
             DesktopAction::Rename(name) => self.desktops[at].name = name,
@@ -715,9 +745,10 @@ impl State {
             "name": desktop.name,
             "id": desktop.id,
             "layout": desktop.layout,
-            "userLayout": desktop.layout,
+            "userLayout": desktop.chosen_layout(),
             "windowGap": desktop.window_gap,
-            "borderWidth": self.config.border_width,
+            "borderWidth": desktop.border_width.unwrap_or(self.config.border_width),
+            "padding": desktop.padding,
             "focusedNodeId": desktop.focus.map_or(0, |id| id.0),
             "root": root.map(|id| self.describe(id)),
         })

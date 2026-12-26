@@ -6,15 +6,16 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::command::is_desktop_name;
+use crate::command::{is_desktop_name, is_prefix};
 use crate::desktop::MAX_DESKTOPS;
 use crate::event::Watch;
 use crate::history::{History, Place};
 use crate::rule::{self, Pattern, Rule, Wishes};
+use crate::tree::Insertion;
 use crate::{
     Axis, Command, ConfigKey, ConfigName, Desktop, DesktopId, Direction, Effect, Flag, Kind,
-    Layout, Mode, Modifier, Monitor, MonitorId, NodeAction, NodeId, Outcome, PointerAction, Presel,
-    Query, Rect, Scope, Target, Tree, Window,
+    Layout, Mode, Modifier, Monitor, MonitorId, NodeAction, NodeId, Outcome, Padding,
+    PointerAction, Presel, Query, Rect, Scheme, Scope, Side, Target, Tree, Window,
 };
 
 #[derive(Default, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -55,6 +56,24 @@ pub struct Config {
     pub active_border_color: Color,
     pub borderless_monocle: bool,
     pub gapless_monocle: bool,
+    /// Around the only window of the only monitor.
+    pub borderless_singleton: bool,
+    /// Whether a desktop with one tiled window at most has the monocle layout.
+    pub single_monocle: bool,
+    pub center_pseudo_tiled: bool,
+    pub automatic_scheme: Scheme,
+    /// Whether a new window comes before the one that it splits.
+    pub new_comes_first: bool,
+    /// Whether what stays behind when a window goes adjusts to the scheme.
+    pub removal_adjustment: bool,
+    pub directional_focus_is_loose: bool,
+    pub click_to_focus: bool,
+    /// At the start of each line for bars.
+    pub status_prefix: String,
+    /// Of new monitors.
+    pub padding: Padding,
+    /// More of it in the monocle layout.
+    pub monocle_padding: Padding,
     /// Of the only tiled window on a desktop, with its borders. It is in the middle.
     /// Zero is no limit.
     pub lone_window_max_width: i32,
@@ -93,6 +112,17 @@ impl Default for Config {
             },
             borderless_monocle: false,
             gapless_monocle: false,
+            borderless_singleton: false,
+            single_monocle: false,
+            center_pseudo_tiled: true,
+            automatic_scheme: Scheme::default(),
+            new_comes_first: false,
+            removal_adjustment: true,
+            directional_focus_is_loose: false,
+            click_to_focus: true,
+            status_prefix: "W".into(),
+            padding: Padding::default(),
+            monocle_padding: Padding::default(),
             lone_window_max_width: 0,
             tab_height: 6,
             presel_feedback: true,
@@ -118,6 +148,11 @@ fn gap_of(config: &Config, desktop: &Desktop) -> i32 {
     } else {
         desktop.window_gap
     }
+}
+
+/// Whether a border can have this width.
+pub(crate) fn is_border(width: i32) -> bool {
+    u16::try_from(width).is_ok()
 }
 
 /// Where a window goes on screen.
@@ -168,16 +203,8 @@ pub struct State {
 impl Default for State {
     fn default() -> Self {
         let config = Config::default();
-        let desktop = Desktop {
-            id: DesktopId(1),
-            name: "Desktop".into(),
-            window_gap: config.window_gap,
-            monitor: MonitorId(1),
-            home: None,
-            layout: Layout::default(),
-            focus: None,
-        };
-        let monitor = Monitor::new(MonitorId(1), desktop.id, config.window_gap);
+        let monitor = Monitor::new(MonitorId(1), DesktopId(1), &config);
+        let desktop = Desktop::new(DesktopId(1), "Desktop".into(), &monitor);
         Self {
             tree: Tree::default(),
             config,
@@ -198,9 +225,11 @@ impl Default for State {
 
 impl Config {
     fn is_valid(&self) -> bool {
-        let sizes = 0..=i32::from(u16::MAX);
-        sizes.contains(&self.border_width)
-            && sizes.contains(&self.lone_window_max_width)
+        is_border(self.border_width)
+            && u16::try_from(self.lone_window_max_width).is_ok()
+            && self.padding.is_valid()
+            && self.monocle_padding.is_valid()
+            && is_prefix(&self.status_prefix)
             && (0..=u8::MAX.into()).contains(&self.tab_height)
             && i16::try_from(self.window_gap).is_ok()
             && self.split_ratio > 0.0
@@ -265,12 +294,16 @@ impl State {
 
     fn has_valid_desktops(&self) -> bool {
         let ids: BTreeSet<_> = self.desktops.iter().map(|desktop| desktop.id).collect();
-        let gaps = self.desktops.iter().map(|desktop| desktop.window_gap);
+        let is_valid = |desktop: &Desktop| {
+            i16::try_from(desktop.window_gap).is_ok()
+                && desktop.border_width.is_none_or(is_border)
+                && desktop.padding.is_valid()
+        };
         ids.len() == self.desktops.len()
             && self.tree.desktops().all(|id| ids.contains(&id))
             && ids.iter().all(|id| (1..=self.last_desktop).contains(&id.0))
             && self.last_desktop <= u32::MAX / 2
-            && gaps.into_iter().all(|gap| i16::try_from(gap).is_ok())
+            && self.desktops.iter().all(is_valid)
             && self.desktops.len() <= MAX_DESKTOPS
             && self.desktops.iter().all(|d| is_desktop_name(&d.name))
     }
@@ -656,7 +689,8 @@ impl State {
         let (x, y) = match shape.floating {
             Some(old) if !is_centered => (old.x, old.y),
             _ => {
-                let (area, border) = (self.area_for(id), self.config.border_width);
+                let border = shape.border.unwrap_or(self.config.border_width);
+                let area = self.area_for(id);
                 let middle = |start: i32, length: i32, size: i32| {
                     start + (length - size).max(0) / 2 - border
                 };
@@ -714,7 +748,9 @@ impl State {
     fn detach(&mut self, desktop: DesktopId, id: NodeId) {
         let focus = self.desktop(desktop).focus;
         let held_focus = focus.is_some_and(|focus| self.tree.contains(id, focus));
-        let parent = self.tree.detach(id);
+        let config = &self.config;
+        let scheme = config.removal_adjustment.then_some(config.automatic_scheme);
+        let parent = self.tree.detach(id, scheme);
         if held_focus || (parent.is_some() && focus == parent) {
             self.desktop_mut(desktop).focus = None;
         }
@@ -730,8 +766,12 @@ impl State {
             let at = self.avoid_private(to.desktop, self.whole(at));
             self.whole(at)
         });
-        let ratio = self.config.split_ratio;
-        self.tree.attach(to.desktop, id, at, ratio);
+        let how = Insertion {
+            scheme: self.config.automatic_scheme,
+            first: self.config.new_comes_first,
+            ratio: self.config.split_ratio,
+        };
+        self.tree.attach(to.desktop, id, at, how);
     }
 
     /// The tabbed split above a node, or else the node.
@@ -1010,16 +1050,18 @@ impl State {
     }
 
     pub(crate) fn arrange(&mut self) {
+        self.choose_layouts();
         for desktop in &self.desktops {
-            let Rect {
-                x,
-                y,
-                width,
-                height,
-            } = self.monitor(desktop.monitor).free_area;
-            let gap = gap_of(&self.config, desktop);
-            let rect = Rect::new(x + gap, y + gap, width - gap, height - gap);
+            let monitor = self.monitor(desktop.monitor);
             let is_monocle = desktop.layout == Layout::Monocle;
+            let mut area = monitor.padding.inside(monitor.free_area);
+            area = desktop.padding.inside(area);
+            if is_monocle {
+                area = self.config.monocle_padding.inside(area);
+            }
+            let gap = gap_of(&self.config, desktop);
+            let (width, height) = (area.width - gap, area.height - gap);
+            let rect = Rect::new(area.x + gap, area.y + gap, width, height);
             let strip = self.config.tab_height;
             self.tree.layout(desktop.id, rect, is_monocle, strip);
         }
@@ -1032,6 +1074,25 @@ impl State {
             self.refocus(id, None);
         }
         self.show_focused_tabs();
+    }
+
+    /// Gives desktops the monocle layout while they have one tiled window at most, if
+    /// the user wants that, and otherwise the layout that they had.
+    pub(crate) fn choose_layouts(&mut self) {
+        for at in 0..self.desktops.len() {
+            let desktop = &self.desktops[at];
+            let is_single = self.config.single_monocle && {
+                let leaves = self.tree.leaves(desktop.id).into_iter();
+                leaves.filter(|&id| !self.tree.is_vacant(id)).count() <= 1
+            };
+            let chosen = desktop.chosen_layout();
+            let desktop = &mut self.desktops[at];
+            (desktop.layout, desktop.user_layout) = if is_single {
+                (Layout::Monocle, Some(chosen))
+            } else {
+                (chosen, None)
+            };
+        }
     }
 
     /// Brings tabs with the focus on screen, however they got it.
@@ -1080,6 +1141,9 @@ impl State {
             Mode::Tiled => Rect::new(cell.x, cell.y, width, height),
             Mode::PseudoTiled => {
                 let (width, height) = (width.min(floating.width), height.min(floating.height));
+                if !self.config.center_pseudo_tiled {
+                    return Rect::new(cell.x, cell.y, width, height);
+                }
                 let x = cell.x - border + (cell.width - gap - width) / 2;
                 let y = cell.y - border + (cell.height - gap - height) / 2;
                 Rect::new(x, y, width, height)
@@ -1090,10 +1154,10 @@ impl State {
     }
 
     /// Whether a tiled window, or its tabs, have the desktop for themselves. One in monocle layout
-    /// never does, since the others are below it.
+    /// never does, since the others are below it, unless `single_monocle` chose that.
     fn is_alone(&self, id: NodeId) -> bool {
         let desktop = self.tree.desktop_of(id).map(|id| self.desktop(id));
-        let desktop = desktop.filter(|desktop| desktop.layout == Layout::Tiled);
+        let desktop = desktop.filter(|desktop| desktop.chosen_layout() == Layout::Tiled);
         desktop.is_some_and(|desktop| {
             let mut leaves = self.tree.leaves(desktop.id).into_iter();
             let group = self.tree.group_of(id);
@@ -1107,10 +1171,13 @@ impl State {
         let desktop = self.tree.desktop_of(id).map(|id| self.desktop(id));
         let is_monocle = desktop.is_some_and(|desktop| desktop.layout == Layout::Monocle);
         let is_borderless = self.config.borderless_monocle && is_monocle && shape.is_tiled();
-        if is_borderless || shape.mode == Mode::Fullscreen {
+        let is_singleton = self.config.borderless_singleton
+            && self.monitors.len() == 1
+            && self.tree.get(id).is_some_and(|node| node.parent.is_none());
+        if is_borderless || is_singleton || shape.mode == Mode::Fullscreen {
             0
         } else {
-            self.config.border_width
+            shape.border.unwrap_or(self.config.border_width)
         }
     }
 
@@ -1277,10 +1344,11 @@ impl State {
             position.unwrap_or(usize::MAX)
         };
         let covered = self.covered();
+        let loosely = self.config.directional_focus_is_loose;
         self.leaves_on_screen()
             .filter(|&id| !is_inside(id) && !self.tree.is_hidden(id) && !covered.contains(&id))
             .map(|id| (id, self.frame(id)))
-            .filter(|(_, frame)| origin.has_on_side(*frame, dir))
+            .filter(|(_, frame)| origin.has_on_side(*frame, dir, loosely))
             .map(|(id, frame)| (id, (origin.boundary_distance(frame, dir), age(id))))
             .filter_map(|(id, rank)| Some((self.place_of(id).filter(&fits)?, rank)))
             .min_by_key(|&(_, rank)| rank)
@@ -1620,21 +1688,24 @@ impl State {
     fn setting(&self, scope: &Scope, name: ConfigName) -> Result<String, String> {
         let config = &self.config;
         Ok(match name {
-            ConfigName::BorderWidth => config.border_width.to_string(),
-            ConfigName::WindowGap => {
-                let gap = match scope {
-                    Scope::Everything => config.window_gap,
-                    Scope::Monitor(selector) => {
-                        let id = self.find_monitor(selector, self.focused_monitor)?;
-                        self.monitor(id).window_gap
-                    }
-                    Scope::Desktop(selector) => {
-                        let id = self.find_desktop(selector, self.shown())?;
-                        self.desktop(id).window_gap
-                    }
-                };
-                gap.to_string()
+            ConfigName::BorderWidth | ConfigName::WindowGap | ConfigName::Padding(_) => {
+                self.setting_at(scope, name)?.to_string()
             }
+            ConfigName::MonoclePadding(side) => config.monocle_padding.get(side).to_string(),
+            ConfigName::BorderlessSingleton => config.borderless_singleton.to_string(),
+            ConfigName::SingleMonocle => config.single_monocle.to_string(),
+            ConfigName::CenterPseudoTiled => config.center_pseudo_tiled.to_string(),
+            ConfigName::AutomaticScheme => config.automatic_scheme.name().into(),
+            ConfigName::InitialPolarity if config.new_comes_first => "first_child".into(),
+            ConfigName::InitialPolarity => "second_child".into(),
+            ConfigName::RemovalAdjustment => config.removal_adjustment.to_string(),
+            ConfigName::DirectionalFocusTightness if config.directional_focus_is_loose => {
+                "low".into()
+            }
+            ConfigName::DirectionalFocusTightness => "high".into(),
+            ConfigName::ClickToFocus if config.click_to_focus => "any".into(),
+            ConfigName::ClickToFocus => "none".into(),
+            ConfigName::StatusPrefix => config.status_prefix.clone(),
             ConfigName::SplitRatio => format!("{:.6}", config.split_ratio),
             ConfigName::NormalBorderColor => config.normal_border_color.to_string(),
             ConfigName::FocusedBorderColor => config.focused_border_color.to_string(),
@@ -1651,10 +1722,99 @@ impl State {
         })
     }
 
+    /// One of the settings that can be different somewhere.
+    fn setting_at(&self, scope: &Scope, name: ConfigName) -> Result<i32, String> {
+        let config = &self.config;
+        let (gap, border, padding) = match scope {
+            Scope::Everything => (config.window_gap, None, config.padding),
+            Scope::Monitor(selector) => {
+                let id = self.find_monitor(selector, self.focused_monitor)?;
+                let monitor = self.monitor(id);
+                (monitor.window_gap, monitor.border_width, monitor.padding)
+            }
+            Scope::Desktop(selector) => {
+                let id = self.find_desktop(selector, self.shown())?;
+                let desktop = self.desktop(id);
+                (desktop.window_gap, desktop.border_width, desktop.padding)
+            }
+            Scope::Node(selector) => {
+                let node = self.select(selector, self.here()).and_then(|at| at.node);
+                let node = node.ok_or_else(String::new)?;
+                // As in bspwm, the first window counts for all.
+                let first = self.tree.leaves_below(node).first().copied();
+                let first = first.and_then(|id| self.tree.get(id));
+                let border = first.and_then(|node| node.shape.border);
+                (config.window_gap, border, config.padding)
+            }
+        };
+        Ok(match name {
+            ConfigName::BorderWidth => border.unwrap_or(config.border_width),
+            ConfigName::Padding(side) => padding.get(side),
+            _ => gap,
+        })
+    }
+
+    /// Without a selector, the padding of desktops stays as it is, as in bspwm.
+    fn set_padding(&mut self, scope: &Scope, side: Side, to: i32) -> Result<(), String> {
+        match scope {
+            Scope::Monitor(selector) => {
+                let id = self.find_monitor(selector, self.focused_monitor)?;
+                self.monitor_mut(id).padding.set(side, to);
+            }
+            Scope::Desktop(selector) => {
+                let id = self.find_desktop(selector, self.shown())?;
+                self.desktop_mut(id).padding.set(side, to);
+            }
+            Scope::Everything | Scope::Node(_) => {
+                self.config.padding.set(side, to);
+                let monitors = self.monitors.iter_mut();
+                monitors.for_each(|monitor| monitor.padding.set(side, to));
+            }
+        }
+        Ok(())
+    }
+
+    /// Changes the border of the windows in a place, and of those that open there.
+    fn set_border(&mut self, scope: &Scope, width: i32) -> Result<(), String> {
+        let mut windows = Vec::new();
+        let mut desktops = Vec::new();
+        let mut border = Some(width);
+        match scope {
+            Scope::Everything => {
+                self.config.border_width = width;
+                border = None;
+                self.monitors.iter_mut().for_each(|m| m.border_width = None);
+                desktops.extend(self.desktops.iter().map(|desktop| desktop.id));
+            }
+            Scope::Monitor(selector) => {
+                let id = self.find_monitor(selector, self.focused_monitor)?;
+                self.monitor_mut(id).border_width = border;
+                desktops = self.desktops_on(id);
+            }
+            Scope::Desktop(selector) => {
+                desktops.push(self.find_desktop(selector, self.shown())?);
+            }
+            Scope::Node(selector) => {
+                let node = self.select(selector, self.here()).and_then(|at| at.node);
+                windows = self.tree.leaves_below(node.ok_or_else(String::new)?);
+            }
+        }
+        for id in desktops {
+            self.desktop_mut(id).border_width = border;
+            windows.extend(self.tree.leaves(id));
+        }
+        for id in windows {
+            if let Some(node) = self.tree.get_mut(id) {
+                node.shape.border = border;
+            }
+        }
+        Ok(())
+    }
+
     fn set_gap(&mut self, scope: &Scope, gap: i32) -> Result<(), String> {
         let (mut monitor, mut desktop) = (None, None);
         match scope {
-            Scope::Everything => self.config.window_gap = gap,
+            Scope::Everything | Scope::Node(_) => self.config.window_gap = gap,
             Scope::Monitor(selector) => {
                 monitor = Some(self.find_monitor(selector, self.focused_monitor)?);
             }
@@ -1789,7 +1949,22 @@ impl State {
             Command::RecordHistory(record) => self.history.paused = !record,
             Command::SetConfig(scope, key) => {
                 match key {
-                    ConfigKey::BorderWidth(v) => self.config.border_width = v,
+                    ConfigKey::BorderWidth(v) => self.set_border(&scope, v)?,
+                    ConfigKey::Padding(side, v) => self.set_padding(&scope, side, v)?,
+                    ConfigKey::MonoclePadding(side, v) => {
+                        self.config.monocle_padding.set(side, v);
+                    }
+                    ConfigKey::BorderlessSingleton(v) => self.config.borderless_singleton = v,
+                    ConfigKey::SingleMonocle(v) => self.config.single_monocle = v,
+                    ConfigKey::CenterPseudoTiled(v) => self.config.center_pseudo_tiled = v,
+                    ConfigKey::AutomaticScheme(v) => self.config.automatic_scheme = v,
+                    ConfigKey::InitialPolarity(v) => self.config.new_comes_first = v,
+                    ConfigKey::RemovalAdjustment(v) => self.config.removal_adjustment = v,
+                    ConfigKey::DirectionalFocusTightness(v) => {
+                        self.config.directional_focus_is_loose = v;
+                    }
+                    ConfigKey::ClickToFocus(v) => self.config.click_to_focus = v,
+                    ConfigKey::StatusPrefix(v) => self.config.status_prefix = v,
                     ConfigKey::WindowGap(v) => self.set_gap(&scope, v)?,
                     ConfigKey::SplitRatio(v) => self.config.split_ratio = v,
                     ConfigKey::NormalBorderColor(v) => self.config.normal_border_color = v,
@@ -1824,7 +1999,7 @@ impl State {
     pub fn report(&self) -> String {
         let monitors = self.monitors.iter();
         let monitors: Vec<_> = monitors.map(|monitor| self.report_on(monitor)).collect();
-        format!("W{}\n", monitors.join(":"))
+        format!("{}{}\n", self.config.status_prefix, monitors.join(":"))
     }
 
     fn report_on(&self, monitor: &Monitor) -> String {
@@ -1866,13 +2041,15 @@ impl State {
 
     /// A monitor in the shape of `bspc query -T -m`.
     fn describe_monitor(&self, monitor: &Monitor) -> Value {
-        let (area, free) = (monitor.area, monitor.free_area);
+        let area = monitor.area;
+        // As in bspwm, that of bars counts too.
+        let free = monitor.padding.inside(monitor.free_area);
         let desktops = self.desktops.iter().filter(|d| d.monitor == monitor.id);
         json!({
             "name": monitor.name,
             "id": monitor.id,
             "windowGap": monitor.window_gap,
-            "borderWidth": self.config.border_width,
+            "borderWidth": monitor.border_width.unwrap_or(self.config.border_width),
             "focusedDesktopId": monitor.shown,
             "rectangle": area,
             "padding": {
@@ -1916,6 +2093,7 @@ impl State {
                     "identifier": window.identifier,
                     "state": node.shape.mode,
                     "lastState": node.shape.last,
+                    "borderWidth": node.shape.border.unwrap_or(self.config.border_width),
                     "floatingRectangle": node.shape.floating,
                 });
             }
