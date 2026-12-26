@@ -10,7 +10,7 @@ River handles rendering, input devices and the lock screen.
 | Someone at a locked screen using hotkeys | Turn off every key and pointer binding while locked, except the keys for brightness, volume and media | #24 |
 | Another user or a sandboxed app controlling zbspwm | Socket and saved state live in `$XDG_RUNTIME_DIR`, with access for the owner only | #3, #4 |
 | A window title or app id that contains shell code | Never build shell code from them. Pass them as arguments or environment variables, and escape them in output | #10, #13 |
-| `bspc node -k` hitting the wrong process, as river only gives an unreliable process id | Refuse ids below 2 and zbspwm's own. An XWayland window may take other X11 windows with it, so test what river reports for those | #28 |
+| `bspc node -k` hitting the wrong process, as river only gives an unreliable process id | Refuse ids below 2, zbspwm's and river's. Hold on to the process from when zbspwm first sees the window, so that a new one with the same id is safe. One gap remains: river notes the id when a program connects. If that program ends but leaves its window to another, a new process can get the id before the window opens or before a restart of zbspwm. It would have to belong to the same user, as zbspwm cannot kill others | #28 |
 | Files written outside the runtime directory | Accept `$WAYLAND_DISPLAY` only as a plain file name, and never fall back to `/tmp` when `$XDG_RUNTIME_DIR` is missing | #3, #4 |
 | Oversized, slow or damaged input | Limit message size, time out slow clients, and treat a damaged state file as missing | #3, #4, #25 |
 | Memory errors | No `unsafe` in `core`. Elsewhere it needs an `allow` with a reason and a safety comment | |

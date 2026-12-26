@@ -1,6 +1,7 @@
 //! Connects the core to river: its events go in, and the layout comes out.
 
 use std::collections::BTreeMap;
+use std::os::fd::AsFd;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -14,6 +15,7 @@ use zbspwm_core::{
 };
 use zbspwm_hotkeys::{Hotkeys, Key};
 
+use crate::process::{self, Process};
 use crate::protocol::layer_shell::river_layer_shell_output_v1::{self, RiverLayerShellOutputV1};
 use crate::protocol::layer_shell::river_layer_shell_seat_v1::{self, RiverLayerShellSeatV1};
 use crate::protocol::layer_shell::river_layer_shell_v1::RiverLayerShellV1;
@@ -62,6 +64,7 @@ struct ManagedWindow {
     info: Window,
     /// Where the window is in the tree, once it is there.
     node: Option<NodeId>,
+    process: Option<Process>,
     proposed: Option<(i32, i32)>,
     /// The largest size it was told to choose, or zeros for any.
     bounds: Option<(i32, i32)>,
@@ -327,6 +330,7 @@ impl River {
         let outcome = result?;
         match outcome.effect {
             Some(Effect::Close(nodes)) => self.closing.extend(nodes),
+            Some(Effect::Kill(nodes)) => self.kill(&nodes)?,
             Some(Effect::Quit) => {
                 self.quitting = true;
                 self.status = Status::Stopping;
@@ -341,6 +345,33 @@ impl River {
             None => {}
         }
         Ok(Answer::Text(outcome.reply))
+    }
+
+    /// Ends the programs of windows, which may have others too. Those that it can
+    /// end do so even if there is an error about another.
+    fn kill(&self, nodes: &[NodeId]) -> Result<(), String> {
+        let is_chosen = |w: &&ManagedWindow| w.node.is_some_and(|node| nodes.contains(&node));
+        let chosen = self.windows.iter().filter(is_chosen);
+        // Before any of them ends, because windows can share a program.
+        let programs: Vec<_> = chosen
+            .map(|window| {
+                let process = match &window.process {
+                    Some(process) if process.has_ended() => {
+                        Err("the program that opened it has already ended".into())
+                    }
+                    Some(process) => Ok(process),
+                    None => Err("its process is not known".into()),
+                };
+                (&window.info.app_id, process)
+            })
+            .collect();
+        let mut result = Ok(());
+        for (name, process) in programs {
+            let killed = process.and_then(|process| process.kill().map_err(|e| e.to_string()));
+            let explain = |error| format!("node -k: Cannot end '{name}': {error}.\n");
+            result = result.and(killed.map_err(explain));
+        }
+        result
     }
 
     fn window_mut(&mut self, proxy: &RiverWindowV1) -> Option<&mut ManagedWindow> {
@@ -853,6 +884,7 @@ impl Dispatch<RiverWindowManagerV1, ()> for River {
                 proxy: id,
                 info: Window::default(),
                 node: None,
+                process: None,
                 proposed: None,
                 bounds: None,
                 answered: false,
@@ -905,7 +937,7 @@ impl Dispatch<RiverWindowV1, ()> for River {
         proxy: &RiverWindowV1,
         event: river_window_v1::Event,
         (): &(),
-        _: &Connection,
+        connection: &Connection,
         _: &QueueHandle<Self>,
     ) {
         use river_window_v1::Event;
@@ -947,6 +979,12 @@ impl Dispatch<RiverWindowV1, ()> for River {
             }
             Event::Title { title } => {
                 river.describe(proxy, |w| w.title = title.unwrap_or_default());
+            }
+            Event::UnreliablePid { unreliable_pid } => {
+                if let Some(window) = river.window_mut(proxy) {
+                    window.process = process::spared(connection.as_fd())
+                        .and_then(|spared| Process::find(unreliable_pid, spared));
+                }
             }
             Event::Identifier { identifier } => {
                 river.describe(proxy, |w| w.identifier = identifier);

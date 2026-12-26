@@ -60,9 +60,10 @@ week, without missing anything.
 
 - Node ids are zbspwm's own numbers, not X window ids. `xdotool` and `xprop`
   cannot see Wayland windows.
-- River has no request to kill a client. `bspc node -k` has to signal the
-  process id river reports, which may own other windows and which river warns
-  is unreliable.
+- River has no request to kill a client, so `bspc node -k` kills the process that
+  connected to river, or to XWayland, to open the window. Its other windows go
+  too, as in bspwm. That can be a launcher or a proxy, such as for `ssh -X`,
+  instead of the program itself. If it has already ended, the command fails.
 - Windows have an app id and a title, but no separate class and instance. Both
   match the app id, so rules that rely on the instance, such as `win0` for
   JetBrains, need rewriting.

@@ -6,7 +6,7 @@ license.workspace = true
 
 [dependencies]
 bitflags = "2"
-rustix = { version = "1", features = ["event", "process"] }
+rustix = { version = "1", features = ["event", "net", "process"] }
 wayland-backend = "0.3"
 wayland-client = "0.31"
 wayland-scanner = "0.31"

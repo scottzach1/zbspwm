@@ -1011,6 +1011,16 @@ fn drags_floating_windows() {
 }
 
 #[test]
+fn kills_even_locked_windows() {
+    let (mut state, ids) = state(3);
+    run(&mut state, "node -g locked").unwrap();
+    let kill = Command::parse(&["node", "@/", "-k"]).unwrap();
+    assert_eq!(state.apply(kill).unwrap().effect, Some(Effect::Kill(ids)));
+    assert!(run(&mut state, "node @/ -c").is_err());
+    assert!(run(&mut state, "node -k -f west").is_err());
+}
+
+#[test]
 fn only_tiled_windows_avoid_bars() {
     let (mut state, ids) = state(3);
     let area = Rect::new(100, 50, 1000, 600);

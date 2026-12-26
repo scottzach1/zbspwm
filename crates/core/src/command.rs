@@ -114,6 +114,7 @@ pub enum NodeAction {
     /// Switches the flag if there is no value.
     SetFlag(Flag, Option<bool>),
     Close,
+    Kill,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -158,6 +159,8 @@ pub enum ConfigName {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Effect {
     Close(Vec<NodeId>),
+    /// End the programs of these windows.
+    Kill(Vec<NodeId>),
     /// Send `State::report` now and when it changes, this many times or forever.
     Report(Option<u32>),
     Restart,
@@ -414,7 +417,10 @@ fn node(rest: &[&str]) -> Result<Command, String> {
                 Some(NodeAction::SetFlag(flag(name)?, value))
             })?,
             "-c" | "--close" if words.rest.is_empty() => NodeAction::Close,
-            "-c" | "--close" => return Err(format!("node {option}: Trailing commands.\n")),
+            "-k" | "--kill" if words.rest.is_empty() => NodeAction::Kill,
+            "-c" | "--close" | "-k" | "--kill" => {
+                return Err(format!("node {option}: Trailing commands.\n"));
+            }
             _ => return Err(format!("node: Unknown command: '{option}'.\n")),
         };
         actions.push(action);

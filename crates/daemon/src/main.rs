@@ -1,5 +1,6 @@
 //! zbspwm, a window manager for the river compositor.
 
+mod process;
 mod protocol;
 mod river;
 mod saved;

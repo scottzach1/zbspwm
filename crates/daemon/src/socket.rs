@@ -380,13 +380,17 @@ mod tests {
             socket.report(|| report.into());
         }
         assert_eq!(received(&mut forever), "a\nb\nc\n");
+        // Another test may be starting a program, which holds a copy of every
+        // connection for a moment. So wait for the end.
+        twice.set_nonblocking(false).unwrap();
+        twice.set_read_timeout(Some(PATIENCE)).unwrap();
         assert_eq!(received(&mut twice), "a\nb\n(end)");
         assert_eq!(socket.subscribers.len(), 1);
         // One that only stops sending goes on receiving.
         forever.shutdown(std::net::Shutdown::Write).unwrap();
         socket.report(|| "d\n".into());
         assert_eq!(received(&mut forever), "d\n");
-        drop(forever);
+        forever.shutdown(std::net::Shutdown::Both).unwrap();
         socket.report(|| "d\n".into());
         assert!(socket.subscribers.is_empty());
         socket.report(|| unreachable!());

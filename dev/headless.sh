@@ -8,7 +8,7 @@ cd "$(dirname "$0")/.."
 zbspwm=$PWD/target/debug/zbspwm
 screenshot=${1:-}
 dir=$(mktemp -d)
-trap 'kill "${river:-}" 2>/dev/null || true; wait "${river:-}" 2>/dev/null || true; rm -rf "$dir"' EXIT
+trap 'kill -KILL "${stubborn:-}" 2>/dev/null || true; kill "${river:-}" 2>/dev/null || true; wait "${river:-}" 2>/dev/null || true; rm -rf "$dir"' EXIT
 
 fail() {
 	echo "headless: $1" >&2
@@ -589,6 +589,34 @@ wtype -M alt -k Return -m alt
 eventually "the hotkey did not come back after a click" windows $((count + 1))
 
 if [[ -n $screenshot ]]; then grim "$screenshot"; fi
+
+# This one is stuck, and ignores being asked to close.
+foot --app-id stubborn 2>/dev/null &
+stubborn=$!
+eventually "the stubborn window did not open" windows $((count + 2))
+kill -STOP "$stubborn"
+bspc node -c
+sleep 0.5
+windows $((count + 2)) || fail "a stuck program closed its window"
+bspc node -g locked=on
+refused node -c || fail "a locked window was closed"
+bspc node -k
+status=0
+wait "$stubborn" || status=$?
+stubborn=
+[[ $status == 137 ]] || fail "the stuck program was not killed, but ended with $status"
+eventually "the killed window is still there" windows $((count + 1))
+# The process that opened this one is gone, so there is nothing to kill.
+exec {launcher}> >(exec target/debug/examples/launcher)
+launched=$!
+eventually "the launched window did not open" windows $((count + 2))
+exec {launcher}>&-
+while kill -0 "$launched" 2>/dev/null; do sleep 0.05; done
+if bspc node -k 2>"$dir/error"; then fail "a program that has ended was killed"; fi
+grep -q "already ended" "$dir/error" || fail "it does not say that the program has ended"
+windows $((count + 2)) || fail "the launched window is gone"
+bspc node -c
+eventually "the launched window did not close" windows $((count + 1))
 
 for count in 5 4 3; do
 	bspc node -c

@@ -120,6 +120,7 @@ const ACTIONS: &[&str] = &[
 ];
 const OTHERS: &[&str] = &[
     "node NODE -c",
+    "node NODE -k",
     "desktop -f DESKTOP",
     "desktop -f DESKTOP",
     "desktop DESKTOP -s DESKTOP",
@@ -296,7 +297,7 @@ fn random_commands(seed: u64) {
                 let words: Vec<_> = text.split(' ').collect();
                 let command = Command::parse(&words).unwrap_or_else(|e| panic!("{}: {e}", at.0));
                 let outcome = state.apply(command).unwrap_or_default();
-                if let Some(Effect::Close(ids)) = outcome.effect {
+                if let Some(Effect::Close(ids) | Effect::Kill(ids)) = outcome.effect {
                     windows -= ids.len();
                     ids.into_iter().for_each(|id| state.remove_window(id));
                 }

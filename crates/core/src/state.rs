@@ -1056,6 +1056,11 @@ impl State {
                 self.set_flag(id, flag, value);
                 return Ok(flag == Flag::Hidden);
             }
+            // Even locked windows, as in bspwm.
+            NodeAction::Kill => {
+                *effect = Some(Effect::Kill(self.tree.leaves_below(id)));
+                return Ok(false);
+            }
             NodeAction::Close => {
                 let locked = |id| self.tree.get(id).is_some_and(|node| node.flags.locked);
                 if self.tree.below(id).into_iter().any(locked) {
