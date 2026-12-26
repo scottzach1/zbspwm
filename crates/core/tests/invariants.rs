@@ -10,7 +10,7 @@
 mod check;
 
 use check::check;
-use zbspwm_core::{Command, Effect, NodeId, PointerAction, Rect, State, Window};
+use zbspwm_core::{Command, Effect, NodeId, PointerAction, Rect, Screen, State, Window};
 
 /// Xorshift, so that a failure can be repeated.
 struct Random(u64);
@@ -43,6 +43,23 @@ const DESKTOPS: &[&str] = &[
     "^3",
     "next.occupied",
     "any.!occupied",
+    "next.local",
+    "any.active.!focused",
+    "right:^1",
+    "next:focused",
+];
+const MONITORS: &[&str] = &[
+    "next",
+    "prev",
+    "last",
+    "newest",
+    "east",
+    "west",
+    "focused",
+    "^2",
+    "left",
+    "right",
+    "next.occupied",
 ];
 const NODES: &[&str] = &[
     "west",
@@ -90,6 +107,8 @@ const ACTIONS: &[&str] = &[
     "-n NODE --follow",
     "-d DESKTOP",
     "-d DESKTOP --follow",
+    "-m MONITOR",
+    "-m MONITOR --follow",
     "-p west",
     "-p ~south",
     "-p cancel",
@@ -132,6 +151,17 @@ const OTHERS: &[&str] = &[
     "desktop DESKTOP -n b",
     "desktop -r",
     "desktop DESKTOP -r",
+    "desktop DESKTOP -s DESKTOP --follow",
+    "desktop -m MONITOR",
+    "desktop DESKTOP -m MONITOR --follow",
+    "monitor -f MONITOR",
+    "monitor MONITOR -s MONITOR",
+    "monitor MONITOR -d a b c",
+    "monitor MONITOR -a f",
+    "monitor MONITOR -n x",
+    "rule -a a -o monitor=MONITOR",
+    "config -m MONITOR window_gap 3",
+    "query -M -m MONITOR",
     "monitor -d a b",
     "monitor -d a b 2 d",
     "monitor -a e",
@@ -167,7 +197,11 @@ fn command(random: &mut Random, ids: &[NodeId]) -> String {
         }
         text
     };
-    for (word, choices) in [("NODE", NODES), ("DESKTOP", DESKTOPS)] {
+    for (word, choices) in [
+        ("NODE", NODES),
+        ("DESKTOP", DESKTOPS),
+        ("MONITOR", MONITORS),
+    ] {
         while text.contains(word) {
             let by_id = word == "NODE" && !ids.is_empty() && random.below(3) == 0;
             let id = by_id.then(|| format!("0x{:X}", ids[random.below(ids.len())].0));
@@ -209,7 +243,33 @@ fn random_commands(seed: u64) {
     let mut at = Step(String::new());
     let most = 2 + random.below(8);
     for step in 0..150 {
-        match random.below(7) {
+        match random.below(8) {
+            // Now and then, screens come, go or change.
+            7 if random.below(3) == 0 => {
+                let mut screens = Vec::new();
+                for (name, x) in [("left", 0), ("middle", 1280), ("right", 2000)] {
+                    if random.below(2) == 0 {
+                        let width = 700 + 300 * random.below(3) as i32;
+                        let area = Rect::new(x, random.below(2) as i32 * 900, width, 720);
+                        screens.push(Screen {
+                            name: name.into(),
+                            area,
+                            free_area: area,
+                        });
+                    }
+                }
+                at.0 = format!("seed {seed}, step {step}: {screens:?}");
+                state.set_screens(&screens);
+                let mut expected: Vec<_> = screens.iter().map(|s| &s.name).collect();
+                let mut found: Vec<_> = state.monitors().iter().map(|m| &m.screen).collect();
+                expected.sort();
+                found.sort();
+                assert!(
+                    screens.is_empty() || found == expected,
+                    "{}: {found:?}",
+                    at.0
+                );
+            }
             0 if windows < most => {
                 at.0 = format!("seed {seed}, step {step}: open");
                 state.add_window(Window {
@@ -237,7 +297,7 @@ fn random_commands(seed: u64) {
                     4 | 5 => {
                         let mut place = || {
                             (
-                                random.below(1400) as i32 - 60,
+                                random.below(2900) as i32 - 60,
                                 random.below(800) as i32 - 40,
                             )
                         };

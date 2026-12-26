@@ -13,6 +13,8 @@ RUNS, STEPS, MOST_WINDOWS = 12, 150, 9
 MODES = ["tiled", "pseudo_tiled", "floating", "fullscreen"]
 DIRECTIONS = ["west", "south", "north", "east"]
 NAMES = ["a", "b", "c", "d", "e"]
+# The first one alone in some runs, and more of them in others.
+SCREENS = [("one", [0, 0, 1280, 1024]), ("two", [1280, 100, 1000, 700]), ("three", [300, 1024, 801, 603])]
 
 
 class Stop(Exception):
@@ -49,6 +51,15 @@ def hidden(n):
     return below + [n["id"]] if n["hidden"] else below
 
 
+def monitor_selector(rng, recent=("older", "newer", "last", "newest")):
+    """A random monitor selector, with a reference and modifiers now and then."""
+    text = rng.choice([*DIRECTIONS, "next", "prev", *recent, "any",
+                       "focused", "^1", "^2", "^3", "one", "two"])
+    for _ in range(rng.choice([0, 0, 0, 1, 2])):
+        text += "." + rng.choice(["", "!"]) + rng.choice(["occupied", "focused"])
+    return f"{monitor_selector(rng)}#{text}" if rng.random() < 0.1 else text
+
+
 def desktop_selector(rng):
     """A random desktop selector, with a reference and modifiers now and then."""
     text = rng.choice(["next", "prev", "older", "newer", "last", "newest", "any", "focused",
@@ -59,6 +70,8 @@ def desktop_selector(rng):
             "user_tiled", "user_monocle", "urgent"])
     if rng.random() < 0.1:
         return f"{desktop_selector(rng)}#{text}"
+    if rng.random() < 0.1:
+        return f"{monitor_selector(rng)}:" + rng.choice(["focused", "^1", "^2", "^3.occupied"])
     return "%" + rng.choice(NAMES) if rng.random() < 0.05 else text
 
 
@@ -90,7 +103,11 @@ def desktop_action(rng):
     """One random `bspc desktop` or `bspc monitor` command."""
     names = rng.sample(NAMES, rng.randint(1, 5))
     target = [desktop_selector(rng)] if rng.random() < 0.3 else []
+    monitor = [monitor_selector(rng)] if rng.random() < 0.3 else []
     return rng.choices([
+        ["monitor", "-f", monitor_selector(rng)],
+        ["monitor", *monitor, "-s", monitor_selector(rng)],
+        ["desktop", *target, "-m", monitor_selector(rng), *follow(rng)],
         ["desktop", "-f", desktop_selector(rng)],
         ["desktop", *target, "-f"],
         ["desktop", *target, "-s", desktop_selector(rng), *follow(rng)],
@@ -98,10 +115,10 @@ def desktop_action(rng):
         ["desktop", *target, "-n", rng.choice(NAMES)],
         ["desktop", *target, "-l", rng.choice(["next", "prev", "tiled", "monocle"])],
         ["desktop", *target, "-r"],
-        ["monitor", "-d", *names],
-        ["monitor", "-a", *names[:2]],
-        ["monitor", "-o", *names],
-    ], [40, 5, 5, 5, 3, 12, 4, 4, 6, 4])[0]
+        ["monitor", *monitor, "-d", *names],
+        ["monitor", *monitor, "-a", *names[:2]],
+        ["monitor", *monitor, "-o", *names],
+    ], [12, 3, 12, 40, 5, 5, 5, 3, 12, 4, 4, 6, 4])[0]
 
 
 def action(rng):
@@ -114,6 +131,7 @@ def action(rng):
         lambda: ["-n", selector(rng), *follow(rng)],
         lambda: ["-d", desktop_selector(rng), *follow(rng)],
         lambda: ["-d", desktop_selector(rng), *follow(rng)],
+        lambda: ["-m", monitor_selector(rng), *follow(rng)],
         lambda: ["-p", pick(["", "", "~"]) + pick(DIRECTIONS)],
         lambda: ["-p", "cancel"],
         lambda: ["-o", str(round(rng.uniform(0.02, 0.98), 2))],
@@ -141,6 +159,7 @@ def rule(rng):
         return ["rule", "-r", pick(["head", "tail", "^1", "^2", "*:*:*", "first:*:*"])]
     effects = rng.sample([
         "desktop=" + pick(["^1", "^2", "^3", "a", "next", "last", "any.!occupied", "none"]),
+        "monitor=" + pick(["next", "two", "^3", "none"]),
         "node=" + pick(["@/", "biggest", "last", "@parent", "@/2", "@^2:/", "west", "newest.marked"]),
         "state=" + pick(MODES), "state=" + pick(MODES), "state=wrong",
         "hidden=on", "sticky=on", "follow=on", "focus=off",
@@ -163,10 +182,10 @@ class Session:
         self.processes.append(process)
         return process
 
-    def start(self):
+    def start(self, screens):
         read, write = os.pipe()
         self.run(
-            "Xvfb", "-displayfd", str(write), "-screen", "0", "1280x1024x24",
+            "Xvfb", "-displayfd", str(write), "-screen", "0", "2400x1700x24",
             pass_fds=[write], stderr=subprocess.DEVNULL)
         os.close(write)
         with os.fdopen(read) as f:
@@ -184,6 +203,11 @@ class Session:
         # The pointer must not choose the focus. That is the default, and bspc
         # fails when asked to set a value that is already set.
         assert self.bspc("config", "focus_follows_pointer")[1].strip() == "false"
+        def size(area):
+            return "{2}x{3}+{0}+{1}".format(*area)
+        assert self.bspc("monitor", "-n", screens[0][0], "-g", size(screens[0][1]))[0]
+        for name, area in screens[1:]:
+            assert self.bspc("wm", "-a", name, size(area))[0]
 
     def bspc(self, *args):
         try:
@@ -195,11 +219,18 @@ class Session:
             raise Stop from None
         return r.returncode == 0, r.stdout
 
+    def monitors(self):
+        """Every monitor, and the one that has the focus."""
+        state = json.loads(self.bspc("wm", "-d")[1])
+        monitors = state["monitors"]
+        return monitors, next(m for m in monitors if m["id"] == state["focusedMonitorId"])
+
     def desktops(self):
-        """Every desktop, and which one is shown."""
-        monitor = json.loads(self.bspc("query", "-T", "-m")[1])
-        ids = [d["id"] for d in monitor["desktops"]]
-        return monitor["desktops"], ids.index(monitor["focusedDesktopId"])
+        """Every desktop, and which one has the focus."""
+        monitors, focused = self.monitors()
+        desktops = [d for m in monitors for d in m["desktops"]]
+        ids = [d["id"] for d in desktops]
+        return desktops, ids.index(focused["focusedDesktopId"])
 
     def leaves(self):
         return [n for d in self.desktops()[0] for n in leaves(d["root"])]
@@ -298,10 +329,11 @@ class Session:
             found = self.bspc("query", "-N", "-n", entry["arg"])[1]
             entry["found"] = self.where(before, int(found, 16)) if found else None
         elif op == "list":
-            mods = "." + desktop_selector(rng).partition(".")[2]
-            pick = rng.choice([[], ["-d"], ["-d", desktop_selector(rng)]])
+            mods = "." + desktop_selector(rng).partition(".")[2].partition(":")[0]
+            pick = rng.choice([[], ["-d"], ["-d", desktop_selector(rng)], ["-m", monitor_selector(rng, [])]])
             pick += [] if mods == "." or "#" in mods else ["-d", mods]
             what = rng.choice(["-D", "-N"])
+            # With the recent ones, `-m` means only the desktop that had the focus.
             if re.search(r"(older|newer|last|newest)[^#]*( |$)", " ".join(pick)):
                 # With these, -N lists only the node that had the focus there.
                 what = "-D"
@@ -346,7 +378,10 @@ class Session:
                     args = ["desktop", "-f", desktop_selector(rng)]
                 if "-o" in args:
                     # bspwm takes further names for commands.
-                    args = args[:2 + len(before)]
+                    fewest = min(len(m["desktops"]) for m in self.monitors()[0])
+                    args = args[:args.index("-o") + 1 + fewest]
+            elif rng.random() < 0.1:
+                args = ["config", "-m", monitor_selector(rng, []), "window_gap", str(rng.choice([0, 4]))]
             elif rng.random() < 0.3:
                 args = ["config", "-d", desktop_selector(rng), "window_gap", str(rng.choice([0, 3, 25]))]
             else:
@@ -368,11 +403,19 @@ class Session:
     def finish(self, entry):
         if entry["op"] in ["node", "wm", "config", "desktop", "rule"]:
             before = self.history()
+            shown = {m["id"]: m["focusedDesktopId"] for m in self.monitors()[0]}
             entry["ok"] = self.bspc(*entry["arg"])[0]
             exists = {d["id"] for d in self.desktops()[0]}
             lost = {h for h in before - self.history() if h[0] in exists}
             if lost and (entry["op"] == "desktop" or any(node == 0 for _, node in lost)):
                 # bspwm can forget most of its history when it forgets one place.
+                raise Stop
+            monitors, focused = self.monitors()
+            if {"-s", "-b", "-o"} & set(entry["arg"]) and any(
+                    m is not focused and m["focusedDesktopId"] != shown[m["id"]]
+                    and any(d["id"] == shown[m["id"]] for d in m["desktops"]) for m in monitors):
+                # A monitor without the focus shows the desktop that takes the
+                # place of another one. zbspwm goes on showing the same one.
                 raise Stop
         desktops, entry["shown"] = self.settle()
         if any(d["root"] and not d["root"]["hidden"] and not d["focusedNodeId"] for d in desktops):
@@ -386,8 +429,8 @@ class Session:
             env=self.env, capture_output=True, text=True, check=True).stdout
         stack = [int(i, 16) for i in re.findall("0x[0-9a-f]+", stack)]
         entry["stack"] = [self.windows[i][0] for i in stack if i in self.windows]
-        # Without the name of the monitor.
-        entry["report"] = self.bspc("subscribe", "-c", "1")[1].partition(":")[2]
+        entry["report"] = self.bspc("subscribe", "-c", "1")[1]
+        entry["gaps"] = [m["windowGap"] for m in self.monitors()[0]]
         entry["desktops"] = [{
             "name": d["name"],
             "gap": d["windowGap"],
@@ -417,17 +460,17 @@ def record(seed):
     with tempfile.TemporaryDirectory() as work:
         session = Session(work)
         try:
-            session.start()
-            monitor = json.loads(session.bspc("query", "-T", "-m")[1])
+            screens = SCREENS[:1 + seed % 3]
+            session.start(screens)
             rng = random.Random(seed)
             steps = []
             try:
                 while len(steps) < STEPS:
                     steps.append(session.step(rng, steps))
-            except (json.JSONDecodeError, Stop):
+            except (json.JSONDecodeError, UnicodeDecodeError, Stop):
                 # Or bspwm divides by zero when a node has no size, and prints "nan".
                 print(f"run {seed} ends after {len(steps)} steps")
-            return rect(monitor["rectangle"]), steps
+            return {"screens": screens, "steps": steps}
         finally:
             session.stop()
 
@@ -436,6 +479,6 @@ FIRST_SEED = int(sys.argv[2]) if len(sys.argv) > 2 else 0
 with ThreadPoolExecutor(RUNS) as pool:
     results = list(pool.map(record, range(FIRST_SEED, FIRST_SEED + RUNS)))
 with open(sys.argv[1], "w") as f:
-    json.dump({"area": results[0][0], "runs": [r for _, r in results]}, f, separators=(",", ":"))
+    json.dump({"runs": results}, f, separators=(",", ":"))
     f.write("\n")
-print(f"recorded {sum(len(steps) for _, steps in results)} steps")
+print(f"recorded {sum(len(run["steps"]) for run in results)} steps")

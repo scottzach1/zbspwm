@@ -3,7 +3,7 @@
 #[path = "../../../crates/core/tests/check/mod.rs"]
 mod check;
 
-use zbspwm_core::{Command, Effect, NodeId, PointerAction, Rect, State, Window};
+use zbspwm_core::{Command, Effect, NodeId, PointerAction, Rect, Screen, State, Window};
 
 /// As many as fit on a screen, so that a run stays quick.
 const WINDOWS: usize = 16;
@@ -81,6 +81,24 @@ impl Session {
         if what == "area" {
             let area = Rect::new(first, x, y.max(1), number().max(1));
             self.state.set_area(area);
+            return;
+        }
+        if what == "screens" {
+            // One bit for each. Bars leave little.
+            let names = ["one", "two", "three"].into_iter().enumerate();
+            let screens = names
+                .filter(|(at, _)| first >> at & 1 == 1)
+                .map(|(at, name)| {
+                    let left = i32::try_from(at).unwrap_or_default() * 1300;
+                    let area = Rect::new(left, 0, 1000 + x.max(0) % 300, 720);
+                    let free_area = Rect::new(left, y.clamp(0, 700), area.width, 20);
+                    Screen {
+                        name: name.into(),
+                        area,
+                        free_area,
+                    }
+                });
+            self.state.set_screens(&screens.collect::<Vec<_>>());
             return;
         }
         let index = usize::try_from(first).unwrap_or_default();

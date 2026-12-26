@@ -55,7 +55,7 @@ pub struct Filter(Vec<(Property, bool)>);
 enum Property {
     Automatic,
     Focused,
-    /// Focused on the shown desktop. The negation needs neither to hold.
+    /// Focused on a desktop on screen. The negation needs neither to hold.
     Active,
     Leaf,
     Window,
@@ -225,13 +225,14 @@ impl State {
         };
         let window = tree.window(id);
         let is_shown = place.desktop == self.shown();
+        let is_active = self.is_active(place.desktop);
         let has_focus = self.desktop(place.desktop).focus == Some(id);
         filter.0.iter().all(|&(property, wanted)| {
             let holds = match property {
                 Property::Automatic => node.presel.is_none(),
                 Property::Focused => has_focus && is_shown,
-                Property::Active if wanted => has_focus && is_shown,
-                Property::Active => has_focus || is_shown,
+                Property::Active if wanted => has_focus && is_active,
+                Property::Active => has_focus || is_active,
                 Property::Leaf | Property::Window => window.is_some(),
                 Property::Local => place.desktop == from.desktop,
                 Property::Flag(flag) => tree.has_flag(id, flag),
@@ -323,7 +324,7 @@ impl State {
         let is_tiled = |place: &Place| place.node.is_some_and(|id| !tree.is_vacant(id));
         let area = |place: &Place| place.node.map_or(0, |id| self.area_of(id));
         match base {
-            Base::Direction(dir) => self.neighbor(from.node?, *dir, fits),
+            Base::Direction(dir) => self.neighbor(from, *dir, fits),
             Base::Next => self.after(from).into_iter().find(fits),
             Base::Prev => self.after(from).into_iter().rev().find(fits),
             Base::Older => recall(true),

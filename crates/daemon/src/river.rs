@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use wayland_client::protocol::wl_buffer::WlBuffer;
 use wayland_client::protocol::wl_compositor::WlCompositor;
+use wayland_client::protocol::wl_output::{self, WlOutput};
 use wayland_client::protocol::wl_region::WlRegion;
 use wayland_client::protocol::wl_registry::{self, WlRegistry};
 use wayland_client::protocol::wl_surface::WlSurface;
@@ -17,8 +18,8 @@ use wayland_protocols::wp::single_pixel_buffer::v1::client::wp_single_pixel_buff
 use wayland_protocols::wp::viewporter::client::wp_viewport::WpViewport;
 use wayland_protocols::wp::viewporter::client::wp_viewporter::WpViewporter;
 use zbspwm_core::{
-    Color, Command, Drag, Effect, Mode, NodeId, Placement, PointerAction, Rect, RuleAction, State,
-    Window, Wishes,
+    Color, Command, Drag, Effect, Mode, NodeId, Placement, PointerAction, Rect, RuleAction, Screen,
+    State, Window, Wishes,
 };
 use zbspwm_hotkeys::{Hotkeys, Key};
 
@@ -81,11 +82,12 @@ struct ManagedWindow {
     answered: bool,
     /// What the window was last told. Unknown at first, like `visible`.
     mode: Option<Mode>,
+    /// Where it is, for a fullscreen one that moves.
+    output: Option<RiverOutputV1>,
     /// The window asked to become fullscreen, or to stop.
     wants_fullscreen: Option<bool>,
     /// It belongs to another window, as a dialog does.
     has_parent: bool,
-    /// Its smallest size is also its largest.
     /// Unknown at first, because an earlier zbspwm may have hidden it.
     visible: Option<bool>,
     /// There was no room for it, so it was asked to close. It stays hidden if it
@@ -104,6 +106,7 @@ impl ManagedWindow {
     fn inform(&mut self, placement: &Placement, output: &Output) {
         let area = output.area;
         let old = self.mode.replace(placement.mode);
+        let has_moved = self.output.replace(output.proxy.clone()) != self.output;
         if old != Some(placement.mode) {
             let is_floating = placement.mode == Mode::Floating;
             let edges = if is_floating {
@@ -120,6 +123,8 @@ impl ManagedWindow {
                 self.proxy.inform_not_fullscreen();
                 self.proposed = None;
             }
+        } else if has_moved && placement.mode == Mode::Fullscreen {
+            self.proxy.fullscreen(&output.proxy);
         }
         // For the size that a floating window chooses itself.
         let border = 2 * placement.border;
@@ -147,15 +152,16 @@ struct Output {
     area: Rect,
     /// What bars leave of it. River tells it shortly after the output.
     free_area: Option<Rect>,
-    /// Whether bars and menus open here if they do not choose.
-    is_default: bool,
+    /// The global with its name.
+    global: Option<u32>,
     removed: bool,
 }
 
-impl Output {
-    fn is_ready(&self) -> bool {
-        self.layers.is_none() || self.free_area.is_some()
-    }
+/// What Wayland itself says about an output.
+struct Global {
+    proxy: WlOutput,
+    /// Such as `HDMI-A-1`. It arrives after the output too.
+    name: Option<String>,
 }
 
 /// Whether a bar or menu has the keyboard.
@@ -228,6 +234,9 @@ pub struct River {
     state: State,
     windows: Vec<ManagedWindow>,
     outputs: Vec<Output>,
+    globals: BTreeMap<u32, Global>,
+    /// Where bars and menus open if they do not choose.
+    default_output: Option<RiverOutputV1>,
     seats: Vec<Seat>,
     hotkeys: Hotkeys,
     /// When to give up on a chain of hotkeys.
@@ -276,6 +285,8 @@ impl River {
             unsaved: false,
             windows: Vec::new(),
             outputs: Vec::new(),
+            globals: BTreeMap::new(),
+            default_output: None,
             seats: Vec::new(),
             hotkeys,
             chain_ends: None,
@@ -328,6 +339,7 @@ impl River {
             Command::QueryTree(_)
                 | Command::QueryNodes(_)
                 | Command::QueryDesktops { .. }
+                | Command::QueryMonitors { .. }
                 | Command::GetConfig(..)
                 | Command::Subscribe(_)
                 | Command::Rule(RuleAction::List)
@@ -407,11 +419,17 @@ impl River {
         }
     }
 
-    /// Whether the area for windows is not known yet. They stay as they are, which
-    /// avoids a second layout after each restart.
+    fn name_of(&self, output: &Output) -> Option<&str> {
+        self.globals.get(&output.global?)?.name.as_deref()
+    }
+
+    /// Whether something about an output is not known yet. Windows stay as they are,
+    /// which avoids a second layout after each restart.
     fn is_waiting(&self) -> bool {
-        let output = self.outputs.first();
-        output.is_some_and(|output| !output.is_ready())
+        self.outputs.iter().any(|output| {
+            let has_area = output.layers.is_none() || output.free_area.is_some();
+            !has_area || self.name_of(output).is_none()
+        })
     }
 
     fn manage(&mut self) {
@@ -434,18 +452,38 @@ impl River {
         if !self.is_waiting() {
             self.shown = self.state.placements();
             self.preselected = self.state.preselected();
-        }
-        if let Some(output) = self.outputs.first().filter(|output| output.is_ready()) {
-            for placement in &self.shown {
-                let mut windows = self.windows.iter_mut();
-                if let Some(window) = windows.find(|w| w.node == Some(placement.node)) {
-                    window.inform(placement, output);
-                }
-            }
+            self.inform_windows();
         }
         self.update_focus();
         manager.manage_finish();
         self.unsaved = true;
+    }
+
+    fn inform_windows(&mut self) {
+        let (globals, outputs) = (&self.globals, &self.outputs);
+        let monitors = self.state.monitors();
+        let output_of = |id| {
+            let screen = &monitors.iter().find(|monitor| monitor.id == id)?.screen;
+            outputs.iter().find(|output| {
+                let global = output.global.and_then(|global| globals.get(&global));
+                global.is_some_and(|global| global.name.as_ref() == Some(screen))
+            })
+        };
+        for placement in &self.shown {
+            let output = self.state.monitor_of(placement.node).and_then(output_of);
+            let mut windows = self.windows.iter_mut();
+            let window = windows.find(|w| w.node == Some(placement.node));
+            if let Some((window, output)) = window.zip(output) {
+                window.inform(placement, output);
+            }
+        }
+        if let Some(output) = output_of(self.state.focused_monitor())
+            && self.default_output.as_ref() != Some(&output.proxy)
+            && let Some(layers) = &output.layers
+        {
+            layers.set_default();
+            self.default_output = Some(output.proxy.clone());
+        }
     }
 
     /// Notes the size of a window, which chooses it itself when it starts to
@@ -495,15 +533,18 @@ impl River {
             }
             !output.removed
         });
-        // One monitor for now. Without any, the last layout stays.
-        if let Some(output) = self.outputs.first_mut().filter(|output| output.is_ready()) {
-            let free = output.free_area.unwrap_or(output.area);
-            self.state.set_areas(output.area, free);
-            if let Some(layers) = output.layers.as_ref().filter(|_| !output.is_default) {
-                layers.set_default();
-                output.is_default = true;
-            }
+        if self.is_waiting() {
+            return;
         }
+        let screens = self.outputs.iter().filter_map(|output| {
+            Some(Screen {
+                name: self.name_of(output)?.into(),
+                area: output.area,
+                free_area: output.free_area.unwrap_or(output.area),
+            })
+        });
+        let screens: Vec<_> = screens.collect();
+        self.state.set_screens(&screens);
     }
 
     fn update_windows(&mut self) {
@@ -522,7 +563,7 @@ impl River {
             self.match_windows();
         }
         // The split direction depends on the area, so wait until there is one.
-        if !self.outputs.first().is_some_and(Output::is_ready) {
+        if self.outputs.is_empty() || self.is_waiting() {
             return;
         }
         let state = &mut self.state;
@@ -873,13 +914,19 @@ impl Dispatch<WlRegistry, ()> for River {
         _: &Connection,
         queue: &QueueHandle<Self>,
     ) {
-        let wl_registry::Event::Global {
-            name,
-            interface,
-            version,
-        } = event
-        else {
-            return;
+        let (name, interface, version) = match event {
+            wl_registry::Event::Global {
+                name,
+                interface,
+                version,
+            } => (name, interface, version),
+            wl_registry::Event::GlobalRemove { name } => {
+                if let Some(global) = river.globals.remove(&name) {
+                    global.proxy.release();
+                }
+                return;
+            }
+            _ => return,
         };
         if interface == RiverWindowManagerV1::interface().name && version >= WINDOW_MANAGER_VERSION
         {
@@ -897,6 +944,9 @@ impl Dispatch<WlRegistry, ()> for River {
         } else if interface == RiverLayerShellV1::interface().name && version >= LAYER_SHELL_VERSION
         {
             river.layer_shell = Some(registry.bind(name, LAYER_SHELL_VERSION, queue, ()));
+        } else if interface == WlOutput::interface().name && version >= 4 {
+            let proxy = registry.bind(name, 4, queue, name);
+            river.globals.insert(name, Global { proxy, name: None });
         } else if interface == WlCompositor::interface().name && version >= 4 {
             river.painter.compositor = Some(registry.bind(name, 4, queue, ()));
         } else if interface == WpSinglePixelBufferManagerV1::interface().name {
@@ -964,6 +1014,7 @@ impl Dispatch<RiverWindowManagerV1, ()> for River {
                 bounds: None,
                 answered: false,
                 mode: None,
+                output: None,
                 wants_fullscreen: None,
                 has_parent: false,
                 visible: None,
@@ -977,7 +1028,7 @@ impl Dispatch<RiverWindowManagerV1, ()> for River {
                     proxy: id,
                     area: Rect::default(),
                     free_area: None,
-                    is_default: false,
+                    global: None,
                     removed: false,
                 });
             }
@@ -1085,11 +1136,33 @@ impl Dispatch<RiverOutputV1, ()> for River {
         };
         match event {
             Event::Removed => output.removed = true,
+            Event::WlOutput { name } => output.global = Some(name),
             Event::Position { x, y } => (output.area.x, output.area.y) = (x, y),
             Event::Dimensions { width, height } => {
                 (output.area.width, output.area.height) = (width, height);
             }
             _ => {}
+        }
+    }
+}
+
+impl Dispatch<WlOutput, u32> for River {
+    fn event(
+        river: &mut Self,
+        _: &WlOutput,
+        event: wl_output::Event,
+        global: &u32,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wl_output::Event::Name { name } = event
+            && let Some(global) = river.globals.get_mut(global)
+        {
+            global.name = Some(name);
+            // River does not start a sequence for it.
+            if let Some(manager) = &river.manager {
+                manager.manage_dirty();
+            }
         }
     }
 }

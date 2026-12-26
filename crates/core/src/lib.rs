@@ -6,6 +6,7 @@ mod command;
 mod desktop;
 mod geometry;
 mod history;
+mod monitor;
 mod pointer;
 mod rule;
 mod selector;
@@ -13,11 +14,12 @@ mod state;
 mod tree;
 
 pub use command::{
-    Command, ConfigKey, ConfigName, Effect, Flag, NodeAction, Outcome, Query, Target,
+    Command, ConfigKey, ConfigName, Effect, Flag, NodeAction, Outcome, Query, Scope, Target,
 };
 pub use desktop::{Desktop, DesktopAction, DesktopFilter, DesktopSelector, Layout, MonitorAction};
 pub use geometry::{Direction, Rect};
 pub use history::Place;
+pub use monitor::{Monitor, MonitorFilter, MonitorId, MonitorSelector, Screen};
 pub use pointer::{Drag, Modifier, PointerAction};
 pub use rule::{Rule, RuleAction, Wishes};
 pub use selector::{Filter, Selector};

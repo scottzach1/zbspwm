@@ -68,8 +68,8 @@ week, without missing anything.
   match the app id, so rules that rely on the instance, such as `win0` for
   JetBrains, need rewriting.
 - Rules know `node`, `desktop`, `state`, `split_dir`, `split_ratio`,
-  `rectangle`, `center`, `follow`, `focus` and the flags. As in bspwm, anything
-  else has no effect, which here includes `monitor`, `layer`, `border`, `manage`
+  `rectangle`, `center`, `follow`, `focus`, `monitor` and the flags. As in bspwm,
+  anything else has no effect, which here includes `layer`, `border`, `manage`
   and `honor_size_hints`.
 - `bspc scratchpad NAME` is not in bspwm. It brings the windows with that name to
   the desktop on screen and focuses the top one, or hides them if one is there
@@ -121,8 +121,27 @@ week, without missing anything.
   words before a mistake.
 - Only splits have a ratio and a direction. bspwm also keeps both for windows,
   where nothing uses them.
-- There is one monitor, called `MONITOR`. So `bspc desktop -m` and most
-  `bspc monitor` options are unknown.
+- Monitors are called what river calls them, such as `HDMI-A-1`, and they come
+  and go with river's outputs. Their place and size are not zbspwm's choice, so
+  `bspc monitor -r` and `-g` do not exist, nor do settings such as
+  `remove_unplugged_monitors`. kanshi or `wlr-randr` arranges monitors.
+- The desktops of a monitor that is unplugged wait on another one, and go home
+  when it returns, although a name given with `monitor -n` is lost. By default,
+  bspwm leaves them out of sight on the monitor that is gone. Without any
+  monitor, everything stays as it is.
+- While they wait, `monitor -d` renames and removes only the other desktops of
+  the monitor that they are on, unless there are no others.
+- Monitors are in the order of their places, from the top and then the left.
+  `monitor -s` changes that until one is plugged in or out, or moves. bspwm goes
+  by the order from the X server, and adds new ones at the end. No monitor is the
+  primary one. The first one takes that role.
+- The pointer does not focus an empty monitor, because river only tells when it
+  enters a window. Use a hotkey, such as for `bspc monitor -f next`.
+- Swapping desktops between monitors never changes which place is on screen. In
+  bspwm, an unfocused monitor can end up with another desktop than before.
+- `query -m last` and the like pick a monitor. bspwm then only
+  looks at one of its desktops.
+- `pointed` is unknown, for monitors, desktops and windows.
 - `bspc subscribe` only knows `report`, without `--fifo`. A report is sent when
   it differs from the last one, and a reader that is slow skips to the newest.
 - With `focus_follows_pointer`, the focus moves as soon as the pointer enters a

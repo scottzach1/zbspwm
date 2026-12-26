@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::state::State;
-use crate::{Direction, Mode, NodeId, Rect};
+use crate::{Direction, Mode, MonitorId, NodeId, Rect};
 
 /// What a mouse button does together with the modifier.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -166,14 +166,24 @@ impl State {
                     node.is_some_and(|node| node.shape.is_tiled())
                 };
                 let other = self.window_at(at).filter(|&other| other != id);
-                if let Some(other) = other.filter(is_tiled) {
-                    self.swap(id, other, false);
+                match other {
+                    Some(other) if self.monitor_of(other) == self.monitor_of(id) => {
+                        if is_tiled(&other) {
+                            self.swap(id, other, false);
+                        }
+                    }
+                    _ => {
+                        if let Some(to) = self.monitor_at(at.0, at.1) {
+                            self.carry_to(id, to);
+                        }
+                    }
                 }
             }
             Drag::Move => {
                 if let Some(rect) = shape.floating.filter(|_| shape.mode == Mode::Floating) {
                     let (x, y) = (rect.x.saturating_add(dx), rect.y.saturating_add(dy));
                     self.set_floating(id, Rect { x, y, ..rect });
+                    self.carry_to(id, self.monitor_near(Rect { x, y, ..rect }));
                 }
             }
             Drag::Resize {
@@ -185,6 +195,17 @@ impl State {
             }
         }
         self.finish();
+    }
+
+    /// Gives a window to a monitor, and keeps the focus on it.
+    fn carry_to(&mut self, id: NodeId, to: MonitorId) {
+        if self.monitor_of(id) != Some(to) {
+            let had_focus = self.focused() == Some(id);
+            self.transfer(id, self.place_on(to), true);
+            if had_focus {
+                self.focus(id);
+            }
+        }
     }
 
     /// The highest window at a position, including its border.

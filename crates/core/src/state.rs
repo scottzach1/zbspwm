@@ -12,8 +12,8 @@ use crate::history::{History, Place};
 use crate::rule::{self, Pattern, Rule, Wishes};
 use crate::{
     Axis, Command, ConfigKey, ConfigName, Desktop, DesktopId, Direction, Effect, Flag, Kind,
-    Layout, Mode, Modifier, NodeAction, NodeId, Outcome, PointerAction, Presel, Query, Rect,
-    Target, Tree, Window,
+    Layout, Mode, Modifier, Monitor, MonitorId, NodeAction, NodeId, Outcome, PointerAction, Presel,
+    Query, Rect, Scope, Target, Tree, Window,
 };
 
 #[derive(Default, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -50,6 +50,8 @@ pub struct Config {
     pub split_ratio: f64,
     pub normal_border_color: Color,
     pub focused_border_color: Color,
+    /// Of the focused window on the other monitors.
+    pub active_border_color: Color,
     pub borderless_monocle: bool,
     pub gapless_monocle: bool,
     /// Whether to colour the place that a preselection keeps for the next window.
@@ -78,6 +80,11 @@ impl Default for Config {
                 g: 0x7f,
                 b: 0x7f,
             },
+            active_border_color: Color {
+                r: 0x54,
+                g: 0x53,
+                b: 0x50,
+            },
             borderless_monocle: false,
             gapless_monocle: false,
             presel_feedback: true,
@@ -105,9 +112,6 @@ fn gap_of(config: &Config, desktop: &Desktop) -> i32 {
     }
 }
 
-/// What bspwm calls a monitor without a name.
-const MONITOR: &str = "MONITOR";
-
 /// Where a window goes on screen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Placement {
@@ -130,17 +134,14 @@ pub const MAX_SAVED: usize = 16 << 20;
 pub struct State {
     pub(crate) tree: Tree,
     pub(crate) config: Config,
-    /// Not saved. The compositor reports it again.
-    #[serde(skip)]
-    area: Rect,
-    /// What bars leave of it for tiled windows.
-    #[serde(skip)]
-    free_area: Rect,
-    /// In the order that the user gave them. There is always one.
+    /// There is always one, which has the keyboard.
+    pub(crate) monitors: Vec<Monitor>,
+    pub(crate) last_monitor: u32,
+    pub(crate) focused_monitor: MonitorId,
+    /// In the order of their monitors, and then in the one that the user gave them.
+    /// Every monitor has one at least.
     pub(crate) desktops: Vec<Desktop>,
     pub(crate) last_desktop: u32,
-    /// The desktop on screen, which has the keyboard.
-    shown: DesktopId,
     pub(crate) history: History,
     /// Every window, from the bottom to the top.
     stack: Vec<NodeId>,
@@ -160,17 +161,20 @@ impl Default for State {
             id: DesktopId(1),
             name: "Desktop".into(),
             window_gap: config.window_gap,
+            monitor: MonitorId(1),
+            home: None,
             layout: Layout::default(),
             focus: None,
         };
+        let monitor = Monitor::new(MonitorId(1), desktop.id, config.window_gap);
         Self {
             tree: Tree::default(),
             config,
-            area: Rect::default(),
-            free_area: Rect::default(),
+            monitors: vec![monitor],
+            last_monitor: 1,
+            focused_monitor: MonitorId(1),
             desktops: vec![desktop],
             last_desktop: 1,
-            shown: DesktopId(1),
             history: History::default(),
             stack: Vec::new(),
             lost_focus: false,
@@ -190,13 +194,14 @@ impl Config {
 }
 
 impl State {
-    /// Loads a saved state, or nothing if it is damaged. Call `set_area` before
+    /// Loads a saved state, or nothing if it is damaged. Call `set_screens` before
     /// using the layout.
     pub fn from_json(text: &str) -> Option<Self> {
         let mut state: Self = serde_json::from_str(text).ok()?;
         if !state.tree.is_valid()
             || !state.config.is_valid()
             || !state.has_valid_desktops()
+            || !state.has_valid_monitors()
             || !rule::are_valid(&state.rules)
         {
             return None;
@@ -212,11 +217,11 @@ impl State {
             let is_visible = |id: &NodeId| !state.tree.is_hidden(*id);
             desktop.focus = desktop.focus.filter(is_here).filter(is_visible);
         }
-        let shown = state.tree.on_desktop(state.shown);
         for desktop in state.tree.desktops().collect::<Vec<_>>() {
+            let is_active = state.is_active(desktop);
             for id in state.tree.on_desktop(desktop) {
                 if let Some(node) = state.tree.get_mut(id) {
-                    node.flags.sticky &= shown.contains(&id);
+                    node.flags.sticky &= is_active;
                 }
             }
         }
@@ -247,7 +252,6 @@ impl State {
         let ids: BTreeSet<_> = self.desktops.iter().map(|desktop| desktop.id).collect();
         let gaps = self.desktops.iter().map(|desktop| desktop.window_gap);
         ids.len() == self.desktops.len()
-            && ids.contains(&self.shown)
             && self.tree.desktops().all(|id| ids.contains(&id))
             && ids.iter().all(|id| (1..=self.last_desktop).contains(&id.0))
             && self.last_desktop <= u32::MAX / 2
@@ -272,24 +276,25 @@ impl State {
         self.tree.window_mut(id)
     }
 
-    /// Whether a node is on the desktop on screen and not hidden.
+    /// Whether a node is on a desktop on screen and not hidden.
     pub fn is_on_screen(&self, id: NodeId) -> bool {
-        self.tree.desktop_of(id) == Some(self.shown) && !self.tree.is_hidden(id)
+        let desktop = self.tree.desktop_of(id);
+        desktop.is_some_and(|desktop| self.is_active(desktop)) && !self.tree.is_hidden(id)
     }
 
-    /// The desktop on screen.
+    /// The desktop on screen that has the keyboard.
     pub fn shown(&self) -> DesktopId {
-        self.shown
+        self.monitor(self.focused_monitor).shown
     }
 
     /// The focused node, which can be a split.
     pub fn focused(&self) -> Option<NodeId> {
-        self.desktop(self.shown).focus
+        self.desktop(self.shown()).focus
     }
 
     pub(crate) fn here(&self) -> Place {
         Place {
-            desktop: self.shown,
+            desktop: self.shown(),
             node: self.focused(),
         }
     }
@@ -318,37 +323,39 @@ impl State {
         if chosen.is_some_and(|id| self.tree.is_hidden(id)) {
             return false;
         }
-        if desktop != self.shown {
+        if desktop != self.shown() {
             self.lose_focus(self.focused());
+        }
+        let monitor = self.desktop(desktop).monitor;
+        let old = self.monitor(monitor).shown;
+        if desktop != old {
             let is_sticky = |id: &NodeId| self.tree.has_flag(*id, Flag::Sticky);
-            chosen = self
-                .focused()
-                .filter(is_sticky)
-                .filter(|_| node.is_none())
-                .or(chosen);
-            for id in self.sticky_nodes() {
+            let kept = self.desktop(old).focus.filter(is_sticky);
+            chosen = kept.filter(|_| node.is_none()).or(chosen);
+            for id in self.sticky_nodes(old) {
                 let node = self.desktop(desktop).focus;
                 self.transfer(id, Place { desktop, node }, false);
             }
             chosen = chosen.or(self.desktop(desktop).focus);
-            self.shown = desktop;
+            self.monitor_mut(monitor).shown = desktop;
         }
+        self.focused_monitor = monitor;
         self.set_focus(desktop, chosen);
         true
     }
 
-    /// The sticky nodes that are not below another one. All are on the desktop on
-    /// screen.
-    pub(crate) fn sticky_nodes(&self) -> Vec<NodeId> {
+    /// The sticky nodes of a desktop that are not below another one. There are only
+    /// some on desktops on screen.
+    pub(crate) fn sticky_nodes(&self, desktop: DesktopId) -> Vec<NodeId> {
         let is_sticky = |id: NodeId| self.tree.has_flag(id, Flag::Sticky);
-        let mut ids = self.tree.on_desktop(self.shown);
+        let mut ids = self.tree.on_desktop(desktop);
         ids.retain(|&id| is_sticky(id) && !self.tree.ancestors(id).any(is_sticky));
         ids
     }
 
     /// Focuses a node on its desktop, or without one the most recent there.
     pub(crate) fn refocus(&mut self, desktop: DesktopId, node: Option<NodeId>) {
-        if desktop == self.shown {
+        if desktop == self.shown() {
             self.show(desktop, node);
             return;
         }
@@ -381,8 +388,10 @@ impl State {
             self.uncover(desktop, node);
         }
         self.desktop_mut(desktop).focus = node;
-        let is_shown = desktop == self.shown;
-        self.history.record(Place { desktop, node }, is_shown);
+        let is_shown = desktop == self.shown();
+        let near = self.desktops_on(self.desktop(desktop).monitor);
+        self.history
+            .record(Place { desktop, node }, is_shown, &near);
         let stays = |id| self.keeps_order && self.layer(id) == 1;
         if let Some(node) = node.filter(|&id| !stays(id)) {
             self.restack(node, true);
@@ -393,7 +402,7 @@ impl State {
     /// another desktop, the X server gives the focus to the root window. bspwm hears of that after
     /// the command, and focuses its own choice again. That makes it the most
     /// recent and raises it. A split never had the X server's focus.
-    fn lose_focus(&mut self, old: Option<NodeId>) {
+    pub(crate) fn lose_focus(&mut self, old: Option<NodeId>) {
         self.lost_focus |= old.is_some_and(|old| self.tree.window(old).is_some());
     }
 
@@ -449,8 +458,9 @@ impl State {
         if self.tree.has_flag(id, flag) == value {
             return;
         }
-        if flag == Flag::Sticky && desktop != self.shown {
-            self.transfer(id, self.here(), false);
+        if flag == Flag::Sticky && !self.is_active(desktop) {
+            let to = self.place_on(self.desktop(desktop).monitor);
+            self.transfer(id, to, false);
         }
         let ids = match flag {
             Flag::Hidden => self.tree.leaves_below(id),
@@ -467,7 +477,7 @@ impl State {
             }
             let focus = self.desktop(desktop).focus;
             if focus.is_none_or(|focus| self.tree.contains(id, focus)) {
-                if desktop == self.shown {
+                if desktop == self.shown() {
                     self.lose_focus(focus);
                 }
                 self.desktop_mut(desktop).focus = None;
@@ -476,7 +486,7 @@ impl State {
         }
     }
 
-    /// Hides the windows that fit if one of them is on screen. Otherwise brings
+    /// Hides the windows that fit if one of them is on the focused desktop. Otherwise brings
     /// all of them there and focuses the top one. Returns whether it shows them.
     fn toggle_scratchpad(&mut self, pattern: &Pattern) -> Result<bool, String> {
         let fits = |id: &NodeId| self.tree.window(*id).is_some_and(|w| pattern.matches(w));
@@ -484,9 +494,13 @@ impl State {
         let Some(&top) = ids.last() else {
             return Err("scratchpad: There is no such window.\n".into());
         };
-        let show = !ids.iter().any(|&id| self.is_on_screen(id));
+        let shown = Some(self.shown());
+        let is_here = |&id: &NodeId| self.tree.desktop_of(id) == shown;
+        let show = !ids
+            .iter()
+            .any(|id| is_here(id) && !self.tree.is_hidden(*id));
         for &id in &ids {
-            if show && self.tree.desktop_of(id) != Some(self.shown) {
+            if show && self.tree.desktop_of(id) != shown {
                 self.transfer(id, self.here(), false);
             }
             self.set_flag(id, Flag::Hidden, !show);
@@ -561,7 +575,7 @@ impl State {
         let (x, y) = match shape.floating {
             Some(old) if !is_centered => (old.x, old.y),
             _ => {
-                let (area, border) = (self.area, self.config.border_width);
+                let (area, border) = (self.area_for(id), self.config.border_width);
                 let middle = |start: i32, length: i32, size: i32| {
                     start + (length - size).max(0) / 2 - border
                 };
@@ -577,16 +591,10 @@ impl State {
         }
     }
 
-    /// Sets the area of the monitor, without any bars.
-    pub fn set_area(&mut self, area: Rect) {
-        self.set_areas(area, area);
-    }
-
-    /// Sets the area of the monitor and the part of it that bars leave free. Only
-    /// tiled windows avoid bars, as with the padding of a monitor in bspwm.
-    pub fn set_areas(&mut self, area: Rect, free: Rect) {
-        (self.area, self.free_area) = (area, free);
-        self.arrange();
+    /// The whole monitor of a node.
+    fn area_for(&self, id: NodeId) -> Rect {
+        let monitor = self.monitor_of(id);
+        self.monitor(monitor.unwrap_or(self.focused_monitor)).area
     }
 
     /// Whether there are already so many windows that no other can be added.
@@ -686,7 +694,7 @@ impl State {
         }
     }
 
-    /// Whether a node cannot leave the desktop on screen.
+    /// Whether a node has to stay on a desktop on screen.
     fn is_stuck(&self, id: NodeId) -> bool {
         let mut ids = self.tree.below(id).into_iter();
         ids.any(|id| self.tree.has_flag(id, Flag::Sticky))
@@ -694,7 +702,7 @@ impl State {
 
     /// Like `transfer`, but sticky nodes stay on screen.
     fn move_to(&mut self, id: NodeId, to: Place, follow: bool) -> bool {
-        (to.desktop == self.shown || !self.is_stuck(id)) && self.transfer(id, to, follow)
+        (self.is_active(to.desktop) || !self.is_stuck(id)) && self.transfer(id, to, follow)
     }
 
     /// Takes a node out of its place and inserts it next to another. To `follow`
@@ -722,6 +730,7 @@ impl State {
         let lost_focus = focus.is_some() && self.desktop(from).focus.is_none();
         let had_focus = self.desktop(to.desktop).focus.is_some();
         self.attach(id, to);
+        self.adapt_between(id, from, to.desktop);
         // Before sticky windows come along, so that none of them is chosen.
         if !had_focus && !self.tree.is_hidden(id) {
             self.desktop_mut(to.desktop).focus = Some(id);
@@ -730,7 +739,7 @@ impl State {
             self.forget(id);
         }
         self.restack(id, false);
-        let was_shown = from == self.shown;
+        let was_shown = from == self.shown();
         if from == to.desktop {
             if lost_focus {
                 let moved = Some(id).filter(|&id| !self.tree.is_hidden(id));
@@ -773,6 +782,8 @@ impl State {
             return false;
         }
         if on_a != on_b {
+            self.adapt_between(a, on_a, on_b);
+            self.adapt_between(b, on_b, on_a);
             for id in [a, b] {
                 for id in self.tree.below(id) {
                     self.forget(id);
@@ -792,7 +803,7 @@ impl State {
         if focus_b.is_some() {
             self.desktop_mut(on_b).focus = new_b;
         }
-        let shown = self.shown;
+        let shown = self.shown();
         for (focus, on, other) in [(focus_a, on_a, on_b), (focus_b, on_b, on_a)] {
             if focus.is_some() {
                 if on == shown && follow {
@@ -809,7 +820,10 @@ impl State {
         }
         let mut ends = [(on_a, focus_a), (on_b, focus_b)].into_iter();
         let end = ends.find(|(on, _)| *on == shown);
-        self.lose_focus(end.and_then(|(_, focus)| focus));
+        // A window that goes from one monitor to another stays on screen.
+        if !(self.is_active(on_a) && self.is_active(on_b)) {
+            self.lose_focus(end.and_then(|(_, focus)| focus));
+        }
         true
     }
 
@@ -854,13 +868,13 @@ impl State {
     }
 
     pub(crate) fn arrange(&mut self) {
-        let Rect {
-            x,
-            y,
-            width,
-            height,
-        } = self.free_area;
         for desktop in &self.desktops {
+            let Rect {
+                x,
+                y,
+                width,
+                height,
+            } = self.monitor(desktop.monitor).free_area;
             let gap = gap_of(&self.config, desktop);
             let rect = Rect::new(x + gap, y + gap, width - gap, height - gap);
             let is_monocle = desktop.layout == Layout::Monocle;
@@ -890,12 +904,8 @@ impl State {
             let (width, height) = (cell.width - gap, cell.height - gap);
             return Rect::new(cell.x, cell.y, width.max(0), height.max(0));
         }
-        let unknown = Rect::new(
-            self.area.x + self.area.width / 2,
-            self.area.y + self.area.height / 2,
-            0,
-            0,
-        );
+        let area = self.area_for(id);
+        let unknown = Rect::new(area.x + area.width / 2, area.y + area.height / 2, 0, 0);
         let floating = node.shape.floating.unwrap_or(unknown);
         let border = self.border(id);
         let bleed = gap + 2 * border;
@@ -909,7 +919,7 @@ impl State {
                 Rect::new(x, y, width, height)
             }
             Mode::Floating => floating,
-            Mode::Fullscreen => self.area,
+            Mode::Fullscreen => area,
         }
     }
 
@@ -932,19 +942,32 @@ impl State {
 
     /// Where the windows on screen go, from the bottom to the top.
     pub fn placements(&self) -> Vec<Placement> {
-        let shown: BTreeSet<_> = self.tree.leaves(self.shown).into_iter().collect();
+        let shown: BTreeSet<_> = self.leaves_on_screen().collect();
         let is_visible = |id: &&NodeId| shown.contains(id) && !self.tree.is_hidden(**id);
         let stack = self.stack.iter().filter(is_visible);
         stack.map(|&id| self.placement(id)).collect()
     }
 
+    fn leaves_on_screen(&self) -> impl Iterator<Item = NodeId> {
+        let monitors = self.monitors.iter();
+        monitors.flat_map(|monitor| self.tree.leaves(monitor.shown))
+    }
+
     /// The places on screen that preselections keep for the next window, and their
     /// colour. They go above the tiled windows and below the others.
     pub fn preselected(&self) -> (Vec<Rect>, Color) {
-        let desktop = self.desktop(self.shown);
-        let color = self.config.presel_feedback_color;
-        if desktop.layout == Layout::Monocle || !self.config.presel_feedback {
-            return (Vec::new(), color);
+        let mut places = Vec::new();
+        if self.config.presel_feedback {
+            for monitor in &self.monitors {
+                places.extend(self.preselected_on(self.desktop(monitor.shown)));
+            }
+        }
+        (places, self.config.presel_feedback_color)
+    }
+
+    fn preselected_on(&self, desktop: &Desktop) -> Vec<Rect> {
+        if desktop.layout == Layout::Monocle {
+            return Vec::new();
         }
         let gap = gap_of(&self.config, desktop);
         let place = |id: NodeId| {
@@ -967,8 +990,8 @@ impl State {
             };
             Some(rect).filter(|rect| rect.width > 0 && rect.height > 0)
         };
-        let nodes = self.tree.on_desktop(self.shown).into_iter();
-        (nodes.filter_map(place).collect(), color)
+        let nodes = self.tree.on_desktop(desktop.id).into_iter();
+        nodes.filter_map(place).collect()
     }
 
     /// Every window, from the bottom to the top.
@@ -993,32 +1016,36 @@ impl State {
                 ..frame
             },
             border,
-            color: if focused {
+            color: if !focused {
+                self.config.normal_border_color
+            } else if self.monitor_of(node) == Some(self.focused_monitor) {
                 self.config.focused_border_color
             } else {
-                self.config.normal_border_color
+                self.config.active_border_color
             },
         }
     }
 
     /// The closest window on screen towards `dir`. The most recently focused one
-    /// wins a tie.
+    /// wins a tie. An empty desktop looks from the edges of its monitor.
     pub(crate) fn neighbor(
         &self,
-        from: NodeId,
+        from: Place,
         dir: Direction,
         fits: impl Fn(&Place) -> bool,
     ) -> Option<Place> {
-        self.tree.get(from)?;
-        let origin = self.frame(from);
+        let origin = match from.node {
+            Some(id) => self.tree.get(id).map(|_| self.frame(id))?,
+            None => self.monitor(self.desktop(from.desktop).monitor).area,
+        };
+        let is_inside = |id| from.node.is_some_and(|from| self.tree.contains(from, id));
         let age = |id| {
             let mut history = self.history.newest_first();
             let position = history.position(|place| place.node == Some(id));
             position.unwrap_or(usize::MAX)
         };
-        let leaves = self.tree.leaves(self.shown).into_iter();
-        leaves
-            .filter(|&id| !self.tree.contains(from, id) && !self.tree.is_hidden(id))
+        self.leaves_on_screen()
+            .filter(|&id| !is_inside(id) && !self.tree.is_hidden(id))
             .map(|id| (id, self.frame(id)))
             .filter(|(_, frame)| origin.has_on_side(*frame, dir))
             .map(|(id, frame)| (id, (origin.boundary_distance(frame, dir), age(id))))
@@ -1068,6 +1095,14 @@ impl State {
                 let desktop = self.find_desktop(desktop, from.desktop)?;
                 let node = self.desktop(desktop).focus;
                 let done = self.move_to(id, Place { desktop, node }, follow);
+                return done.then_some(false).ok_or_else(String::new);
+            }
+            NodeAction::SendToMonitor {
+                ref monitor,
+                follow,
+            } => {
+                let monitor = self.find_monitor(monitor, self.desktop(from.desktop).monitor)?;
+                let done = self.move_to(id, self.place_on(monitor), follow);
                 return done.then_some(false).ok_or_else(String::new);
             }
             NodeAction::Move { dx, dy } => {
@@ -1249,14 +1284,41 @@ impl State {
         true
     }
 
+    /// The monitors that a query is about.
+    fn query_monitors(&self, query: &Query) -> Result<Vec<MonitorId>, String> {
+        let target = match &query.target {
+            Target::Everything => None,
+            Target::Monitor(None) => Some(self.focused_monitor),
+            Target::Monitor(Some(selector)) => {
+                Some(self.find_monitor(selector, self.focused_monitor)?)
+            }
+            Target::Desktop(_) | Target::Node(_) => {
+                let (desktops, _) = self.query(query)?;
+                desktops.first().map(|&id| self.desktop(id).monitor)
+            }
+        };
+        let filter = query.monitors.as_ref();
+        let mut ids: Vec<_> = self.monitors.iter().map(|monitor| monitor.id).collect();
+        ids.retain(|&id| {
+            target.is_none_or(|target| id == target)
+                && filter.is_none_or(|filter| self.monitor_matches(id, filter))
+        });
+        Ok(ids)
+    }
+
     /// The desktops that a query is about, and the node if it is about one.
     fn query(&self, query: &Query) -> Result<(Vec<DesktopId>, Option<NodeId>), String> {
+        let shown = self.shown();
+        let mut monitor = None;
         let (target, node) = match &query.target {
             Target::Everything => (None, None),
-            Target::Desktop(None) => (Some(self.shown), None),
-            Target::Desktop(Some(selector)) => {
-                (Some(self.find_desktop(selector, self.shown)?), None)
+            Target::Monitor(selector) => {
+                let find = |s| self.find_monitor(s, self.focused_monitor);
+                monitor = Some(selector.as_ref().map_or(Ok(self.focused_monitor), find)?);
+                (None, None)
             }
+            Target::Desktop(None) => (Some(shown), None),
+            Target::Desktop(Some(selector)) => (Some(self.find_desktop(selector, shown)?), None),
             Target::Node(selector) => {
                 let here = Some(self.here());
                 let place = selector
@@ -1268,12 +1330,14 @@ impl State {
             }
         };
         let filter = query.desktops.as_ref();
-        let mut ids: Vec<_> = self.desktops.iter().map(|desktop| desktop.id).collect();
-        ids.retain(|&id| {
-            target.is_none_or(|target| id == target)
-                && filter.is_none_or(|filter| self.desktop_matches(id, filter))
+        let on = query.monitors.as_ref();
+        let desktops = self.desktops.iter().filter(|desktop| {
+            target.is_none_or(|target| desktop.id == target)
+                && monitor.is_none_or(|monitor| desktop.monitor == monitor)
+                && on.is_none_or(|filter| self.monitor_matches(desktop.monitor, filter))
+                && filter.is_none_or(|filter| self.desktop_matches(desktop.id, shown, filter))
         });
-        Ok((ids, node))
+        Ok((desktops.map(|desktop| desktop.id).collect(), node))
     }
 
     fn query_nodes(&self, query: &Query) -> Result<Vec<NodeId>, String> {
@@ -1290,17 +1354,28 @@ impl State {
         Ok(ids)
     }
 
-    fn setting(&self, desktop: Option<&Desktop>, name: ConfigName) -> String {
+    fn setting(&self, scope: &Scope, name: ConfigName) -> Result<String, String> {
         let config = &self.config;
-        match name {
+        Ok(match name {
             ConfigName::BorderWidth => config.border_width.to_string(),
             ConfigName::WindowGap => {
-                let gap = desktop.map_or(config.window_gap, |desktop| desktop.window_gap);
+                let gap = match scope {
+                    Scope::Everything => config.window_gap,
+                    Scope::Monitor(selector) => {
+                        let id = self.find_monitor(selector, self.focused_monitor)?;
+                        self.monitor(id).window_gap
+                    }
+                    Scope::Desktop(selector) => {
+                        let id = self.find_desktop(selector, self.shown())?;
+                        self.desktop(id).window_gap
+                    }
+                };
                 gap.to_string()
             }
             ConfigName::SplitRatio => format!("{:.6}", config.split_ratio),
             ConfigName::NormalBorderColor => config.normal_border_color.to_string(),
             ConfigName::FocusedBorderColor => config.focused_border_color.to_string(),
+            ConfigName::ActiveBorderColor => config.active_border_color.to_string(),
             ConfigName::BorderlessMonocle => config.borderless_monocle.to_string(),
             ConfigName::GaplessMonocle => config.gapless_monocle.to_string(),
             ConfigName::PreselFeedback => config.presel_feedback.to_string(),
@@ -1308,7 +1383,30 @@ impl State {
             ConfigName::FocusFollowsPointer => config.focus_follows_pointer.to_string(),
             ConfigName::PointerModifier => config.pointer_modifier.name().into(),
             ConfigName::PointerAction(button) => config.pointer_actions[button].name().into(),
+        })
+    }
+
+    fn set_gap(&mut self, scope: &Scope, gap: i32) -> Result<(), String> {
+        let (mut monitor, mut desktop) = (None, None);
+        match scope {
+            Scope::Everything => self.config.window_gap = gap,
+            Scope::Monitor(selector) => {
+                monitor = Some(self.find_monitor(selector, self.focused_monitor)?);
+            }
+            Scope::Desktop(selector) => {
+                desktop = Some(self.find_desktop(selector, self.shown())?);
+            }
         }
+        let monitors = self.monitors.iter_mut();
+        monitors
+            .filter(|m| desktop.is_none() && monitor.is_none_or(|id| m.id == id))
+            .for_each(|m| m.window_gap = gap);
+        let desktops = self.desktops.iter_mut();
+        desktops
+            .filter(|d| desktop.is_none_or(|id| d.id == id))
+            .filter(|d| monitor.is_none_or(|id| d.monitor == id))
+            .for_each(|d| d.window_gap = gap);
+        Ok(())
     }
 
     pub fn apply(&mut self, command: Command) -> Result<Outcome, String> {
@@ -1320,7 +1418,7 @@ impl State {
     /// Ends a command, see `lose_focus`.
     pub(crate) fn finish(&mut self) {
         if std::mem::take(&mut self.lost_focus) && self.focused().is_some() {
-            self.refocus(self.shown, None);
+            self.refocus(self.shown(), None);
         }
     }
 
@@ -1353,7 +1451,7 @@ impl State {
                 result?;
             }
             Command::Desktop { target, actions } => {
-                let from = self.shown;
+                let from = self.shown();
                 let id = target.map_or(Ok(from), |s| self.find_desktop(&s, from))?;
                 for action in actions {
                     self.act_on_desktop(id, from, action)?;
@@ -1363,18 +1461,25 @@ impl State {
                 outcome.chose_focus = self.toggle_scratchpad(&pattern)?;
             }
             Command::Rule(action) => outcome.reply = self.act_on_rules(action)?,
-            Command::Monitor(action) => self.act_on_monitor(action)?,
+            Command::Monitor { target, actions } => {
+                let from = self.focused_monitor;
+                let id = target.map_or(Ok(from), |s| self.find_monitor(&s, from))?;
+                for action in actions {
+                    self.act_on_monitor(id, from, action)?;
+                }
+            }
             Command::QueryTree(target) => {
-                let is_everything = target == Target::Everything;
-                let (desktops, node) = self.query(&Query {
-                    target,
-                    desktops: None,
-                    nodes: None,
-                })?;
+                let is_monitor = matches!(target, Target::Everything | Target::Monitor(_));
+                let query = Query::about(target);
+                let (desktops, node) = self.query(&query)?;
                 let tree = match (node, desktops.as_slice()) {
                     (Some(id), _) => self.describe(id),
-                    (None, [id]) if !is_everything => self.describe_desktop(self.desktop(*id)),
-                    _ => self.describe_monitor(),
+                    (None, [id]) if !is_monitor => self.describe_desktop(self.desktop(*id)),
+                    _ => {
+                        let monitors = self.query_monitors(&query)?;
+                        let id = monitors.first().ok_or_else(String::new)?;
+                        self.describe_monitor(self.monitor(*id))
+                    }
                 };
                 outcome.reply = format!("{tree}\n");
             }
@@ -1400,30 +1505,31 @@ impl State {
                     };
                 }
             }
-            Command::GetConfig(selector, name) => {
-                let find = |s| self.find_desktop(&s, self.shown);
-                let desktop = selector.map(find).transpose()?;
-                let desktop = desktop.map(|id| self.desktop(id));
-                outcome.reply = self.setting(desktop, name) + "\n";
+            Command::QueryMonitors { query, names } => {
+                let ids = self.query_monitors(&query)?;
+                if ids.is_empty() {
+                    return Err(String::new());
+                }
+                for id in ids {
+                    outcome.reply += &if names {
+                        format!("{}\n", self.monitor(id).name)
+                    } else {
+                        format!("0x{:08X}\n", id.0)
+                    };
+                }
+            }
+            Command::GetConfig(scope, name) => {
+                outcome.reply = self.setting(&scope, name)? + "\n";
             }
             Command::RecordHistory(record) => self.history.paused = !record,
-            Command::SetConfig(selector, key) => {
-                let find = |s| self.find_desktop(&s, self.shown);
-                let desktop = selector.map(find).transpose()?;
+            Command::SetConfig(scope, key) => {
                 match key {
                     ConfigKey::BorderWidth(v) => self.config.border_width = v,
-                    ConfigKey::WindowGap(v) => {
-                        if desktop.is_none() {
-                            self.config.window_gap = v;
-                        }
-                        let desktops = self.desktops.iter_mut();
-                        desktops
-                            .filter(|d| desktop.is_none_or(|id| d.id == id))
-                            .for_each(|d| d.window_gap = v);
-                    }
+                    ConfigKey::WindowGap(v) => self.set_gap(&scope, v)?,
                     ConfigKey::SplitRatio(v) => self.config.split_ratio = v,
                     ConfigKey::NormalBorderColor(v) => self.config.normal_border_color = v,
                     ConfigKey::FocusedBorderColor(v) => self.config.focused_border_color = v,
+                    ConfigKey::ActiveBorderColor(v) => self.config.active_border_color = v,
                     ConfigKey::BorderlessMonocle(v) => self.config.borderless_monocle = v,
                     ConfigKey::GaplessMonocle(v) => self.config.gapless_monocle = v,
                     ConfigKey::PreselFeedback(v) => self.config.presel_feedback = v,
@@ -1441,12 +1547,20 @@ impl State {
         Ok(outcome)
     }
 
-    /// One line about the desktops and the focused node, for bars, as from
-    /// `bspc subscribe report`.
+    /// One line about the monitors, their desktops and focused nodes, for bars, as
+    /// from `bspc subscribe report`.
     pub fn report(&self) -> String {
-        let mut report = format!("WM{MONITOR}");
-        for desktop in &self.desktops {
-            let status = match (self.tree.root(desktop.id), desktop.id == self.shown) {
+        let monitors = self.monitors.iter();
+        let monitors: Vec<_> = monitors.map(|monitor| self.report_on(monitor)).collect();
+        format!("W{}\n", monitors.join(":"))
+    }
+
+    fn report_on(&self, monitor: &Monitor) -> String {
+        let is_focused = monitor.id == self.focused_monitor;
+        let mut report = String::from(if is_focused { "M" } else { "m" });
+        report += &monitor.name;
+        for desktop in self.desktops.iter().filter(|d| d.monitor == monitor.id) {
+            let status = match (self.tree.root(desktop.id), desktop.id == monitor.shown) {
                 (Some(_), true) => 'O',
                 (Some(_), false) => 'o',
                 (None, true) => 'F',
@@ -1454,11 +1568,12 @@ impl State {
             };
             report += &format!(":{status}{}", desktop.name);
         }
-        report += match self.desktop(self.shown).layout {
+        let shown = self.desktop(monitor.shown);
+        report += match shown.layout {
             Layout::Tiled => ":LT",
             Layout::Monocle => ":LM",
         };
-        if let Some(node) = self.focused().and_then(|id| self.tree.get(id)) {
+        if let Some(node) = shown.focus.and_then(|id| self.tree.get(id)) {
             report += match (&node.kind, node.shape.mode) {
                 (Kind::Split { .. }, _) => ":T@:G",
                 (_, Mode::Tiled) => ":TT:G",
@@ -1474,18 +1589,19 @@ impl State {
             ];
             report.extend(flags.iter().filter(|(set, _)| *set).map(|(_, flag)| flag));
         }
-        report + "\n"
+        report
     }
 
-    /// Everything, in the shape of `bspc query -T -m`.
-    fn describe_monitor(&self) -> Value {
-        let (area, free) = (self.area, self.free_area);
-        let desktops = self.desktops.iter();
+    /// A monitor in the shape of `bspc query -T -m`.
+    fn describe_monitor(&self, monitor: &Monitor) -> Value {
+        let (area, free) = (monitor.area, monitor.free_area);
+        let desktops = self.desktops.iter().filter(|d| d.monitor == monitor.id);
         json!({
-            "name": MONITOR,
-            "windowGap": self.config.window_gap,
+            "name": monitor.name,
+            "id": monitor.id,
+            "windowGap": monitor.window_gap,
             "borderWidth": self.config.border_width,
-            "focusedDesktopId": self.shown,
+            "focusedDesktopId": monitor.shown,
             "rectangle": area,
             "padding": {
                 "top": free.y - area.y,

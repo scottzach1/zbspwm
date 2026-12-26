@@ -4,7 +4,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::command::{boolean, direction, fraction, mode};
 use crate::state::State;
-use crate::{Command, DesktopSelector, Direction, Mode, NodeId, Place, Rect, Selector, Window};
+use crate::{
+    Command, DesktopSelector, Direction, Mode, MonitorSelector, NodeId, Place, Rect, Selector,
+    Window,
+};
 
 const ANY: &str = "*";
 /// Few and short enough for the saved state.
@@ -172,6 +175,7 @@ pub(crate) fn parse(words: &[&str]) -> Result<Command, String> {
 struct Effects {
     node: Option<String>,
     desktop: Option<String>,
+    monitor: Option<String>,
     split_dir: Option<Direction>,
     split_ratio: Option<f64>,
     mode: Option<Mode>,
@@ -191,6 +195,7 @@ impl Effects {
         let flag = match key {
             "node" => return self.node = Some(value.into()),
             "desktop" => return self.desktop = Some(value.into()),
+            "monitor" => return self.monitor = Some(value.into()),
             "split_dir" => return self.split_dir = direction(value).ok().or(self.split_dir),
             "split_ratio" => return self.split_ratio = fraction(value).or(self.split_ratio),
             "state" => return self.mode = mode(value).or(self.mode),
@@ -275,6 +280,7 @@ impl State {
         let mut effects = Effects {
             node: None,
             desktop: None,
+            monitor: None,
             split_dir: None,
             split_ratio: None,
             mode,
@@ -316,7 +322,7 @@ impl State {
         let here = self.here();
         let mut place = here;
         if effects.sticky {
-            // These are always on the desktop on screen.
+            // These are always on a desktop on screen.
         } else if let Some(text) = &effects.node {
             let selector = Selector::parse("rule", text).ok();
             place = selector
@@ -329,6 +335,10 @@ impl State {
                 let node = self.desktop(desktop).focus;
                 place = Place { desktop, node };
             }
+        } else if let Some(text) = &effects.monitor {
+            let selector = MonitorSelector::parse("rule", text).ok();
+            let found = selector.and_then(|s| self.find_monitor(&s, self.focused_monitor()).ok());
+            place = found.map_or(here, |monitor| self.place_on(monitor));
         }
         let has_presel = effects.split_dir.is_some() || effects.split_ratio.is_some();
         if let Some(node) = place.node.filter(|_| has_presel) {
@@ -356,6 +366,9 @@ impl State {
                 self.set_size(id, rect.width, rect.height);
             } else {
                 self.set_floating(id, rect);
+                // The rectangle can be on another monitor than the window.
+                let from = self.monitor(self.monitor_near(rect)).shown;
+                self.adapt_between(id, from, desktop);
             }
         }
         self.arrange();

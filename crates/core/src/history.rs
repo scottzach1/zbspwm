@@ -27,8 +27,9 @@ pub struct History {
 
 impl History {
     /// Notes the focus of a desktop. `is_shown` tells whether that desktop is the
-    /// one with the keyboard. Otherwise the place goes after others there.
-    pub fn record(&mut self, place: Place, is_shown: bool) {
+    /// one with the keyboard. Otherwise the place goes after others there, or on
+    /// the same monitor, which has the desktops `near`.
+    pub fn record(&mut self, place: Place, is_shown: bool, near: &[DesktopId]) {
         if self.paused {
             return;
         }
@@ -45,12 +46,16 @@ impl History {
         if old.is_some_and(|old| old + 1 == self.places.len()) {
             return;
         }
-        let at = if is_shown || place.node.is_none() {
+        let is_near = |other: &Place| near.contains(&other.desktop);
+        let mut places = self.places.iter();
+        let at = if is_shown {
             self.places.len()
+        } else if place.node.is_none() {
+            places.rposition(is_near).map_or(0, |last| last + 1)
         } else {
-            let mut desktops = self.places.iter().map(|other| other.desktop);
-            let last = desktops.rposition(|desktop| desktop == place.desktop);
-            last.map_or(0, |last| last + 1)
+            let last = places.rposition(|other| other.desktop == place.desktop);
+            let first = || self.places.iter().position(is_near);
+            last.map_or_else(|| first().unwrap_or(0), |last| last + 1)
         };
         self.places.insert(at, place);
         if let Some(old) = old {

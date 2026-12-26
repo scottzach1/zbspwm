@@ -75,6 +75,34 @@ impl Rect {
         beyond && overlaps
     }
 
+    /// The same place in another area. What sticks out goes on sticking out.
+    pub(crate) fn adapted(self, from: Self, to: Self) -> Self {
+        let axis = |start: i32, size: i32, from: (i32, i32), to: (i32, i32)| {
+            let before = (from.0 - start).max(0);
+            let after = (start + size - from.0 - from.1).max(0);
+            let inside = size - before - after;
+            let distance = i64::from(start + before - from.0) * i64::from(to.1 - inside);
+            let room = i64::from(from.1 - inside);
+            let moved = distance.checked_div(room).unwrap_or(0);
+            to.0 + moved as i32 - before
+        };
+        let (x, width) = ((from.x, from.width), (to.x, to.width));
+        let (y, height) = ((from.y, from.height), (to.y, to.height));
+        Self {
+            x: axis(self.x, self.width, x, width),
+            y: axis(self.y, self.height, y, height),
+            ..self
+        }
+    }
+
+    pub(crate) fn middle(self) -> (i32, i32) {
+        (self.x + self.width / 2, self.y + self.height / 2)
+    }
+
+    pub(crate) fn contains(self, x: i32, y: i32) -> bool {
+        (self.x..self.x + self.width).contains(&x) && (self.y..self.y + self.height).contains(&y)
+    }
+
     /// Distance between the facing edges of two rectangles.
     pub fn boundary_distance(self, other: Rect, dir: Direction) -> u32 {
         match dir {

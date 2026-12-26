@@ -8,7 +8,7 @@
 )]
 
 use serde_json::{Value, json};
-use zbspwm_core::{Command, Desktop, DesktopId, Kind, NodeId, Rect, State, Window};
+use zbspwm_core::{Command, Desktop, DesktopId, Kind, NodeId, Rect, Screen, State, Window};
 
 fn rect(v: &Value) -> Rect {
     let n = |i: usize| v[i].as_i64().unwrap() as i32;
@@ -137,11 +137,19 @@ fn matches_bspwm() {
     let recorded = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/golden.json");
     let file = std::env::var("ZBSPWM_GOLDEN").unwrap_or(recorded.into());
     let golden: Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
-    for (run, steps) in golden["runs"].as_array().unwrap().iter().enumerate() {
+    for (run, golden) in golden["runs"].as_array().unwrap().iter().enumerate() {
+        let screens = golden["screens"].as_array().unwrap().iter();
+        let screens: Vec<_> = screens
+            .map(|screen| Screen {
+                name: screen[0].as_str().unwrap().into(),
+                area: rect(&screen[1]),
+                free_area: rect(&screen[1]),
+            })
+            .collect();
         let mut state = State::default();
-        state.set_area(rect(&golden["area"]));
+        state.set_screens(&screens);
         let mut opened = Vec::new();
-        for (number, step) in steps.as_array().unwrap().iter().enumerate() {
+        for (number, step) in golden["steps"].as_array().unwrap().iter().enumerate() {
             let at = format!("run {run}, step {number}: {} {}", step["op"], step["arg"]);
             let arg = step["arg"].to_string().replace('"', "");
             match step["op"].as_str().unwrap() {
@@ -185,7 +193,7 @@ fn matches_bspwm() {
             }
             // A restart at any point must not change anything.
             let mut loaded = State::from_json(&state.to_json().unwrap()).unwrap();
-            loaded.set_area(rect(&golden["area"]));
+            loaded.set_screens(&screens);
             // The compositor tells what the windows are again.
             for (id, window) in state.tree().windows() {
                 *loaded.window_mut(id).unwrap() = window.clone();
@@ -197,9 +205,9 @@ fn matches_bspwm() {
                 let stack = state.stack().iter();
                 let stack = stack.map(|id| opened.iter().position(|other| other == id));
                 assert_eq!(stack.collect::<Value>(), step["stack"], "{at}, stack");
-                let report = state.report();
-                let report = report.split_once(':').unwrap().1;
-                assert_eq!(report, step["report"], "{at}");
+                assert_eq!(state.report(), step["report"], "{at}");
+                let gaps = state.monitors().iter().map(|monitor| monitor.window_gap);
+                assert_eq!(json!(gaps.collect::<Vec<_>>()), step["gaps"], "{at}, gaps");
                 for (desktop, expected) in state.desktops().iter().zip(expected) {
                     let desktop = describe_desktop(state, desktop);
                     compare(&desktop["root"], &expected["root"], &at, "/");

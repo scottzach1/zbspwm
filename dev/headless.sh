@@ -50,6 +50,7 @@ refused() { ! bspc "$@" 2>/dev/null; }
 
 cat >"$dir/init" <<INIT
 #!/bin/sh
+wlr-randr --output HEADLESS-2 --off --output HEADLESS-1 --pos 0,0
 echo "\$WAYLAND_DISPLAY" >"$dir/display"
 echo "\$\$" >"$dir/pid"
 exec "$zbspwm"
@@ -85,7 +86,7 @@ SXHKDRC
 printf '1-1\n{}' >"$dir/zbspwm-wayland-1.json"
 export XDG_CONFIG_HOME=$dir/config SHELL=/bin/sh
 env -u DISPLAY -u WAYLAND_DISPLAY XDG_RUNTIME_DIR="$dir" \
-	WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1 \
+	WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=2 WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1 \
 	river -c "$dir/init" >>"$dir/log" 2>&1 &
 river=$!
 eventually "river did not start" test -s "$dir/display"
@@ -138,6 +139,13 @@ refused node -f nonsense || fail "a wrong command was accepted"
 bspc config focused_border_color "#00ff00"
 bspc config normal_border_color "#ff0000"
 tree() { bspc query -T -d | jq 'del(.. | .title?)'; }
+# In the last picture, whose pixels follow a header with its size.
+pixel() {
+	local size width
+	{ read -r _ && read -r size; } <"$dir/screen"
+	width=${size% *}
+	[[ $(od -An -tx1 -j $((${#size} + 8 + 3 * ($2 * width + $1))) -N 3 "$dir/screen" | tr -d ' ') == "$3" ]]
+}
 in_place() {
 	local gap=$1 corner color corners
 	corners=$(tree | jq -r --argjson gap "$gap" '.focusedNodeId as $f
@@ -145,11 +153,11 @@ in_place() {
 		| .rectangle | "\(.x),\(.y) \($c)", "\(.x + .width - $gap - 1),\(.y + .height - $gap - 1) \($c)"')
 	[[ $(wc -l <<<"$corners") == "${2:-10}" ]] || return 1
 	# One picture, because river starts a manage sequence after each, and that
-	# would hide a missing one. Pixels follow a header of 16 bytes.
+	# would hide a missing one.
 	grim -t ppm "$dir/screen"
 	while read -r corner color; do
 		local x=${corner%,*} y=${corner#*,}
-		[[ $(od -An -tx1 -j $((16 + 3 * (y * 1280 + x))) -N 3 "$dir/screen" | tr -d ' ') == "$color" ]] || return 1
+		pixel "$x" "$y" "$color" || return 1
 	done <<<"$corners"
 }
 class() { tree | jq -r '.focusedNodeId as $f | .. | select(.client? != null and .id == $f).client.className'; }
@@ -726,6 +734,57 @@ done
 bspc node @/ -c
 eventually "the windows below the root did not close" windows 0
 [[ $(tree | jq .root) == null ]] || fail "the tree is not empty"
+
+# A second monitor, to the right of the first and smaller.
+monitors() { [[ $(bspc query -M --names | tr '\n' ' ') == "$1" ]]; }
+monitors "HEADLESS-1 " || fail "the monitor has the wrong name"
+bspc desktop -f I
+wlr-randr --output HEADLESS-2 --on --custom-mode 1000x600 --pos 1280,0
+eventually "the second monitor was not added" monitors "HEADLESS-1 HEADLESS-2 "
+bspc monitor -f HEADLESS-2
+bspc monitor -d IV V
+# Bars without a wish go where the focus is.
+exec {bar_input}> >(target/debug/examples/bar shared >"$dir/bar")
+padding_on() { [[ $(bspc query -T -m "$1" | jq .padding.top) == "$2" ]]; }
+eventually "the bar is not on the focused monitor" padding_on HEADLESS-2 30
+padding_on HEADLESS-1 0 || fail "the bar takes space from both monitors"
+exec {bar_input}>&-
+eventually "the bar did not leave the second monitor" padding_on HEADLESS-2 0
+foot --app-id there -o colors-dark.background=0000ff 2>/dev/null &
+eventually "the window did not open on the second monitor" windows 1
+on_monitor() { [[ $(bspc query -N -n .window -m "$1" | wc -l) == "$2" ]]; }
+on_monitor HEADLESS-2 1 || fail "the window is on the wrong monitor"
+eventually "the window is not where the tree says on the second monitor" in_place 20 2
+blue() { grim -t ppm "$dir/screen" && pixel "$1" "$2" 0000ff; }
+bspc node -t fullscreen
+eventually "the window does not fill the second monitor" blue 2275 595
+bspc node -m HEADLESS-1 --follow
+eventually "the window does not fill the first monitor" blue 5 5
+eventually "the window is still on the second monitor" on_monitor HEADLESS-2 0
+bspc node -m HEADLESS-2 --follow
+eventually "the window did not go back" blue 2275 595
+bspc node -t tiled
+# Unplugged, its desktops wait on the other monitor. A restart does not forget.
+before=$(tree)
+wlr-randr --output HEADLESS-2 --off
+eventually "the second monitor is still there" monitors "HEADLESS-1 "
+eventually "the window did not come along" on_monitor HEADLESS-1 2
+old=$(socket_id)
+bspc wm -r
+eventually "zbspwm did not restart with fewer monitors" replaced
+wlr-randr --output HEADLESS-2 --on --custom-mode 1000x600 --pos 1280,0
+eventually "the desktops did not go home" on_monitor HEADLESS-2 1
+bspc desktop -f IV
+eventually "the window is not back in its place" same_tree
+eventually "the window is not on the second monitor" in_place 20 2
+old=$(socket_id)
+bspc wm -r
+eventually "zbspwm did not restart with two monitors" replaced
+eventually "the layout did not survive with two monitors" same_tree
+bspc node -c
+eventually "the window did not close" windows 0
+wlr-randr --output HEADLESS-2 --off
+eventually "the second monitor did not go" monitors "HEADLESS-1 "
 bspc desktop -f III
 eventually "the window on the third desktop is gone" windows 1
 eventually "it does not float any more" floats 0
