@@ -7,6 +7,9 @@ use crate::history::Place;
 use crate::selector::modifiers;
 use crate::{DesktopId, NodeId, State};
 
+/// Far more than anyone needs, and few enough for the saved state.
+pub(crate) const MAX_DESKTOPS: usize = 1000;
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Desktop {
     pub id: DesktopId,
@@ -57,7 +60,8 @@ enum Base {
     Focused,
     /// Its position, from 1.
     Index(usize),
-    /// An id, or else a name.
+    /// A name, or else an id. bspwm has large ids, so there a small number can only
+    /// be a name.
     Id(u32, String),
     Name(String),
 }
@@ -248,9 +252,9 @@ impl State {
                 let error = || format!("There is no desktop '^{index}'.\n");
                 Some(desktop.ok_or_else(error)?.id).filter(fits)
             }
-            Base::Id(id, name) => match self.position(DesktopId(*id)) {
-                Some(_) => Some(DesktopId(*id)).filter(fits),
-                None => named(name)?,
+            Base::Id(id, name) => match (named(name), self.position(DesktopId(*id))) {
+                (Err(_), Some(_)) => Some(DesktopId(*id)).filter(fits),
+                (found, _) => found?,
             },
             Base::Name(name) => named(name)?,
         };
@@ -267,14 +271,17 @@ impl State {
         });
     }
 
-    fn remove_desktop(&mut self, id: DesktopId, heir: DesktopId) {
+    fn remove_desktop(&mut self, id: DesktopId, heir: DesktopId) -> Result<(), String> {
         if let Some(root) = self.tree().root(id) {
             let node = self.desktop(heir).focus;
             let to = Place {
                 desktop: heir,
                 node,
             };
-            self.move_to(root, to, false);
+            // Without the desktop its windows would be lost.
+            if !self.move_to(root, to, false) {
+                return Err(String::new());
+            }
         }
         self.history.forget(|place| place.desktop == id);
         self.desktops.retain(|desktop| desktop.id != id);
@@ -283,6 +290,7 @@ impl State {
             let next = last.map_or(self.desktops[0].id, |place| place.desktop);
             self.show(next, None);
         }
+        Ok(())
     }
 
     fn swap_desktops(&mut self, a: usize, b: usize) {
@@ -324,13 +332,21 @@ impl State {
             DesktopAction::Remove if last == 0 => return Err(String::new()),
             DesktopAction::Remove => {
                 let heir = self.desktops[at.checked_sub(1).unwrap_or(1)].id;
-                self.remove_desktop(id, heir);
+                self.remove_desktop(id, heir)?;
             }
         }
         Ok(())
     }
 
-    pub(crate) fn act_on_monitor(&mut self, action: MonitorAction) {
+    pub(crate) fn act_on_monitor(&mut self, action: MonitorAction) -> Result<(), String> {
+        let count = match &action {
+            MonitorAction::SetDesktops(names) => names.len(),
+            MonitorAction::AddDesktops(names) => self.desktops.len() + names.len(),
+            MonitorAction::OrderDesktops(_) => 0,
+        };
+        if count > MAX_DESKTOPS {
+            return Err(format!("There can be {MAX_DESKTOPS} desktops at most.\n"));
+        }
         match action {
             MonitorAction::SetDesktops(names) => {
                 let count = names.len();
@@ -344,7 +360,7 @@ impl State {
                     if id == self.shown() {
                         self.show(self.desktops[count - 1].id, None);
                     }
-                    self.remove_desktop(id, self.shown());
+                    self.remove_desktop(id, self.shown())?;
                 }
             }
             MonitorAction::AddDesktops(names) => {
@@ -360,6 +376,7 @@ impl State {
                 }
             }
         }
+        Ok(())
     }
 
     /// A desktop in the shape of `bspc query -T -d`.

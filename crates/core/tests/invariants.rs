@@ -1,0 +1,201 @@
+//! Runs random commands and checks what must always hold. The comparison with
+//! bspwm cannot see mistakes that bspwm makes too.
+
+#![allow(
+    clippy::unwrap_used,
+    clippy::panic,
+    reason = "a test should stop at bad data"
+)]
+
+use std::collections::BTreeSet;
+
+use zbspwm_core::{Command, Effect, NodeId, Rect, State, Window};
+
+/// Xorshift, so that a failure can be repeated.
+struct Random(u64);
+
+impl Random {
+    fn below(&mut self, end: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 % end as u64) as usize
+    }
+
+    fn pick<'a>(&mut self, words: &[&'a str]) -> &'a str {
+        words[self.below(words.len())]
+    }
+}
+
+const DESKTOPS: &[&str] = &[
+    "next",
+    "prev",
+    "last",
+    "newer",
+    "newest",
+    "any",
+    "focused",
+    "a",
+    "b",
+    "2",
+    "^1",
+    "^3",
+    "next.occupied",
+    "any.!occupied",
+];
+const NODES: &[&str] = &[
+    "west",
+    "east",
+    "north",
+    "south",
+    "next",
+    "prev",
+    "last",
+    "newer",
+    "newest",
+    "any",
+    "biggest",
+    "smallest",
+    "first_ancestor",
+    "focused",
+    "@/",
+    "@parent",
+    "@brother",
+    "@first",
+    "@second",
+    "@/1",
+    "@/2/1",
+    "@a:/",
+    "@next:/2",
+    "any.!local",
+    "last.!window",
+    "next.marked",
+    "@parent#first_ancestor",
+    "@brother.leaf",
+];
+const ACTIONS: &[&str] = &[
+    "-f",
+    "-f NODE",
+    "-s NODE",
+    "-s NODE --follow",
+    "-n NODE",
+    "-n NODE --follow",
+    "-d DESKTOP",
+    "-d DESKTOP --follow",
+    "-p west",
+    "-p ~south",
+    "-p cancel",
+    "-o 0.3",
+    "-z right 40 0",
+    "-z top 0 -300",
+    "-y next",
+    "-r 0.2",
+    "-r +90",
+    "-F vertical",
+    "-R 90",
+    "-E",
+    "-B",
+    "-C forward",
+    "-C backward",
+    "-g marked",
+    "-g private",
+    "-g locked",
+];
+const OTHERS: &[&str] = &[
+    "desktop -f DESKTOP",
+    "desktop -f DESKTOP",
+    "desktop DESKTOP -s DESKTOP",
+    "desktop -b next",
+    "desktop DESKTOP -b prev",
+    "desktop DESKTOP -n b",
+    "desktop -r",
+    "desktop DESKTOP -r",
+    "monitor -d a b",
+    "monitor -d a b 2 d",
+    "monitor -a e",
+    "monitor -o b a",
+    "wm -h off",
+    "wm -h on",
+    "config window_gap 30",
+    "config -d DESKTOP window_gap 0",
+    "query -T -m",
+    "query -N -n NODE",
+    "query -D -d DESKTOP",
+];
+
+fn command(random: &mut Random) -> String {
+    let mut text = if random.below(3) == 0 {
+        random.pick(OTHERS).to_owned()
+    } else {
+        let target = if random.below(2) == 0 { " NODE" } else { "" };
+        let mut text = format!("node{target}");
+        for _ in 0..=random.below(3) {
+            text = text + " " + random.pick(ACTIONS);
+        }
+        text
+    };
+    for (word, choices) in [("NODE", NODES), ("DESKTOP", DESKTOPS)] {
+        while text.contains(word) {
+            text = text.replacen(word, random.pick(choices), 1);
+        }
+    }
+    text
+}
+
+fn check(state: &State, windows: usize, at: &str) {
+    let tree = state.tree();
+    let mut seen: BTreeSet<NodeId> = BTreeSet::new();
+    for desktop in state.desktops() {
+        let leaves = tree.leaves(desktop.id);
+        seen.extend(&leaves);
+        let on = desktop.focus.map(|id| tree.desktop_of(id));
+        let expected = (!leaves.is_empty()).then_some(Some(desktop.id));
+        assert_eq!(on, expected, "{at}: focus of desktop {}", desktop.name);
+    }
+    assert_eq!(seen.len(), windows, "{at}: windows on desktops");
+    assert_eq!(tree.windows().count(), windows, "{at}: windows");
+    let shown = tree.leaves(state.shown()).len();
+    assert_eq!(state.placements().len(), shown, "{at}: placements");
+    let saved = state.to_json().unwrap();
+    let loaded = State::from_json(&saved).unwrap_or_else(|| panic!("{at}: cannot load {saved}"));
+    assert_eq!(
+        loaded.to_json().unwrap(),
+        saved,
+        "{at}: changed by a restart"
+    );
+}
+
+#[test]
+fn random_commands_keep_the_state_whole() {
+    for seed in 1..=150 {
+        let mut random = Random(seed * 0x9E37_79B9);
+        let mut state = State::default();
+        state.set_area(Rect::new(0, 0, 1280, 720));
+        let mut windows = 0;
+        for step in 0..150 {
+            let at;
+            match random.below(6) {
+                0 if windows < 9 => {
+                    state.add_window(Window::default());
+                    windows += 1;
+                    at = format!("seed {seed}, step {step}: open");
+                }
+                1 if windows > 0 => {
+                    let (id, _) = state.tree().windows().nth(random.below(windows)).unwrap();
+                    state.remove_window(id);
+                    windows -= 1;
+                    at = format!("seed {seed}, step {step}: close {id:?}");
+                }
+                _ => {
+                    let text = command(&mut random);
+                    at = format!("seed {seed}, step {step}: {text}");
+                    let words: Vec<_> = text.split(' ').collect();
+                    let command = Command::parse(&words).unwrap_or_else(|e| panic!("{at}: {e}"));
+                    let outcome = state.apply(command).unwrap_or_default();
+                    assert!(!matches!(outcome.effect, Some(Effect::Quit)));
+                }
+            }
+            check(&state, windows, &at);
+        }
+    }
+}

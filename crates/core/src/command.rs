@@ -394,8 +394,12 @@ fn desktop(rest: &[&str]) -> Result<Command, String> {
 }
 
 /// A desktop's name. A line break would split a line of the report for bars.
+pub(crate) fn is_desktop_name(word: &str) -> bool {
+    !word.is_empty() && !word.contains(char::is_control)
+}
+
 fn name(word: &str) -> Option<String> {
-    (!word.is_empty() && !word.contains(char::is_control)).then(|| word.into())
+    is_desktop_name(word).then(|| word.into())
 }
 
 fn monitor(rest: &[&str]) -> Result<Command, String> {

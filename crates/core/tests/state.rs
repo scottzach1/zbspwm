@@ -421,6 +421,58 @@ fn manages_desktops() {
 }
 
 #[test]
+fn a_window_moves_to_where_its_new_neighbor_is() {
+    // The first action leaves the target alone on I. Its brother is still sought
+    // from II, and is not on that desktop any more.
+    let (mut state, ids) = state(2);
+    run(&mut state, "monitor -d I II").unwrap();
+    run(&mut state, "node -d II --follow").unwrap();
+    let here = state.shown();
+    for command in [
+        "node -d I -n @brother",
+        "node -d I -n first_ancestor",
+        "node -d I -s @brother",
+    ] {
+        let _ = run(&mut state, command);
+        for desktop in state.desktops() {
+            let focus = desktop.focus.and_then(|id| state.tree().desktop_of(id));
+            let has_windows = state.tree().root(desktop.id).is_some();
+            assert_eq!(focus, has_windows.then_some(desktop.id), "{command}");
+        }
+    }
+    assert_eq!(state.shown(), here);
+    run(&mut state, "desktop II -r").unwrap();
+    assert_eq!(state.tree().leaves(state.shown()).len(), ids.len());
+}
+
+#[test]
+fn a_number_is_a_name_before_an_id() {
+    let (mut state, _) = state(1);
+    run(&mut state, "monitor -d 0 1 2 3").unwrap();
+    for name in ["2", "1", "0", "3"] {
+        run(&mut state, &format!("desktop -f {name}")).unwrap();
+        assert_eq!(
+            run(&mut state, "query -D -d --names").unwrap(),
+            format!("{name}\n")
+        );
+    }
+    let id = run(&mut state, "query -D -d").unwrap();
+    run(&mut state, "desktop -f 0").unwrap();
+    run(&mut state, &format!("desktop -f {}", id.trim())).unwrap();
+    assert_eq!(run(&mut state, "query -D -d").unwrap(), id);
+}
+
+#[test]
+fn limits_the_number_of_desktops() {
+    let (mut state, _) = state(1);
+    let many = " x".repeat(600);
+    run(&mut state, &format!("monitor -a{many}")).unwrap();
+    assert!(run(&mut state, &format!("monitor -a{many}")).is_err());
+    assert_eq!(state.desktops().len(), 601);
+    assert!(State::from_json(&state.to_json().unwrap()).is_some());
+}
+
+#[test]
 fn the_newest_desktop_can_be_one_that_was_just_emptied() {
     // As in bspwm, which notes the focus again only when it moved.
     let (mut state, _) = state(2);
@@ -482,6 +534,8 @@ fn rejects_desktops_that_do_not_fit() {
         ("\"last_desktop\":2", "\"last_desktop\":4294967295"),
         ("\"roots\":{\"1\":", "\"roots\":{\"9\":"),
         ("\"id\":2", "\"id\":1"),
+        ("\"name\":\"II\"", "\"name\":\"\""),
+        ("\"name\":\"II\"", "\"name\":\"a\\nb\""),
         (
             "\"window_gap\":6,\"focus\":1",
             "\"window_gap\":99999,\"focus\":1",

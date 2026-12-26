@@ -92,6 +92,10 @@ week, without missing anything.
 - Losing one place from the focus history never loses others. A mistake in bspwm
   can make it forget most of them, and `last` then finds nothing.
 - `bspc monitor -o` succeeds when it gets more names than there are desktops.
+- Tree commands fail on an empty desktop. bspwm calls them a success.
+- When a focused split disappears because a window below it closes or moves,
+  another node gets the focus. bspwm then has none.
+- Desktop ids are small numbers too, so a plain number is a name first.
 - Minimum sizes are always up to date, and the layout settles at once. In bspwm,
   a closed window can leave an old minimum behind, and tiny windows can still
   move by a pixel later.

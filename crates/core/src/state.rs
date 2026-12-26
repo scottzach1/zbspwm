@@ -6,6 +6,8 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::command::is_desktop_name;
+use crate::desktop::MAX_DESKTOPS;
 use crate::history::{History, Place};
 use crate::{
     Axis, Command, ConfigKey, ConfigName, Desktop, DesktopId, Direction, Effect, Kind, NodeAction,
@@ -160,6 +162,8 @@ impl State {
             && ids.iter().all(|id| (1..=self.last_desktop).contains(&id.0))
             && self.last_desktop <= u32::MAX / 2
             && gaps.into_iter().all(|gap| i16::try_from(gap).is_ok())
+            && self.desktops.len() <= MAX_DESKTOPS
+            && self.desktops.iter().all(|d| is_desktop_name(&d.name))
     }
 
     pub fn to_json(&self) -> Result<String, String> {
@@ -330,6 +334,13 @@ impl State {
     pub(crate) fn move_to(&mut self, id: NodeId, to: Place, follow: bool) -> bool {
         let Some(from) = self.tree.desktop_of(id) else {
             return false;
+        };
+        // An earlier action of the same command may have moved the node there to
+        // another desktop, while a selector still starts at the old one.
+        let to = match to.node.map(|node| self.place_of(node)) {
+            None => to,
+            Some(Some(place)) => place,
+            Some(None) => return false,
         };
         let parent = self.tree.get(id).and_then(|node| node.parent);
         let is_inside = |to| parent == Some(to) || self.tree.contains(id, to);
@@ -779,7 +790,7 @@ impl State {
                     self.act_on_desktop(id, from, action)?;
                 }
             }
-            Command::Monitor(action) => self.act_on_monitor(action),
+            Command::Monitor(action) => self.act_on_monitor(action)?,
             Command::QueryTree(target) => {
                 let is_everything = target == Target::Everything;
                 let (desktops, node) = self.query(&Query {
