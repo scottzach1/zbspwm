@@ -193,6 +193,10 @@ impl State {
         let mut missing: BTreeSet<_> = self.tree.windows().map(|(id, _)| id).collect();
         self.stack.retain(|id| missing.remove(id));
         self.stack.extend(missing);
+        self.sort_stack();
+    }
+
+    fn sort_stack(&mut self) {
         let mut stack = std::mem::take(&mut self.stack);
         stack.sort_by_key(|&id| self.layer(id));
         self.stack = stack;
@@ -445,6 +449,9 @@ impl State {
             self.uncover(desktop, id);
         }
         self.restack(id, has_focus);
+        // Others were placed while this one was not in its layer yet, which
+        // bspwm does not repair.
+        self.sort_stack();
         true
     }
 

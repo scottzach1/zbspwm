@@ -895,3 +895,18 @@ fn a_saved_sticky_window_is_on_screen() {
     let mut loaded = State::from_json(&damaged).unwrap();
     run(&mut loaded, "node any.locked -d b --follow").unwrap();
 }
+
+#[test]
+fn windows_that_leave_fullscreen_together_go_to_their_layers() {
+    let (mut state, ids) = state(3);
+    run(&mut state, "monitor -d a b").unwrap();
+    let [first, other, last] = [0, 1, 2].map(|at| format!("node 0x{:X}", ids[at].0));
+    let hide = "-t floating -t fullscreen -g hidden";
+    run(&mut state, &format!("{first} {hide}")).unwrap();
+    run(&mut state, &format!("{other} -d b -t fullscreen")).unwrap();
+    run(&mut state, &format!("{last} -f -t fullscreen")).unwrap();
+    run(&mut state, "desktop -f b").unwrap();
+    run(&mut state, "desktop -f a").unwrap();
+    run(&mut state, "node -t tiled").unwrap();
+    assert_eq!(state.stack(), [ids[2], ids[0], ids[1]]);
+}
