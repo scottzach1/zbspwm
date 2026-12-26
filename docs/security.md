@@ -47,8 +47,8 @@ so keep them to things that anyone may do at your screen.
 
 ## Checks
 
-`dev/check.sh` runs all of these, locally and on every pull request. The pull
-request workflow also runs weekly, to catch new advisories.
+`dev/check.sh` runs all of these but the last, locally and on every pull
+request. The pull request workflow also runs weekly, to catch new advisories.
 
 | Check | Tool |
 |---|---|
@@ -59,11 +59,12 @@ request workflow also runs weekly, to catch new advisories.
 | Secrets that still work | TruffleHog |
 | Workflow mistakes and vulnerabilities | actionlint, zizmor |
 | Shell scripts | ShellCheck |
+| Damaged commands, `sxhkdrc` and saved state | cargo-fuzz, weekly or with `dev/fuzz.sh` |
 
 `dev/tools.sh` downloads the tools at fixed versions, and verifies the programs
 every time. The rules catch honest mistakes, not deliberate evasion. TruffleHog asks the provider whether a suspected secret works, so it
 contacts that provider when it finds one.
 
 Not used: CodeQL, which needs a paid plan for private repositories. Reconsider it
-if zbspwm becomes public. Fuzzing the parsers is planned in #25, and a review of the
-whole project before daily use in #26.
+if zbspwm becomes public. A review of the whole project before daily use is planned
+in #26.

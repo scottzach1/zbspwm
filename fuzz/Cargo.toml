@@ -1,0 +1,39 @@
+[package]
+name = "zbspwm-fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "BSD-2-Clause"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+serde_json = "1"
+zbspwm-core = { path = "../crates/core" }
+zbspwm-hotkeys = { path = "../crates/hotkeys" }
+
+[[bin]]
+name = "commands"
+path = "fuzz_targets/commands.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "hotkeys"
+path = "fuzz_targets/hotkeys.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "saved"
+path = "fuzz_targets/saved.rs"
+test = false
+doc = false
+bench = false
+
+# Apart from the main one, because it needs a nightly compiler.
+[workspace]

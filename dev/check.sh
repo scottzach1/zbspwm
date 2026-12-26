@@ -14,10 +14,17 @@ rustc --version >/dev/null || exit 1
 logs=$(mktemp -d)
 trap 'rm -r "$logs"' EXIT
 
-code() { cargo clippy --quiet --all-targets --locked -- -D warnings && cargo test --quiet --locked; }
-format() { cargo fmt --check; }
+code() {
+	cargo clippy --quiet --all-targets --locked -- -D warnings &&
+		cargo test --quiet --locked &&
+		cargo check --quiet --locked --manifest-path fuzz/Cargo.toml
+}
+format() { cargo fmt --check && cargo fmt --check --manifest-path fuzz/Cargo.toml; }
 rules() { ast-grep test --skip-snapshot-tests && ast-grep scan; }
-dependencies() { cargo-deny --locked --all-features check; }
+dependencies() {
+	cargo-deny --locked --all-features check &&
+		cargo-deny --config deny.toml --manifest-path fuzz/Cargo.toml --locked check
+}
 scripts() { shellcheck dev/*.sh dev/hooks/*; }
 workflows() { actionlint && zizmor --offline --quiet .github; }
 # GitHub runs this in a container instead, see dev/headless.Dockerfile.

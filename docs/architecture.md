@@ -107,6 +107,7 @@ a running bspwm or another zbspwm. zbspwm opens it only after river accepts it.
 | Level | What | When |
 |---|---|---|
 | Recorded | Replay sequences captured from real bspwm against `core` | Every change |
+| Random | Random commands, and damaged input from `dev/fuzz.sh`, must leave the state whole | Every change, and weekly |
 | Headless | Real river and real windows, with no display | Every change |
 | Nested | river in a window on the current desktop | During development |
 | Real session | NVIDIA, monitor sleep, XWayland apps | Every milestone |
