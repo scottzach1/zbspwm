@@ -1,6 +1,7 @@
 //! The control socket, in bspwm's wire format: arguments that each end in a zero
 //! byte, answered with text that starts with byte 7 on failure.
 
+use std::collections::VecDeque;
 use std::ffi::OsStr;
 use std::fs;
 use std::io::{ErrorKind, Read, Write};
@@ -22,7 +23,7 @@ struct Client {
     stream: UnixStream,
     message: Vec<u8>,
     /// What is left to send, once the message is complete.
-    reply: Option<Vec<u8>>,
+    reply: Option<VecDeque<u8>>,
     deadline: Instant,
 }
 
@@ -72,7 +73,14 @@ impl Socket {
             };
             (client.stream.as_fd(), flags)
         });
-        std::iter::once((self.listener.as_fd(), PollFlags::IN)).chain(clients)
+        let listener = self.has_room().then(|| self.listener.as_fd());
+        let listener = listener.map(|fd| (fd, PollFlags::IN));
+        listener.into_iter().chain(clients)
+    }
+
+    /// Others wait in the kernel's queue until there is.
+    fn has_room(&self) -> bool {
+        self.clients.len() < MAX_CLIENTS
     }
 
     /// When the first unfinished client runs out of time.
@@ -84,8 +92,10 @@ impl Socket {
     pub fn serve(&mut self, mut run: impl FnMut(&[&str]) -> Result<String, String>) {
         // First, to make room for new ones.
         self.clients.retain_mut(|client| client.advance(&mut run));
-        while let Ok((stream, _)) = self.listener.accept() {
-            if self.clients.len() < MAX_CLIENTS && stream.set_nonblocking(true).is_ok() {
+        while self.has_room()
+            && let Ok((stream, _)) = self.listener.accept()
+        {
+            if stream.set_nonblocking(true).is_ok() {
                 self.clients.push(Client {
                     stream,
                     message: Vec::new(),
@@ -107,7 +117,7 @@ impl Client {
                 return false;
             }
             if self.message.last() == Some(&0) {
-                self.reply = Some(answer(&self.message, run));
+                self.reply = Some(answer(&self.message, run).into());
                 self.deadline = Instant::now() + PATIENCE;
             } else if !open {
                 return false;
@@ -137,9 +147,9 @@ impl Client {
 }
 
 /// Sends as much as fits, and leaves the rest in `reply`.
-fn send(stream: &mut UnixStream, reply: &mut Vec<u8>) -> std::io::Result<()> {
+fn send(stream: &mut UnixStream, reply: &mut VecDeque<u8>) -> std::io::Result<()> {
     while !reply.is_empty() {
-        match stream.write(reply) {
+        match stream.write(reply.as_slices().0) {
             Ok(0) => return Err(ErrorKind::WriteZero.into()),
             Ok(count) => drop(reply.drain(..count)),
             Err(error) if error.kind() == ErrorKind::Interrupted => {}
@@ -262,6 +272,24 @@ mod tests {
         let mut reply = Vec::new();
         client.read_to_end(&mut reply).unwrap();
         assert_eq!(reply, b"node");
+    }
+
+    #[test]
+    fn a_burst_of_clients_waits_its_turn() {
+        let mut socket = temporary("burst");
+        let mut clients: Vec<_> = (0..MAX_CLIENTS + 8)
+            .map(|_| UnixStream::connect(&socket.path).unwrap())
+            .collect();
+        for client in &mut clients {
+            client.write_all(b"node\0").unwrap();
+        }
+        socket.serve(echo);
+        socket.serve(echo);
+        for client in &mut clients {
+            let mut reply = Vec::new();
+            client.read_to_end(&mut reply).unwrap();
+            assert_eq!(reply, b"node");
+        }
     }
 
     #[test]
