@@ -1,4 +1,4 @@
-//! Connects to river, leaves the connection to a terminal and ends when its input
+//! Connects to river, leaves the connection to a window and ends when its input
 //! closes, so that river knows the wrong process for the window.
 
 use std::env;
@@ -13,7 +13,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let folder = env::var_os("XDG_RUNTIME_DIR").ok_or("XDG_RUNTIME_DIR is missing")?;
     let display = env::var_os("WAYLAND_DISPLAY").ok_or("WAYLAND_DISPLAY is missing")?;
     let river = UnixStream::connect(Path::new(&folder).join(display))?;
-    Command::new("foot")
+    Command::new(env::current_exe()?.with_file_name("window"))
         .args(["--app-id", "launched"])
         .env("WAYLAND_SOCKET", "0")
         .stdin(OwnedFd::from(river))

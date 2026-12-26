@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # Runs zbspwm in a private river without a screen and checks it from outside.
-# Needs river, foot, wtype, wlr-randr, grim and jq. Usage: dev/headless.sh [PART [screenshot.png]]
+# Needs river, wtype, wlr-randr, grim and jq. Usage: dev/headless.sh [PART [screenshot.png]]
 # Each part has its own river. Without one, they all run at the same time.
 # Set ZBSPWM_BUILT to use the programs in target/debug as they are.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 [[ -n ${ZBSPWM_BUILT:-} ]] || cargo build --quiet --locked --bins --examples
 zbspwm=$PWD/target/debug/zbspwm
+window=$PWD/target/debug/examples/window
 # With the bspc from here, not one that is installed.
 export PATH=$PWD/target/debug:$PATH
 if (($# == 0)); then
@@ -79,7 +80,7 @@ echo "\$\$" >"$dir/pid"
 exec "$zbspwm"
 INIT
 chmod +x "$dir/init"
-mkdir -p "$dir/config/sxhkd" "$dir/config/foot" "$dir/config/zbspwm"
+mkdir -p "$dir/config/sxhkd" "$dir/config/zbspwm"
 cat >"$dir/config/zbspwm/bspwmrc" <<BSPWMRC
 #!/bin/sh
 bspc rule -a from-bspwmrc state=floating
@@ -88,10 +89,9 @@ bspc config split_ratio 0.5
 echo "\$1" >>"$dir/levels"
 BSPWMRC
 chmod +x "$dir/config/zbspwm/bspwmrc"
-printf '[key-bindings]\nfullscreen=F11\n' >"$dir/config/foot/foot.ini"
 cat >"$dir/config/sxhkd/sxhkdrc" <<SXHKDRC
 alt + Return
-	foot
+	$window
 super + z ; {a,b}
 	printf {a,b} >>$dir/ran
 super + r : {h,l}
@@ -319,15 +319,15 @@ colours() {
 open_three() {
 	for count in 1 2 3; do
 		# Each notes what is typed into it.
-		foot --app-id "w$count" sh -c "while read -r line; do echo \"\$line\" >>$dir/w$count; done" 2>/dev/null &
+		"$window" --app-id "w$count" --typed "$dir/w$count" 2>>"$dir/log" &
 		eventually "window $count was not added" windows "$count"
 	done
 }
-# Three that note what is typed, and two terminals. One of the three has the focus.
+# Three that note what is typed, and two that do not. One of the three has the focus.
 open_five() {
 	open_three
 	for count in 4 5; do
-		foot 2>/dev/null &
+		"$window" 2>>"$dir/log" &
 		eventually "window $count was not added" windows "$count"
 	done
 	colours
@@ -338,7 +338,7 @@ open_five() {
 # One that has to stay as it is on a desktop that is not shown.
 open_floating() {
 	bspc desktop -f III
-	foot 2>/dev/null &
+	"$window" 2>>"$dir/log" &
 	eventually "the window was not added to the third desktop" windows 1
 	bspc node -t floating
 	eventually "the window on the third desktop does not float" floats 0
@@ -361,7 +361,7 @@ test_keys() {
 
 	open_three
 	wtype -M alt -k Return -m alt
-	eventually "the hotkey did not open a terminal" windows 4
+	eventually "the hotkey did not open a window" windows 4
 
 	lock
 	wtype -M alt -k Return -m alt
@@ -500,7 +500,7 @@ test_windows() {
 	eventually "the window is not in the center of its place" pseudo_tiled
 	bspc node -t tiled
 	eventually "the window is not back in the layout" in_place 6
-	foot --fullscreen 2>/dev/null &
+	"$window" --fullscreen 2>>"$dir/log" &
 	eventually "a window cannot open fullscreen" fullscreen
 	[[ $(focused_window | jq -r .client.state) == fullscreen ]] || fail "the tree does not say fullscreen"
 	press_until not_fullscreen || fail "a window cannot leave fullscreen"
@@ -561,7 +561,7 @@ test_windows() {
 	bspc rule -a dropdown sticky=on state=floating hidden=on
 	[[ $(bspc rule -l | tail -n 1) == "dropdown:*:* => sticky=on state=floating hidden=on" ]] || fail "the rule is not listed"
 	before=$(tree | jq .focusedNodeId)
-	foot --app-id dropdown 2>/dev/null &
+	"$window" --app-id dropdown 2>>"$dir/log" &
 	eventually "the dropdown window did not open" windows $((count + 1))
 	[[ $(tree | jq .focusedNodeId) == "$before" ]] || fail "a hidden window took the focus"
 	bspc desktop -f II
@@ -572,7 +572,7 @@ test_windows() {
 	hidden_one || fail "the dropdown window is not hidden"
 	eventually "the dropdown window is still on screen" is_empty
 	# A tiled window can be above one that floats.
-	foot 2>/dev/null &
+	"$window" 2>>"$dir/log" &
 	eventually "a window did not open on the second desktop" windows 2
 	node=$(tree | jq .focusedNodeId)
 	bspc scratchpad dropdown
@@ -856,7 +856,7 @@ test_monitors() {
 	bspc desktop -f I
 
 	# This one is stuck, and ignores being asked to close.
-	foot --app-id stubborn 2>/dev/null &
+	"$window" --app-id stubborn 2>>"$dir/log" &
 	stubborn=$!
 	eventually "the stubborn window did not open" windows $((count + 2))
 	kill -STOP "$stubborn"
@@ -897,7 +897,7 @@ test_monitors() {
 	bspc subscribe node_focus >"$dir/focus" &
 	bspc desktop -f I
 	sleep 0.2
-	foot --app-id heard 2>/dev/null &
+	"$window" --app-id heard 2>>"$dir/log" &
 	eventually "the window to hear of did not open" windows 1
 	id=$(printf '0x%08X' "$(id_of heard)")
 	eventually "nothing tells that a window has opened" grep -q "^node_add .* $id$" "$dir/events"
@@ -919,7 +919,7 @@ test_monitors() {
 	padding_on HEADLESS-1 0 || fail "the bar takes space from both monitors"
 	exec {bar_input}>&-
 	eventually "the bar did not leave the second monitor" padding_on HEADLESS-2 0
-	foot --app-id there -o colors-dark.background=0000ff 2>/dev/null &
+	"$window" --app-id there --color 0000ff 2>>"$dir/log" &
 	eventually "the window did not open on the second monitor" windows 1
 	on_monitor HEADLESS-2 1 || fail "the window is on the wrong monitor"
 	eventually "the window is not where the tree says on the second monitor" in_place 6 2

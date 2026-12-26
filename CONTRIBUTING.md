@@ -66,7 +66,7 @@ dev/tools.sh
 
 `dev/check.sh` runs everything that CI runs. It must pass before review.
 It includes `dev/headless.sh`, which tests zbspwm in a real river without a screen, and
-is skipped unless river, foot, wtype, wlr-randr, grim and jq are installed.
+is skipped unless river, wtype, wlr-randr, grim and jq are installed.
 
 `dev/nested.sh` opens river in a window on the current desktop, to try zbspwm by hand.
 It uses your `sxhkdrc` with alt in place of super, because the desktop takes keys
