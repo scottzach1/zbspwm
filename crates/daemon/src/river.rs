@@ -82,8 +82,6 @@ pub struct River {
     /// What the last manage sequence decided. Render sequences use this, because
     /// a command may have changed the state since, while windows have not.
     shown: Vec<Placement>,
-    /// The focus river knows about. Outer `None` when that is uncertain.
-    sent_focus: Option<Option<NodeId>>,
     /// The state may have changed since `take_unsaved`.
     unsaved: bool,
     /// The state is from an earlier zwm, whose windows are not matched yet.
@@ -117,7 +115,6 @@ impl River {
             outputs: Vec::new(),
             seats: Vec::new(),
             shown: Vec::new(),
-            sent_focus: None,
             closing: Vec::new(),
             socket,
         }
@@ -310,11 +307,10 @@ impl River {
         }
     }
 
-    fn update_focus(&mut self) {
+    /// Sent every time. When an X11 menu closes, river has no focus and starts a
+    /// manage sequence to get it back, but does not say so.
+    fn update_focus(&self) {
         let focused = self.state.focused();
-        if self.sent_focus == Some(focused) {
-            return;
-        }
         let window = self
             .windows
             .iter()
@@ -325,7 +321,6 @@ impl River {
                 None => seat.proxy.clear_focus(),
             }
         }
-        self.sent_focus = Some(focused);
     }
 
     fn render(&self) {
@@ -403,10 +398,7 @@ impl Dispatch<RiverWindowManagerV1, ()> for River {
             Event::ManageStart => river.manage(),
             Event::RenderStart => river.render(),
             Event::SessionLocked => (river.locked, river.lock_reported) = (true, true),
-            Event::SessionUnlocked => {
-                river.locked = false;
-                river.sent_focus = None;
-            }
+            Event::SessionUnlocked => river.locked = false,
             Event::Window { id } => river.windows.push(ManagedWindow {
                 render: id.get_node(queue, ()),
                 proxy: id,
@@ -427,7 +419,6 @@ impl Dispatch<RiverWindowManagerV1, ()> for River {
                     enabled: false,
                     removed: false,
                 });
-                river.sent_focus = None;
             }
         }
     }
