@@ -1,0 +1,118 @@
+# Architecture
+
+**Status:** agreed in #22. Details may change as M1 tests the assumptions.
+
+## Shape
+
+```
+ bspc ----socket----+                 +-- tree, focus history, desktops
+ sxhkdrc bindings --+-> daemon -> core+-- selectors, rules
+ river events ------+     ^        |  +-- layout
+                          |        v
+                          +--- placements ---> river ---> screen
+```
+
+river draws windows and delivers input. zwm is a separate process that decides
+where windows go. If zwm dies, river and every application keep running.
+
+## Crates
+
+| Crate | Contains | Must not contain |
+|---|---|---|
+| `core` | Tree, layout, history, command parsing, state | Wayland, sockets, processes, time |
+| `daemon` | Event loop, river adapter, control socket, starting programs | Layout or focus policy |
+| `client` | The `bspc`-compatible command | Any logic beyond sending arguments |
+
+`hotkeys` becomes a fourth crate when `sxhkdrc` parsing starts. IPC formatting
+stays in `core` unless it grows enough to justify its own crate.
+
+## Rules
+
+1. **One way in.** Every `bspc` command becomes a `Command`, handled by
+   `State::apply`. Hotkeys start a shell command, as in sxhkd, and any `bspc` in
+   it comes back through the socket. River events call `State` methods directly.
+2. **Two ways out.** Lasting state, such as position, size, focus and
+   visibility, is a snapshot that the daemon compares with what river already
+   has. One-off actions, such as closing a window, are an `Effect` that the
+   daemon queues until river allows it.
+3. **Never block.** River waits for zwm during a manage sequence and may hold
+   back input. Shell commands, saving state and slow `bspc` clients must not
+   stop the event loop.
+4. **Proposed and actual size differ.** An application may ignore the size it is
+   given. zwm proposes, river reports, and zwm clips or positions the result.
+
+## Talking to river
+
+River drives two kinds of sequence:
+
+- **Manage:** river reports changes. zwm sets sizes, focus and key bindings, and
+  sends queued effects.
+- **Render:** river reports actual sizes. zwm sets positions, borders and order.
+
+One or more render sequences follow each manage sequence, and a window that
+resizes itself causes more. They do not strictly alternate. Changing state
+outside the right sequence is a protocol error that disconnects zwm.
+
+A `bspc` command can arrive at any time. zwm updates `core`, replies at once, and
+asks for a new manage sequence with `manage_dirty`. Until that starts, windows
+still have their old sizes, so **render sequences use the snapshot taken at the
+last manage sequence**, never the newer state in `core`.
+
+## Protocols
+
+`protocol/` holds the files from river 0.5.2, the release zwm is built against.
+
+| Protocol | For | Needed |
+|---|---|---|
+| `river-window-management-v1` | Windows, outputs, focus | M1 |
+| `river-xkb-bindings-v1` | Hotkeys: one fixed binding first, `sxhkdrc` in M3 | M1 |
+| `river-layer-shell-v1` | Bars, launchers, notifications and wallpaper. River closes their surfaces unless zwm binds this | M3 |
+
+River's development branch also has `river-workspace-v1`, which would publish
+desktops to any bar as `ext-workspace-v1`. No release includes it as of 0.5.2, so
+until one does, a bar reads `bspc subscribe report` through a small script.
+
+## Surviving a restart
+
+zwm saves its state as JSON in `$XDG_RUNTIME_DIR`, in a file named after
+`$WAYLAND_DISPLAY`. It writes a temporary file and renames it, so a crash cannot
+leave half a file. Changes close together are saved once, and not during a drag.
+A clean quit deletes the file.
+
+On start zwm loads the file and matches windows by river's window identifier.
+Windows that have gone are removed, and new ones are inserted normally. River
+shows every window to a new window manager, so the first sequence must hide those
+that should not be visible, and set the focus again.
+
+River accepts one window manager at a time. To restart, zwm sends `stop`, waits
+for `finished`, and only then replaces itself. A zwm that river refuses exits
+without touching the socket or the saved state.
+
+River guarantees that identifiers are unique and never reused. That they stay
+the same for a new zwm process is **an assumption to prove in M1**. River 0.5.2
+takes them from an object that belongs to the window rather than to zwm, which
+suggests it holds. If not, matching falls back to app id and title.
+
+## Socket
+
+The wire format is bspwm's, so an existing `bspc` works when `BSPWM_SOCKET` names
+the socket. The path contains `$WAYLAND_DISPLAY`, so a nested zwm cannot control
+a running bspwm or another zwm. zwm opens it only after river accepts it.
+
+## Testing
+
+| Level | What | When |
+|---|---|---|
+| Recorded | Replay sequences captured from real bspwm against `core` | Every change |
+| Headless | Real river and real windows, with no display | Every change |
+| Nested | river in a window on the current desktop | During development |
+| Real session | NVIDIA, monitor sleep, XWayland apps | Every milestone |
+
+## Risks
+
+| Risk | Response |
+|---|---|
+| Identifiers change on restart | Proved or refuted in M1, with a fallback above |
+| river lacks something bspwm needs | `core` is independent, so only the adapter would be replaced |
+| Trouble with NVIDIA | Real session test in M1, before most of the work |
+| XWayland popups and focus (JetBrains) | Tested in M1 and again in M3 |

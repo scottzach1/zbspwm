@@ -1,0 +1,85 @@
+# Scope
+
+**Status:** agreed. The decisions behind it are at the end.
+
+## Goal
+
+A window manager that feels like bspwm on Wayland, built first for one user's
+daily setup. Success means logging into zwm instead of bspwm for a normal work
+week, without missing anything.
+
+## Principles
+
+1. **bspwm is the reference.** Where behaviour is in doubt, copy bspwm 0.9.12
+   and check it against the real program.
+2. **The current config decides what comes first.** A bspwm feature that the
+   existing `bspwmrc` and `sxhkdrc` do not use waits until it is needed.
+3. **Use what exists.** If river or a small standard tool does a job, zwm does
+   not.
+
+## In scope
+
+| Area | What | Milestone |
+|---|---|---|
+| Tiling | Automatic insertion, layout, focus and swap by direction | M1 |
+| Control | `bspc`-compatible commands over a socket | M1, then grows |
+| Restart | Layout survives a restart or crash of zwm | M1 |
+| Tree operations | Rotate, circulate, balance, swap with biggest, resize, move, `--follow` | M2 |
+| Selectors | `@/`, `@parent`, `biggest`, `last`, `older`, `newer` | M2 |
+| Focus history | Last, older and newer window, and pausing with `wm -h` | M2 |
+| Settings | Those in `bspwmrc`, per-desktop `window_gap`, and reading values back | M2, M3 |
+| Hotkeys | One fixed binding in M1 to prove the path. Then `sxhkdrc`, with `{a,b}` and `{1-9}` sequences, chords, `@` key release and reload | M1, M3 |
+| Desktops | Named by `bspc monitor -d`, selected by position (`^1`), `next`, `prev`, `last` and `.local`, to focus or send to | M3 |
+| Window states | Tiled, pseudo-tiled, floating, fullscreen, monocle | M3 |
+| Flags | Hidden, sticky, locked, private in M3. Marked in M4 | M3, M4 |
+| Rules | Match by app id or title, using the `bspc rule` syntax | M3 |
+| Scratchpad | Show and hide a named window, replacing the `xdotool` script | M3 |
+| Mouse | Focus follows pointer, move and resize | M3 |
+| Bars, launchers | Let them appear, reserve their space, and report desktops with `bspc subscribe report` | M3 |
+| Preselection | Direction, ratio, cancel, visual feedback, and sending `newest.marked` to `newest.!automatic` | M4 |
+| Monitors | More than one, and plugging in and out | M4 |
+| Scripting | The other `bspc subscribe` events, fuller `bspc query` | M4 |
+
+## Out of scope
+
+| Not doing | Instead |
+|---|---|
+| Rendering, GPU, input devices, XWayland | river |
+| Bar, launcher, notifications | Waybar, rofi, mako |
+| Lock screen, idle, wallpaper | hyprlock, hypridle, hyprpaper, or similar |
+| Screenshots, clipboard, monitor modes | grim and slurp, wl-clipboard, kanshi |
+| Blur, shadows, animations | Not planned. river controls rendering |
+| X11 support | bspwm |
+| Packaging, and support for other setups | Not for now |
+| Compositors other than river | Not planned, but the core does not depend on river |
+| A new config language or settings window | Shell scripts and `sxhkdrc`, as in bspwm |
+| Being a system-wide hotkey daemon | swhkd |
+| `external_rules_command` | Not for now. `bspwmrc` sets it, but the script does not exist |
+
+## Known differences from bspwm
+
+- Node ids are zwm's own numbers, not X window ids. `xdotool` and `xprop`
+  cannot see Wayland windows.
+- River has no request to kill a client. `bspc node -k` has to signal the
+  process id river reports, which may own other windows and which river warns
+  is unreliable.
+- Windows have an app id and a title, but no separate class and instance. Both
+  match the app id, so rules that rely on the instance, such as `win0` for
+  JetBrains, need rewriting.
+- Environment settings for X11, such as `wmname`, have no equivalent.
+
+## Later, if still wanted
+
+Native tabs, and a maximum width for a lone window (M5). Neither may delay M1
+to M4.
+
+## Decisions
+
+Agreed on 2026-12-26 in #22.
+
+1. **Compatibility:** what the current config uses comes first. Other bspwm
+   features follow when they are needed. Complete parity is not a goal.
+2. **Audience:** personal. Packaging and support for other setups are out of
+   scope for now.
+3. **Scratchpad:** part of M3, because the current `super + u` binding relies on
+   `xdotool`, which cannot see Wayland windows.
