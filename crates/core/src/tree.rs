@@ -694,6 +694,11 @@ impl Tree {
         if let Some(root) = self.root(desktop) {
             let (width, height) = (rect.width.max(0), rect.height.max(0));
             let rect = Rect::new(rect.x, rect.y, width, height);
+            let vacant = self.vacant(root);
+            // As in bspwm, a node without room has no preselection.
+            for &id in &vacant {
+                self.node_mut(id).presel = None;
+            }
             if is_monocle {
                 for id in self.below(root) {
                     self.node_mut(id).rect = rect;
@@ -701,7 +706,6 @@ impl Tree {
                 return;
             }
             let min = self.min_sizes(root);
-            let vacant = self.vacant(root);
             // A ratio that changes to respect a minimum size can round to
             // another pixel in the next layout. Settle now, so that windows do
             // not move later. Two or three rounds do, the limit is for safety.

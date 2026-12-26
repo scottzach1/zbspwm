@@ -519,6 +519,21 @@ fn reports_desktops_for_bars() {
 }
 
 #[test]
+fn a_split_without_room_loses_its_preselection() {
+    let (mut state, _) = state(3);
+    run(&mut state, "node @/2 -p west").unwrap();
+    run(&mut state, "node @/2/1 -t floating").unwrap();
+    let has_presel = |state: &State| {
+        let ids = state.tree().on_desktop(state.shown()).into_iter();
+        let mut nodes = ids.filter_map(|id| state.tree().get(id));
+        nodes.any(|node| node.presel.is_some())
+    };
+    assert!(has_presel(&state));
+    run(&mut state, "node @/2/2 -t floating").unwrap();
+    assert!(!has_presel(&state));
+}
+
+#[test]
 fn a_window_chooses_its_floating_size() {
     let (mut state, ids) = state(2);
     run(&mut state, "node -t floating").unwrap();
