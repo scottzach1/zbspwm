@@ -152,6 +152,7 @@ fn matches_bspwm() {
                         identifier,
                         app_id: text("name"),
                         title: text("title"),
+                        ..Window::default()
                     });
                     state.set_floating(id, rect(&step["floating"]));
                     opened.push(id);

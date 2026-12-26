@@ -6,6 +6,7 @@ mod command;
 mod desktop;
 mod geometry;
 mod history;
+mod pointer;
 mod rule;
 mod selector;
 mod state;
@@ -17,6 +18,7 @@ pub use command::{
 pub use desktop::{Desktop, DesktopAction, DesktopFilter, DesktopSelector, Layout, MonitorAction};
 pub use geometry::{Direction, Rect};
 pub use history::Place;
+pub use pointer::{Drag, Modifier, PointerAction};
 pub use rule::{Rule, RuleAction, Wishes};
 pub use selector::{Filter, Selector};
 pub use state::{Color, Config, MAX_SAVED, Placement, State};

@@ -19,8 +19,8 @@ Nobody should use this daily yet, myself included.
 
 What works so far: the tree, node commands, selectors, focus history, `sxhkdrc`
 hotkeys and chains, desktops, floating, fullscreen and monocle, window rules,
-bars and launchers such as Waybar and fuzzel, and surviving a restart. Mouse
-support and multiple monitors aren't there yet.
+bars and launchers such as Waybar and fuzzel, the mouse, and surviving a
+restart. Multiple monitors aren't there yet.
 
 The plan and design notes are in [docs/scope.md](docs/scope.md),
 [docs/architecture.md](docs/architecture.md), and

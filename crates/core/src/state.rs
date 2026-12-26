@@ -12,7 +12,8 @@ use crate::history::{History, Place};
 use crate::rule::{self, Rule, Wishes};
 use crate::{
     Axis, Command, ConfigKey, ConfigName, Desktop, DesktopId, Direction, Effect, Flag, Kind,
-    Layout, Mode, NodeAction, NodeId, Outcome, Presel, Query, Rect, Target, Tree, Window,
+    Layout, Mode, Modifier, NodeAction, NodeId, Outcome, PointerAction, Presel, Query, Rect,
+    Target, Tree, Window,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -51,6 +52,11 @@ pub struct Config {
     pub focused_border_color: Color,
     pub borderless_monocle: bool,
     pub gapless_monocle: bool,
+    pub focus_follows_pointer: bool,
+    /// What has to be held for the actions of the mouse buttons.
+    pub pointer_modifier: Modifier,
+    /// Of the left, middle and right button.
+    pub pointer_actions: [PointerAction; 3],
 }
 
 impl Default for Config {
@@ -71,6 +77,13 @@ impl Default for Config {
             },
             borderless_monocle: false,
             gapless_monocle: false,
+            focus_follows_pointer: false,
+            pointer_modifier: Modifier::Mod4,
+            pointer_actions: [
+                PointerAction::Move,
+                PointerAction::ResizeSide,
+                PointerAction::ResizeCorner,
+            ],
         }
     }
 }
@@ -125,6 +138,9 @@ pub struct State {
     /// See `lose_focus`. Only during a command.
     #[serde(skip)]
     lost_focus: bool,
+    /// Whether a floating window that gets the focus stays below others.
+    #[serde(skip)]
+    pub(crate) keeps_order: bool,
     pub(crate) rules: Vec<Rule>,
 }
 
@@ -149,6 +165,7 @@ impl Default for State {
             history: History::default(),
             stack: Vec::new(),
             lost_focus: false,
+            keeps_order: false,
             rules: Vec::new(),
         }
     }
@@ -234,12 +251,21 @@ impl State {
         serde_json::to_string(self).map_err(|error| error.to_string())
     }
 
+    pub fn config(&self) -> &Config {
+        &self.config
+    }
+
     pub fn tree(&self) -> &Tree {
         &self.tree
     }
 
     pub fn window_mut(&mut self, id: NodeId) -> Option<&mut Window> {
         self.tree.window_mut(id)
+    }
+
+    /// Whether a node is on the desktop on screen and not hidden.
+    pub fn is_on_screen(&self, id: NodeId) -> bool {
+        self.tree.desktop_of(id) == Some(self.shown) && !self.tree.is_hidden(id)
     }
 
     /// The desktop on screen.
@@ -348,7 +374,8 @@ impl State {
         self.desktop_mut(desktop).focus = node;
         let is_shown = desktop == self.shown;
         self.history.record(Place { desktop, node }, is_shown);
-        if let Some(node) = node {
+        let stays = |id| self.keeps_order && self.layer(id) == 1;
+        if let Some(node) = node.filter(|&id| !stays(id)) {
             self.restack(node, true);
         }
     }
@@ -692,7 +719,7 @@ impl State {
         true
     }
 
-    fn swap(&mut self, a: NodeId, b: NodeId, follow: bool) -> bool {
+    pub(crate) fn swap(&mut self, a: NodeId, b: NodeId, follow: bool) -> bool {
         let desktops = self.tree.desktop_of(a).zip(self.tree.desktop_of(b));
         let Some((on_a, on_b)) = desktops else {
             return false;
@@ -815,7 +842,7 @@ impl State {
     /// The rectangle that bspwm measures with: from the corner of the border, but
     /// with the size of the content. That decides between nodes that are nearly
     /// level or equal.
-    fn frame(&self, id: NodeId) -> Rect {
+    pub(crate) fn frame(&self, id: NodeId) -> Rect {
         let Some(node) = self.tree.get(id) else {
             return Rect::default();
         };
@@ -1079,7 +1106,7 @@ impl State {
     }
 
     /// Moves sides of a window by a distance. Returns false if none can move.
-    fn resize(&mut self, id: NodeId, sides: [(Option<Direction>, i32); 2]) -> bool {
+    pub(crate) fn resize(&mut self, id: NodeId, sides: [(Option<Direction>, i32); 2]) -> bool {
         if self.tree.window(id).is_none() {
             return false;
         }
@@ -1113,21 +1140,34 @@ impl State {
 
     fn resize_floating(&mut self, id: NodeId, sides: [(Option<Direction>, i32); 2]) -> bool {
         let mut rect = self.frame(id);
+        let limits = self.tree.window(id).map(|w| (w.min_size, w.max_size));
+        let (min, max) = limits.unwrap_or_default();
+        // The window would refuse another size, and move instead.
+        let fit = |size: i32, min: i32, max: i32| {
+            let size = if max > 0 { size.min(max) } else { size };
+            size.max(min).max(1)
+        };
         for (side, distance) in sides {
+            let Some(side) = side else {
+                continue;
+            };
+            let distance = match side {
+                Direction::East | Direction::South => distance,
+                Direction::West | Direction::North => -distance,
+            };
+            let width = fit(rect.width.saturating_add(distance), min.0, max.0);
+            let height = fit(rect.height.saturating_add(distance), min.1, max.1);
             match side {
-                Some(Direction::East) => rect.width = (rect.width + distance).max(1),
-                Some(Direction::South) => rect.height = (rect.height + distance).max(1),
-                Some(Direction::West) => {
-                    let width = (rect.width - distance).max(1);
-                    rect.x += rect.width - width;
+                Direction::East => rect.width = width,
+                Direction::South => rect.height = height,
+                Direction::West => {
+                    rect.x = rect.x.saturating_add(rect.width - width);
                     rect.width = width;
                 }
-                Some(Direction::North) => {
-                    let height = (rect.height - distance).max(1);
-                    rect.y += rect.height - height;
+                Direction::North => {
+                    rect.y = rect.y.saturating_add(rect.height - height);
                     rect.height = height;
                 }
-                None => {}
             }
         }
         self.set_floating(id, rect);
@@ -1188,6 +1228,9 @@ impl State {
             ConfigName::FocusedBorderColor => config.focused_border_color.to_string(),
             ConfigName::BorderlessMonocle => config.borderless_monocle.to_string(),
             ConfigName::GaplessMonocle => config.gapless_monocle.to_string(),
+            ConfigName::FocusFollowsPointer => config.focus_follows_pointer.to_string(),
+            ConfigName::PointerModifier => config.pointer_modifier.name().into(),
+            ConfigName::PointerAction(button) => config.pointer_actions[button].name().into(),
         }
     }
 
@@ -1300,6 +1343,9 @@ impl State {
                     ConfigKey::FocusedBorderColor(v) => self.config.focused_border_color = v,
                     ConfigKey::BorderlessMonocle(v) => self.config.borderless_monocle = v,
                     ConfigKey::GaplessMonocle(v) => self.config.gapless_monocle = v,
+                    ConfigKey::FocusFollowsPointer(v) => self.config.focus_follows_pointer = v,
+                    ConfigKey::PointerModifier(v) => self.config.pointer_modifier = v,
+                    ConfigKey::PointerAction(button, v) => self.config.pointer_actions[button] = v,
                 }
                 self.arrange();
             }

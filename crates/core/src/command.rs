@@ -8,7 +8,7 @@ use std::str::FromStr;
 use crate::desktop::{DesktopAction, DesktopFilter, DesktopSelector, Layout, MonitorAction};
 use crate::rule::{self, RuleAction};
 use crate::selector::{Filter, Selector};
-use crate::{Axis, Color, Direction, Mode, NodeId};
+use crate::{Axis, Color, Direction, Mode, Modifier, NodeId, PointerAction};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
@@ -134,6 +134,10 @@ pub enum ConfigKey {
     FocusedBorderColor(Color),
     BorderlessMonocle(bool),
     GaplessMonocle(bool),
+    FocusFollowsPointer(bool),
+    PointerModifier(Modifier),
+    /// Of the first, second or third button, counted from 0.
+    PointerAction(usize, PointerAction),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -145,6 +149,9 @@ pub enum ConfigName {
     FocusedBorderColor,
     BorderlessMonocle,
     GaplessMonocle,
+    FocusFollowsPointer,
+    PointerModifier,
+    PointerAction(usize),
 }
 
 /// Work the caller has to do, because it reaches outside the core.
@@ -614,6 +621,11 @@ fn config(rest: &[&str]) -> Result<Command, String> {
         "focused_border_color" => ConfigName::FocusedBorderColor,
         "borderless_monocle" => ConfigName::BorderlessMonocle,
         "gapless_monocle" => ConfigName::GaplessMonocle,
+        "focus_follows_pointer" => ConfigName::FocusFollowsPointer,
+        "pointer_modifier" => ConfigName::PointerModifier,
+        "pointer_action1" => ConfigName::PointerAction(0),
+        "pointer_action2" => ConfigName::PointerAction(1),
+        "pointer_action3" => ConfigName::PointerAction(2),
         _ => return Err(format!("config: Unknown setting: '{key}'.\n")),
     };
     let Some(value) = value else {
@@ -633,6 +645,12 @@ fn config(rest: &[&str]) -> Result<Command, String> {
         ConfigName::FocusedBorderColor => Color::parse(value).map(ConfigKey::FocusedBorderColor),
         ConfigName::BorderlessMonocle => boolean(value).map(ConfigKey::BorderlessMonocle),
         ConfigName::GaplessMonocle => boolean(value).map(ConfigKey::GaplessMonocle),
+        ConfigName::FocusFollowsPointer => boolean(value).map(ConfigKey::FocusFollowsPointer),
+        ConfigName::PointerModifier => Modifier::parse(value).map(ConfigKey::PointerModifier),
+        ConfigName::PointerAction(button) => {
+            let action = PointerAction::parse(value);
+            action.map(|action| ConfigKey::PointerAction(button, action))
+        }
     };
     let error = || format!("config: {key}: Invalid value: '{value}'.\n");
     let key = parsed.ok_or_else(error)?;

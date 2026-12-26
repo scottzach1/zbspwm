@@ -9,7 +9,7 @@
 
 use std::collections::BTreeSet;
 
-use zbspwm_core::{Command, Effect, NodeId, Rect, State, Window};
+use zbspwm_core::{Command, Effect, NodeId, PointerAction, Rect, State, Window};
 
 /// Xorshift, so that a failure can be repeated.
 struct Random(u64);
@@ -144,6 +144,7 @@ const OTHERS: &[&str] = &[
     "wm -h off",
     "wm -h on",
     "config window_gap 30",
+    "config focus_follows_pointer true",
     "config -d DESKTOP window_gap 0",
     "query -T -m",
     "query -N -n NODE",
@@ -262,10 +263,28 @@ fn random_commands(seed: u64) {
                 let (id, _) = state.tree().windows().nth(random.below(windows)).unwrap();
                 at.0 = format!("seed {seed}, step {step}: report about {id:?}");
                 let size = |random: &mut Random| 1 + random.below(2000) as i32;
-                match random.below(5) {
+                match random.below(8) {
                     0 => state.set_fullscreen(id, true),
                     1 => state.set_fullscreen(id, false),
                     2 => _ = state.focus(id),
+                    3 => state.focus_with_pointer(id),
+                    4 | 5 => {
+                        let mut place = || {
+                            (
+                                random.below(1400) as i32 - 60,
+                                random.below(800) as i32 - 40,
+                            )
+                        };
+                        let (from, to) = (place(), place());
+                        let actions = [
+                            PointerAction::Move,
+                            PointerAction::ResizeSide,
+                            PointerAction::ResizeCorner,
+                        ];
+                        if let Some(drag) = state.start_drag(id, actions[random.below(3)], from) {
+                            state.drag(id, drag, (to.0 - from.0, to.1 - from.1), to);
+                        }
+                    }
                     _ => state.set_size(id, size(&mut random), size(&mut random)),
                 }
             }

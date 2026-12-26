@@ -44,6 +44,7 @@ unlock() {
 	exec {locker}>&-
 	eventually "the session did not unlock" grep -q unlocked "$dir/lock"
 }
+mouse() { target/debug/examples/pointer 1280 720 "$@"; }
 refused() { ! bspc "$@" 2>/dev/null; }
 
 cat >"$dir/init" <<INIT
@@ -412,7 +413,7 @@ eventually "the bar did not close" padding 0
 open_bar shared
 # A click counts even on the window that would have the focus.
 read -r x y < <(focused_window | jq -r '"\(.rectangle.x + 40) \(.rectangle.y + 40)"')
-target/debug/examples/click "$x" "$y" 1280 720
+mouse "$x,$y" +left -left
 keyboard after-click
 exec {bar_input}>&-
 eventually "the bar did not close" padding 0
@@ -424,6 +425,66 @@ exec {bar_input}>&-
 eventually "the bar did not close" padding 0
 keyboard without-bar
 bspc node "$before" -f
+
+# The mouse. It focuses a window only when it moves there itself.
+corner_of() { tree | jq -r --argjson id "$1" --argjson at "$2" '.. | select(.id? == $id and .client?).rectangle | "\(.x + $at),\(.y + $at)"'; }
+on_window() { [[ $(tree | jq .focusedNodeId) == "$1" ]]; }
+before=$(tree | jq .focusedNodeId)
+read -r w1 w2 w3 <<<"$(id_of w1) $(id_of w2) $(id_of w3)"
+mouse "$(corner_of "$w1" 40)" "$(corner_of "$w2" 40)" "$(corner_of "$w1" 40)"
+on_window "$before" || fail "the pointer moved the focus without being asked to"
+bspc config focus_follows_pointer true
+mouse "$(corner_of "$w2" 40)" "$(corner_of "$w1" 40)"
+eventually "the focus did not follow the pointer" on_window "$w1"
+keyboard pointed
+# Now w2 comes to the pointer.
+bspc node "$w1" -s "$w2"
+bspc node "$w3" -f
+eventually "the windows were not swapped" in_place 6
+sleep 0.3
+on_window "$w3" || fail "a window that came to the pointer took the focus"
+old=$(socket_id)
+bspc wm -r
+eventually "zbspwm did not restart" replaced
+eventually "the windows are gone after a restart" in_place 6
+sleep 0.3
+on_window "$w3" || fail "a restart gave the focus to the window below the pointer"
+# With the modifier held, the left button swaps tiled windows and the right one
+# moves the nearest corner.
+hold() {
+	wtype -M logo -s 1500 -m logo &
+	local holding=$!
+	sleep 0.5
+	mouse "$@"
+	wait "$holding"
+}
+from=$(corner_of "$w2" 40)
+to=$(corner_of "$w1" 40)
+places() { tree | jq -c "[.. | select(.client? != null and (.id == $w1 or .id == $w2)).id]"; }
+swapped() { [[ $(places) != "$old" ]]; }
+old=$(places)
+hold "$from" +left "$to" -left
+eventually "the mouse did not swap two windows" swapped
+eventually "the swapped windows are not in place" in_place 6
+bspc node "$w3" -t floating -f -z right 300 0 -z bottom 0 200
+place() { tree | jq -c --argjson id "$w3" '.. | select(.id? == $id and .client?).client.floatingRectangle'; }
+# Also on screen, where the focused border is green.
+moved() {
+	[[ $(place) == "$1" ]] || return 1
+	grim -t ppm -g "$(jq -r '"\(.x),\(.y) 1x1"' <<<"$1")" "$dir/screen"
+	[[ $(tail -c 3 "$dir/screen" | od -An -tx1 | tr -d ' ') == 00ff00 ]]
+}
+IFS=, read -r x y <<<"$(jq -r '"\(.x + 50),\(.y + 50)"' <<<"$(place)")"
+goal=$(place | jq -c '.x += 30 | .y -= 20')
+hold "$x,$y" +left "$((x + 10)),$((y - 5))" "$((x + 30)),$((y - 20))" -left "$((x + 90)),$y"
+eventually "the mouse did not move a floating window" moved "$goal"
+goal=$(place | jq -c '.x += 15 | .width -= 15 | .y += 25 | .height -= 25')
+hold "$((x + 30)),$((y - 20))" +right "$((x + 45)),$((y + 5))" -right
+eventually "the mouse did not resize a floating window" moved "$goal"
+bspc node "$w3" -t tiled
+bspc config focus_follows_pointer false
+bspc node "$before" -f
+eventually "the windows are not back in the layout" in_place 6
 
 # This one has to stay hidden through the restart and the crash below.
 bspc desktop -f III
@@ -441,8 +502,8 @@ eventually "the third desktop is still on screen" in_place 6
 
 # The start script learns what kind of start it is, and its rules are not doubled.
 levels() { [[ $(tr '\n' ' ' <"$dir/levels") == "$1" && $(bspc rule -l) == "from-bspwmrc:*:* => state=floating" ]]; }
-# The tests above restarted it three times.
-levels "0 3 3 3 " || fail "bspwmrc did not run at each start"
+# The tests above restarted it four times.
+levels "0 3 3 3 3 " || fail "bspwmrc did not run at each start"
 # A new zbspwm has to find the same tree, focus and settings.
 same_tree() { [[ $(tree) == "$before" ]]; }
 bspc config window_gap 20
@@ -463,7 +524,7 @@ wait "$restart" || fail "the restart was refused"
 if wait "$late"; then fail "a command was accepted and lost by the restart"; fi
 eventually "zbspwm did not restart" replaced
 eventually "the layout did not survive a restart" same_tree
-eventually "bspwmrc did not run after a restart" levels "0 3 3 3 3 "
+eventually "bspwmrc did not run after a restart" levels "0 3 3 3 3 3 "
 wtype -M alt -k Return -m alt
 eventually "the hotkey did not survive a restart" windows 6
 bspc node -c
@@ -480,21 +541,21 @@ WAYLAND_DEBUG=client crash
 first() { grep -anm 1 "$1" "$dir/log" | cut -d: -f1; }
 eventually "the layout did not survive a crash" same_tree
 [[ $(first non_exclusive_area) -lt $(first propose_dimensions) ]] || fail "the layout did not wait for the free area"
-eventually "bspwmrc did not run after a crash" levels "0 3 3 3 3 1 "
+eventually "bspwmrc did not run after a crash" levels "0 3 3 3 3 3 1 "
 eventually "the restored windows are not where the tree says" in_place 20
 
 # A start script that cannot run leaves the saved rules alone.
 chmod -x "$dir/config/zbspwm/bspwmrc"
 crash
 grep -q "cannot run '$dir/config/zbspwm/bspwmrc'" "$dir/log" || fail "nothing says that bspwmrc cannot run"
-levels "0 3 3 3 3 1 " || fail "the rules are gone without bspwmrc"
+levels "0 3 3 3 3 3 1 " || fail "the rules are gone without bspwmrc"
 # Without a home directory, there is no usual one, not even in the working directory.
 mkdir -p "$dir/.config/zbspwm" "$dir/.config/sxhkd"
 printf '#!/bin/sh\necho wrong >>"%s/levels"\n' "$dir" >"$dir/.config/zbspwm/bspwmrc"
 chmod +x "$dir/.config/zbspwm/bspwmrc"
 echo not_a_key_either >"$dir/.config/sxhkd/sxhkdrc"
 HOME='' XDG_CONFIG_HOME=.config crash
-levels "0 3 3 3 3 1 " || fail "a bspwmrc in the working directory ran"
+levels "0 3 3 3 3 3 1 " || fail "a bspwmrc in the working directory ran"
 ! grep -q not_a_key_either "$dir/log" || fail "a sxhkdrc in the working directory was read"
 # Another script is found from the working directory, and not in PATH.
 mkdir "$dir/bin"
@@ -502,7 +563,7 @@ printf '#!/bin/sh\necho wrong >>"%s/levels"\n' "$dir" >"$dir/bin/other"
 sed 's/^echo "/&other /' "$dir/config/zbspwm/bspwmrc" >"$dir/other"
 chmod +x "$dir/bin/other" "$dir/other"
 PATH=$dir/bin:$PATH crash -c other
-eventually "zbspwm did not run the script after -c" levels "0 3 3 3 3 1 other 1 "
+eventually "zbspwm did not run the script after -c" levels "0 3 3 3 3 3 1 other 1 "
 
 # River does not say whether it locked meanwhile, so hotkeys wait for a click.
 count=$(tree | jq '[.. | select(.client? != null)] | length')
@@ -512,7 +573,7 @@ windows "$count" || fail "the hotkey works while the session may be locked"
 target=$(tree | jq -r '.focusedNodeId as $f | first(.. | select(.client? != null and .id != $f))
 	| "\(.id) \(.rectangle.x + 40) \(.rectangle.y + 40)"')
 read -r node x y <<<"$target"
-target/debug/examples/click "$x" "$y" 1280 720
+mouse "$x,$y" +left -left
 focused() { [[ $(tree | jq .focusedNodeId) == "$node" ]]; }
 eventually "a click did not focus the window" focused
 wtype -M alt -k Return -m alt

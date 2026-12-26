@@ -9,7 +9,8 @@ use wayland_client::{
     Connection, Dispatch, Proxy, QueueHandle, delegate_noop, event_created_child,
 };
 use zbspwm_core::{
-    Color, Command, Effect, Mode, NodeId, Placement, Rect, RuleAction, State, Window, Wishes,
+    Color, Command, Drag, Effect, Mode, NodeId, Placement, PointerAction, Rect, RuleAction, State,
+    Window, Wishes,
 };
 use zbspwm_hotkeys::{Hotkeys, Key};
 
@@ -18,6 +19,7 @@ use crate::protocol::layer_shell::river_layer_shell_seat_v1::{self, RiverLayerSh
 use crate::protocol::layer_shell::river_layer_shell_v1::RiverLayerShellV1;
 use crate::protocol::window_management::river_node_v1::RiverNodeV1;
 use crate::protocol::window_management::river_output_v1::{self, RiverOutputV1};
+use crate::protocol::window_management::river_pointer_binding_v1::{self, RiverPointerBindingV1};
 use crate::protocol::window_management::river_seat_v1::{self, Modifiers, RiverSeatV1};
 use crate::protocol::window_management::river_window_manager_v1::{self, RiverWindowManagerV1};
 use crate::protocol::window_management::river_window_v1::{
@@ -35,6 +37,9 @@ const XKB_BINDINGS_VERSION: u32 = 3;
 const LAYER_SHELL_VERSION: u32 = 1;
 /// How long to wait for the next key of a chain, as in sxhkd.
 const CHAIN_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// The left, middle and right button, as Linux numbers them.
+const BUTTONS: [u32; 3] = [0x110, 0x112, 0x111];
 
 /// How a held key repeats. The same as river's defaults for windows.
 const REPEAT_DELAY: Duration = Duration::from_millis(400);
@@ -69,7 +74,6 @@ struct ManagedWindow {
     /// It belongs to another window, as a dialog does.
     has_parent: bool,
     /// Its smallest size is also its largest.
-    is_fixed: bool,
     /// Unknown at first, because an earlier zbspwm may have hidden it.
     visible: Option<bool>,
     closed: bool,
@@ -148,6 +152,35 @@ enum LayerFocus {
     Exclusive,
 }
 
+/// The mouse of a seat. River's events are only noted, and used in the manage
+/// sequence that follows them.
+#[derive(Default)]
+struct Pointer {
+    /// In the order of `BUTTONS`, each with whether it is enabled.
+    buttons: Vec<(RiverPointerBindingV1, bool)>,
+    /// The modifier that they are for.
+    modifiers: u32,
+    position: Option<(i32, i32)>,
+    /// The window below it.
+    window: Option<RiverWindowV1>,
+    /// Since the last sequence. An entered window has come to the pointer on its
+    /// own if the pointer has not moved.
+    entered: bool,
+    moved: bool,
+    pressed: Option<usize>,
+    /// What a held button does.
+    dragged: Option<Dragged>,
+}
+
+struct Dragged {
+    node: NodeId,
+    drag: Drag,
+    /// How far the pointer has moved, and how much of that is done.
+    distance: (i32, i32),
+    done: (i32, i32),
+    released: bool,
+}
+
 struct Seat {
     proxy: RiverSeatV1,
     layers: Option<RiverLayerShellSeatV1>,
@@ -162,6 +195,7 @@ struct Seat {
     bindings: BTreeMap<Key, (RiverXkbBindingV1, bool)>,
     /// The next key goes to zbspwm, even if it is not a hotkey.
     eats_next: bool,
+    pointer: Pointer,
     removed: bool,
 }
 
@@ -343,6 +377,7 @@ impl River {
         }
         self.update_windows();
         self.update_seats();
+        self.update_pointers();
         for node in std::mem::take(&mut self.closing) {
             if let Some(window) = self.windows.iter().find(|w| w.node == Some(node)) {
                 window.proxy.close();
@@ -443,8 +478,12 @@ impl River {
         }
         let state = &mut self.state;
         for window in self.windows.iter_mut().filter(|w| w.node.is_none()) {
+            let Window {
+                min_size, max_size, ..
+            } = window.info;
+            let is_fixed = min_size.0 > 0 && min_size.1 > 0 && min_size == max_size;
             let wishes = Wishes {
-                floating: window.has_parent || window.is_fixed,
+                floating: window.has_parent || is_fixed,
                 fullscreen: window.wants_fullscreen.take() == Some(true),
             };
             window.node = Some(state.open_window(window.info.clone(), wishes));
@@ -480,6 +519,9 @@ impl River {
             if seat.removed {
                 for (binding, _) in seat.bindings.values() {
                     binding.destroy();
+                }
+                for (button, _) in &seat.pointer.buttons {
+                    button.destroy();
                 }
                 if let Some(keys) = &seat.keys {
                     keys.destroy();
@@ -535,6 +577,90 @@ impl River {
                 keys.cancel_ensure_next_key_eaten();
             }
             seat.eats_next = eats_next;
+        }
+    }
+
+    fn update_pointers(&mut self) {
+        let config = self.state.config();
+        let (modifiers, actions) = (config.pointer_modifier as u32, config.pointer_actions);
+        for seat in &mut self.seats {
+            let pointer = &mut seat.pointer;
+            if pointer.modifiers != modifiers {
+                for (button, _) in pointer.buttons.drain(..) {
+                    button.destroy();
+                }
+                let held = Modifiers::from_bits_retain(modifiers);
+                pointer.modifiers = modifiers;
+                pointer.buttons = (0..BUTTONS.len())
+                    .map(|at| {
+                        let data = (seat.proxy.clone(), at);
+                        let binding =
+                            seat.proxy
+                                .get_pointer_binding(BUTTONS[at], held, &self.queue, data);
+                        (binding, false)
+                    })
+                    .collect();
+            }
+            for ((button, enabled), action) in pointer.buttons.iter_mut().zip(actions) {
+                // River leaves them active on the lock screen too.
+                let want = !self.locked && action != PointerAction::None;
+                if want && !*enabled {
+                    button.enable();
+                } else if !want && *enabled {
+                    button.disable();
+                }
+                *enabled = want;
+            }
+            let entered = std::mem::take(&mut pointer.entered);
+            let moved = std::mem::take(&mut pointer.moved);
+            let pressed = pointer.pressed.take();
+            let at = pointer.position.unwrap_or_default();
+            if let Some(dragged) = &mut pointer.dragged {
+                let Dragged {
+                    node,
+                    drag,
+                    distance: (x, y),
+                    done,
+                    released,
+                } = *dragged;
+                // A hotkey may have shown another desktop.
+                let is_on_screen = self.state.is_on_screen(node);
+                if is_on_screen && !self.locked && done != (x, y) {
+                    self.state.drag(node, drag, (x - done.0, y - done.1), at);
+                    dragged.done = (x, y);
+                }
+                if released || !is_on_screen || self.locked {
+                    seat.proxy.op_end();
+                    pointer.dragged = None;
+                }
+                continue;
+            }
+            let window = pointer.window.as_ref();
+            let window = window.and_then(|proxy| self.windows.iter().find(|w| w.proxy == *proxy));
+            let Some(node) = window.and_then(|window| window.node) else {
+                continue;
+            };
+            if self.locked {
+                continue;
+            }
+            if let Some(button) = pressed {
+                let action = actions[button];
+                if action == PointerAction::Focus {
+                    self.state.focus(node);
+                    seat.chosen = true;
+                } else if let Some(drag) = self.state.start_drag(node, action, at) {
+                    seat.proxy.op_start_pointer();
+                    pointer.dragged = Some(Dragged {
+                        node,
+                        drag,
+                        distance: (0, 0),
+                        done: (0, 0),
+                        released: false,
+                    });
+                }
+            } else if entered && moved {
+                self.state.focus_with_pointer(node);
+            }
         }
     }
 
@@ -733,7 +859,6 @@ impl Dispatch<RiverWindowManagerV1, ()> for River {
                 mode: None,
                 wants_fullscreen: None,
                 has_parent: false,
-                is_fixed: false,
                 visible: None,
                 closed: false,
             }),
@@ -760,6 +885,7 @@ impl Dispatch<RiverWindowManagerV1, ()> for River {
                     bindings: BTreeMap::new(),
                     // An earlier zbspwm may have asked for it and not undone it.
                     eats_next: true,
+                    pointer: Pointer::default(),
                     removed: false,
                 });
             }
@@ -811,11 +937,10 @@ impl Dispatch<RiverWindowV1, ()> for River {
                 max_width,
                 max_height,
             } => {
-                if let Some(window) = river.window_mut(proxy) {
-                    window.is_fixed = min_width > 0
-                        && min_height > 0
-                        && (min_width, min_height) == (max_width, max_height);
-                }
+                river.describe(proxy, |w| {
+                    w.min_size = (min_width, min_height);
+                    w.max_size = (max_width, max_height);
+                });
             }
             Event::AppId { app_id } => {
                 river.describe(proxy, |w| w.app_id = app_id.unwrap_or_default());
@@ -865,14 +990,34 @@ impl Dispatch<RiverSeatV1, ()> for River {
         _: &QueueHandle<Self>,
     ) {
         use river_seat_v1::Event;
+        let Some(seat) = river.seats.iter_mut().find(|s| s.proxy == *proxy) else {
+            return;
+        };
+        let pointer = &mut seat.pointer;
         match event {
-            Event::Removed => {
-                if let Some(seat) = river.seats.iter_mut().find(|s| s.proxy == *proxy) {
-                    seat.removed = true;
+            Event::Removed => seat.removed = true,
+            Event::PointerEnter { window } => {
+                pointer.window = Some(window);
+                pointer.entered = true;
+            }
+            Event::PointerLeave => pointer.window = None,
+            Event::PointerPosition { x, y } => {
+                // The first one after a start is no movement.
+                pointer.moved = pointer.position.replace((x, y)).is_some();
+            }
+            Event::OpDelta { dx, dy } => {
+                if let Some(dragged) = &mut pointer.dragged {
+                    dragged.distance = (dx, dy);
+                }
+            }
+            Event::OpRelease => {
+                if let Some(dragged) = &mut pointer.dragged {
+                    dragged.released = true;
                 }
             }
             // A click, or the same by touch or pen.
             Event::WindowInteraction { window } => {
+                seat.chosen = true;
                 // Windows cannot be reached on the lock screen. The first
                 // sequence may still report a click from before a lock.
                 if !river.lock_reported && river.status == Status::Running {
@@ -880,9 +1025,6 @@ impl Dispatch<RiverSeatV1, ()> for River {
                 }
                 if let Some(node) = river.window_mut(&window).and_then(|w| w.node) {
                     river.state.focus(node);
-                }
-                if let Some(seat) = river.seats.iter_mut().find(|s| s.proxy == *proxy) {
-                    seat.chosen = true;
                 }
             }
             _ => {}
@@ -927,6 +1069,24 @@ impl Dispatch<RiverLayerShellSeatV1, RiverSeatV1> for River {
                 Event::FocusNonExclusive => LayerFocus::Shared,
                 Event::FocusNone => LayerFocus::None,
             };
+        }
+    }
+}
+
+impl Dispatch<RiverPointerBindingV1, (RiverSeatV1, usize)> for River {
+    fn event(
+        river: &mut Self,
+        _: &RiverPointerBindingV1,
+        event: river_pointer_binding_v1::Event,
+        (proxy, button): &(RiverSeatV1, usize),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        // River says itself when all buttons are released.
+        if matches!(event, river_pointer_binding_v1::Event::Pressed)
+            && let Some(seat) = river.seats.iter_mut().find(|s| s.proxy == *proxy)
+        {
+            seat.pointer.pressed = Some(*button);
         }
     }
 }

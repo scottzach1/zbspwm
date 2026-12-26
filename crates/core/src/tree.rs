@@ -36,6 +36,11 @@ pub struct Window {
     pub app_id: String,
     #[serde(skip)]
     pub title: String,
+    /// The width and height that the window can have, where 0 is no limit.
+    #[serde(skip)]
+    pub min_size: (i32, i32),
+    #[serde(skip)]
+    pub max_size: (i32, i32),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

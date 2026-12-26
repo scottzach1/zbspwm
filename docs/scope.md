@@ -115,6 +115,16 @@ week, without missing anything.
   `bspc monitor` options are unknown.
 - `bspc subscribe` only knows `report`, without `--fifo`. A report is sent when
   it differs from the last one, and a reader that is slow skips to the newest.
+- With `focus_follows_pointer`, the focus moves as soon as the pointer enters a
+  window. bspwm waits for 10 pixels of movement. A window that comes to a resting
+  pointer does not get the focus in either, but in bspwm it does as soon as the
+  pointer moves. River only tells when the pointer enters. A window that gets the
+  focus this way also takes the keyboard from a bar or launcher that shares it.
+- Resizing a floating window respects its smallest and largest size, but not the
+  steps or aspect ratio that X11 programs can ask for, which river does not tell.
+- Any button on a window focuses it, as with bspwm's `click_to_focus any`, and the
+  window sees the click. That setting, `swallow_first_click`,
+  `pointer_motion_interval` and `pointer_follows_focus` do not exist.
 - Bars reserve space by themselves, which shows as the `padding` of the monitor.
   `top_padding` and the other three do not exist.
 - A bar that shares the keyboard loses it to the focused window when zbspwm
