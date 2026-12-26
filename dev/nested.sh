@@ -3,5 +3,21 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 cargo build --quiet --locked
+
+# A terminal that belongs to a background service does not know the desktop.
+if [[ -z ${WAYLAND_DISPLAY:-}${DISPLAY:-} ]]; then
+	while IFS='=' read -r name value; do
+		case $name in WAYLAND_DISPLAY | DISPLAY | XAUTHORITY) export "$name=$value" ;; esac
+	done < <(systemctl --user show-environment)
+fi
+# Named, because river would otherwise try to take over the graphics card.
+if [[ -n ${WAYLAND_DISPLAY:-} ]]; then
+	export WLR_BACKENDS=wayland
+elif [[ -n ${DISPLAY:-} ]]; then
+	export WLR_BACKENDS=x11
+else
+	echo "nested: no desktop found, set DISPLAY or WAYLAND_DISPLAY" >&2
+	exit 1
+fi
 unset BSPWM_SOCKET
 exec river -c "exec '$PWD/target/debug/zwm'"
