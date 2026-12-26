@@ -20,6 +20,10 @@ rules() { ast-grep test --skip-snapshot-tests && ast-grep scan; }
 dependencies() { cargo-deny --locked --all-features check; }
 scripts() { shellcheck dev/*.sh dev/hooks/*; }
 workflows() { actionlint && zizmor --offline --quiet .github; }
+# Not on GitHub yet, see issue #9.
+session() {
+	if type river foot wtype grim jq bspc &>/dev/null; then dev/headless.sh; else echo skip; fi
+}
 leaks() { gitleaks git --no-banner --redact --verbose .; }
 # Asks the provider whether a suspected secret works, so it sends nothing
 # unless it finds one.
@@ -33,7 +37,7 @@ commits() {
 	done
 }
 
-checks=(code format rules dependencies scripts workflows leaks live_secrets commits)
+checks=(code format rules dependencies scripts workflows session leaks live_secrets commits)
 pids=()
 for check in "${checks[@]}"; do
 	"$check" >"$logs/$check" 2>&1 &
@@ -42,7 +46,7 @@ done
 failed=0
 for i in "${!checks[@]}"; do
 	if wait "${pids[$i]}"; then
-		echo "ok    ${checks[$i]}"
+		if grep -qx skip "$logs/${checks[$i]}"; then echo "skip  ${checks[$i]}"; else echo "ok    ${checks[$i]}"; fi
 	else
 		failed=1
 		echo "FAIL  ${checks[$i]}"

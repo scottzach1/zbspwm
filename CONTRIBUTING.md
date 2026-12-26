@@ -65,6 +65,12 @@ dev/tools.sh
 ## Checks
 
 `dev/check.sh` runs everything that CI runs. It must pass before review.
+It includes `dev/headless.sh`, which tests zwm in a real river without a screen, and
+is skipped unless river, foot, wtype, grim, jq and bspc are installed.
+
+`dev/nested.sh` opens river in a window on the current desktop, to try zwm by hand.
+Alt+Return opens a terminal. Inside it, `bspc` controls this zwm and not the
+desktop's own window manager.
 
 When a mistake turns up that could happen again, add a rule for it with the fix:
 
