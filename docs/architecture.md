@@ -12,8 +12,8 @@
                           +--- placements ---> river ---> screen
 ```
 
-river draws windows and delivers input. zwm is a separate process that decides
-where windows go. If zwm dies, river and every application keep running.
+river draws windows and delivers input. zbspwm is a separate process that decides
+where windows go. If zbspwm dies, river and every application keep running.
 
 ## Crates
 
@@ -35,38 +35,38 @@ IPC formatting stays in `core` unless it grows enough to justify its own crate.
    visibility, is a snapshot that the daemon compares with what river already
    has. One-off actions, such as closing a window, are an `Effect` that the
    daemon queues until river allows it.
-3. **Never block.** River waits for zwm during a manage sequence and may hold
+3. **Never block.** River waits for zbspwm during a manage sequence and may hold
    back input. Shell commands, saving state and slow `bspc` clients must not
    stop the event loop.
 4. **Proposed and actual size differ.** An application may ignore the size it is
-   given. zwm proposes, river reports, and zwm clips or positions the result.
+   given. zbspwm proposes, river reports, and zbspwm clips or positions the result.
 
 ## Talking to river
 
 River drives two kinds of sequence:
 
-- **Manage:** river reports changes. zwm sets sizes, focus and key bindings, and
+- **Manage:** river reports changes. zbspwm sets sizes, focus and key bindings, and
   sends queued effects.
-- **Render:** river reports actual sizes. zwm sets positions, borders and order.
+- **Render:** river reports actual sizes. zbspwm sets positions, borders and order.
 
 One or more render sequences follow each manage sequence, and a window that
 resizes itself causes more. They do not strictly alternate. Changing state
-outside the right sequence is a protocol error that disconnects zwm.
+outside the right sequence is a protocol error that disconnects zbspwm.
 
-A `bspc` command can arrive at any time. zwm updates `core`, replies at once, and
+A `bspc` command can arrive at any time. zbspwm updates `core`, replies at once, and
 asks for a new manage sequence with `manage_dirty`. Until that starts, windows
 still have their old sizes, so **render sequences use the snapshot taken at the
 last manage sequence**, never the newer state in `core`.
 
 ## Protocols
 
-`protocol/` holds the files from river 0.5.2, the release zwm is built against.
+`protocol/` holds the files from river 0.5.2, the release zbspwm is built against.
 
 | Protocol | For | Needed |
 |---|---|---|
 | `river-window-management-v1` | Windows, outputs, focus | M1 |
 | `river-xkb-bindings-v1` | Hotkeys from `sxhkdrc` | M1 |
-| `river-layer-shell-v1` | Bars, launchers, notifications and wallpaper. River closes their surfaces unless zwm binds this | M3 |
+| `river-layer-shell-v1` | Bars, launchers, notifications and wallpaper. River closes their surfaces unless zbspwm binds this | M3 |
 
 River's development branch also has `river-workspace-v1`, which would publish
 desktops to any bar as `ext-workspace-v1`. No release includes it as of 0.5.2, so
@@ -74,33 +74,33 @@ until one does, a bar reads `bspc subscribe report` through a small script.
 
 ## Surviving a restart
 
-zwm saves its state as JSON in `$XDG_RUNTIME_DIR`, in a file named after
+zbspwm saves its state as JSON in `$XDG_RUNTIME_DIR`, in a file named after
 `$WAYLAND_DISPLAY`. It writes a temporary file and renames it, so a crash cannot
 leave half a file. Changes close together are saved once, and not during a drag.
 A clean quit deletes the file.
 
-On start zwm loads the file and matches windows by river's window identifier.
+On start zbspwm loads the file and matches windows by river's window identifier.
 Windows that have gone are removed, and new ones are inserted normally. River
 shows every window to a new window manager, so the first sequence must hide those
 that should not be visible, and set the focus again.
 
-River accepts one window manager at a time. To restart, zwm sends `stop`, waits
-for `finished`, and only then replaces itself. A zwm that river refuses exits
+River accepts one window manager at a time. To restart, zbspwm sends `stop`, waits
+for `finished`, and only then replaces itself. A zbspwm that river refuses exits
 without touching the socket or the saved state.
 
 River guarantees that identifiers are unique and never reused. They also stay the
-same for a new zwm process in river 0.5.2, which `dev/headless.sh` checks for a
+same for a new zbspwm process in river 0.5.2, which `dev/headless.sh` checks for a
 restart and a crash. The file also names the river that it belongs to, by the inode
-and time of its socket, and zwm ignores a file from an earlier one.
+and time of its socket, and zbspwm ignores a file from an earlier one.
 
-River 0.5.2 does not tell a new zwm that the session is locked if it locked
-earlier. [Security](security.md#what-we-defend-against) describes what zwm does instead.
+River 0.5.2 does not tell a new zbspwm that the session is locked if it locked
+earlier. [Security](security.md#what-we-defend-against) describes what zbspwm does instead.
 
 ## Socket
 
 The wire format is bspwm's, so an existing `bspc` works when `BSPWM_SOCKET` names
-the socket. The path contains `$WAYLAND_DISPLAY`, so a nested zwm cannot control
-a running bspwm or another zwm. zwm opens it only after river accepts it.
+the socket. The path contains `$WAYLAND_DISPLAY`, so a nested zbspwm cannot control
+a running bspwm or another zbspwm. zbspwm opens it only after river accepts it.
 
 ## Testing
 

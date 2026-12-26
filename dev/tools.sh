@@ -3,7 +3,7 @@
 # Every program is checked on every run, so a damaged one is replaced.
 set -euo pipefail
 
-bin="${XDG_CACHE_HOME:-$HOME/.cache}/zwm-tools/bin"
+bin="${XDG_CACHE_HOME:-$HOME/.cache}/zbspwm-tools/bin"
 mkdir -p "$bin"
 
 matches() { echo "$1  $2" | sha256sum --check --status 2>/dev/null; }

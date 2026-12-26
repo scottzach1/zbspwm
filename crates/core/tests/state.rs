@@ -1,6 +1,6 @@
 //! Cases that cannot be recorded from bspwm.
 
-use zwm_core::{Color, Command, Effect, NodeId, Rect, State, Window};
+use zbspwm_core::{Color, Command, Effect, NodeId, Rect, State, Window};
 
 fn state(windows: usize) -> (State, Vec<NodeId>) {
     let mut state = State::default();
@@ -381,7 +381,7 @@ fn rejects_damaged_saved_state() {
 }
 
 #[test]
-fn loads_the_state_of_an_older_zwm() {
+fn loads_the_state_of_an_older_zbspwm() {
     let (state, ids) = state(2);
     let mut old: serde_json::Value = serde_json::from_str(&state.to_json().unwrap()).unwrap();
     for name in ["focus", "history_paused", "needle"] {

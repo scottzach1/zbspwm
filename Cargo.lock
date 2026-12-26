@@ -283,13 +283,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "zmij"
-version = "1.0.23"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
-
-[[package]]
-name = "zwm"
+name = "zbspwm"
 version = "0.1.0"
 dependencies = [
  "bitflags",
@@ -299,12 +293,12 @@ dependencies = [
  "wayland-protocols",
  "wayland-protocols-wlr",
  "wayland-scanner",
- "zwm-core",
- "zwm-hotkeys",
+ "zbspwm-core",
+ "zbspwm-hotkeys",
 ]
 
 [[package]]
-name = "zwm-core"
+name = "zbspwm-core"
 version = "0.1.0"
 dependencies = [
  "serde",
@@ -312,8 +306,14 @@ dependencies = [
 ]
 
 [[package]]
-name = "zwm-hotkeys"
+name = "zbspwm-hotkeys"
 version = "0.1.0"
 dependencies = [
  "serde_json",
 ]
+
+[[package]]
+name = "zmij"
+version = "1.0.23"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"

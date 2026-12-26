@@ -184,7 +184,7 @@ class Session:
                 args = ["node"] + ([selector(rng)] if rng.random() < 0.4 else [])
                 args += [a for _ in range(rng.choice([1, 1, 1, 2])) for a in action(rng)]
                 # Windows have a ratio in bspwm too, although nothing uses it.
-                # zwm has none, so only record what happens to splits.
+                # zbspwm has none, so only record what happens to splits.
                 if "-r" in args:
                     args[1:] = ["@parent"] + args[args.index("-r"):][:2]
             elif op == "wm":

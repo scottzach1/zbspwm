@@ -5,7 +5,7 @@ use std::io::{self, Write};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
-use zwm_core::State;
+use zbspwm_core::State;
 
 /// Far more than any real layout needs.
 const MAX_SIZE: u64 = 1 << 20;
@@ -33,7 +33,7 @@ impl Saved {
         })
     }
 
-    /// What an earlier zwm saved in this river, if there was one. The state in it is
+    /// What an earlier zbspwm saved in this river, if there was one. The state in it is
     /// missing when the file is damaged.
     pub fn load(&self) -> Option<Option<State>> {
         let file = fs::symlink_metadata(&self.path).ok()?;

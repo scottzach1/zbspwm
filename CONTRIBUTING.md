@@ -17,10 +17,10 @@ Every commit has a body with three parts:
 ```
 fix(river): restore focus after a restart
 
-River does not repeat the focused window to a new window manager, so zwm
+River does not repeat the focused window to a new window manager, so zbspwm
 started with no focus. Focus the last window in the saved history instead.
 
-Testing: restarted zwm in headless river with three windows and compared
+Testing: restarted zbspwm in headless river with three windows and compared
 `bspc query -T -d` before and after. Not tested on real hardware.
 
 Refs #4
@@ -65,12 +65,12 @@ dev/tools.sh
 ## Checks
 
 `dev/check.sh` runs everything that CI runs. It must pass before review.
-It includes `dev/headless.sh`, which tests zwm in a real river without a screen, and
+It includes `dev/headless.sh`, which tests zbspwm in a real river without a screen, and
 is skipped unless river, foot, wtype, grim, jq and bspc are installed.
 
-`dev/nested.sh` opens river in a window on the current desktop, to try zwm by hand.
+`dev/nested.sh` opens river in a window on the current desktop, to try zbspwm by hand.
 It uses your `sxhkdrc` with alt in place of super, because the desktop takes keys
-with super. Inside it, `bspc` controls this zwm and not the desktop's own window
+with super. Inside it, `bspc` controls this zbspwm and not the desktop's own window
 manager, but other commands in `sxhkdrc` act on the desktop.
 
 When a mistake turns up that could happen again, add a rule for it with the fix:

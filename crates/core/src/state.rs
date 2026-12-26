@@ -1,4 +1,4 @@
-//! Everything zwm knows, and the one place where it changes.
+//! Everything zbspwm knows, and the one place where it changes.
 
 use std::cell::Cell;
 use std::fmt;
@@ -77,7 +77,7 @@ pub struct Placement {
     pub color: Color,
 }
 
-/// An older zwm may have saved it, so what is missing gets its default.
+/// An older zbspwm may have saved it, so what is missing gets its default.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct State {

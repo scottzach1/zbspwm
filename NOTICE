@@ -1,4 +1,4 @@
-zwm is a reimplementation of bspwm's window management model, and parts of it
+zbspwm is a reimplementation of bspwm's window management model, and parts of it
 are ported from bspwm (https://github.com/baskerville/bspwm). The hotkeys in
 crates/hotkeys, including the list of key names, are ported from sxhkd
 (https://github.com/baskerville/sxhkd). Those parts stay under the licence of

@@ -5,7 +5,7 @@
 ## Goal
 
 A window manager that feels like bspwm on Wayland, built first for one user's
-daily setup. Success means logging into zwm instead of bspwm for a normal work
+daily setup. Success means logging into zbspwm instead of bspwm for a normal work
 week, without missing anything.
 
 ## Principles
@@ -14,7 +14,7 @@ week, without missing anything.
    and check it against the real program.
 2. **The current config decides what comes first.** A bspwm feature that the
    existing `bspwmrc` and `sxhkdrc` do not use waits until it is needed.
-3. **Use what exists.** If river or a small standard tool does a job, zwm does
+3. **Use what exists.** If river or a small standard tool does a job, zbspwm does
    not.
 
 ## In scope
@@ -23,7 +23,7 @@ week, without missing anything.
 |---|---|---|
 | Tiling | Automatic insertion, layout, focus and swap by direction | M1 |
 | Control | `bspc`-compatible commands over a socket | M1, then grows |
-| Restart | Layout survives a restart or crash of zwm | M1 |
+| Restart | Layout survives a restart or crash of zbspwm | M1 |
 | Tree operations | Rotate, circulate, balance, swap with biggest, resize, move, `--follow` | M2 |
 | Selectors | `@/`, `@parent`, `biggest`, `last`, `older`, `newer` | M2 |
 | Focus history | Last, older and newer window, and pausing with `wm -h` | M2 |
@@ -58,7 +58,7 @@ week, without missing anything.
 
 ## Known differences from bspwm
 
-- Node ids are zwm's own numbers, not X window ids. `xdotool` and `xprop`
+- Node ids are zbspwm's own numbers, not X window ids. `xdotool` and `xprop`
   cannot see Wayland windows.
 - River has no request to kill a client. `bspc node -k` has to signal the
   process id river reports, which may own other windows and which river warns
@@ -66,7 +66,7 @@ week, without missing anything.
 - Windows have an app id and a title, but no separate class and instance. Both
   match the app id, so rules that rely on the instance, such as `win0` for
   JetBrains, need rewriting.
-- zwm reads `sxhkdrc` itself, so sxhkd does not run. Commands use the same
+- zbspwm reads `sxhkdrc` itself, so sxhkd does not run. Commands use the same
   shell, `$SXHKD_SHELL` or `$SHELL`. `pkill -USR1 sxhkd` has no effect: use
   `bspc wm -r`, which keeps the layout.
 - In a chain of hotkeys, a key that does not belong to it ends the chain and

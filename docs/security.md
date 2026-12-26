@@ -1,6 +1,6 @@
 # Security
 
-zwm runs as the logged-in user and decides what hotkeys do and where windows go.
+zbspwm runs as the logged-in user and decides what hotkeys do and where windows go.
 River handles rendering, input devices and the lock screen.
 
 ## What we defend against
@@ -8,9 +8,9 @@ River handles rendering, input devices and the lock screen.
 | Threat | Response | Issue |
 |---|---|---|
 | Someone at a locked screen using hotkeys | Turn off every key and pointer binding while locked, except a short list such as volume and media keys | #24 |
-| Another user or a sandboxed app controlling zwm | Socket and saved state live in `$XDG_RUNTIME_DIR`, with access for the owner only | #3, #4 |
+| Another user or a sandboxed app controlling zbspwm | Socket and saved state live in `$XDG_RUNTIME_DIR`, with access for the owner only | #3, #4 |
 | A window title or app id that contains shell code | Never build shell code from them. Pass them as arguments or environment variables, and escape them in output | #10, #13 |
-| `bspc node -k` hitting the wrong process, as river only gives an unreliable process id | Refuse ids below 2 and zwm's own. An XWayland window may take other X11 windows with it, so test what river reports for those | #28 |
+| `bspc node -k` hitting the wrong process, as river only gives an unreliable process id | Refuse ids below 2 and zbspwm's own. An XWayland window may take other X11 windows with it, so test what river reports for those | #28 |
 | Files written outside the runtime directory | Accept `$WAYLAND_DISPLAY` only as a plain file name, and never fall back to `/tmp` when `$XDG_RUNTIME_DIR` is missing | #3, #4 |
 | Oversized, slow or damaged input | Limit message size, time out slow clients, and treat a damaged state file as missing | #3, #4, #25 |
 | Memory errors | No `unsafe` in `core`. Elsewhere it needs an `allow` with a reason and a safety comment | |
@@ -19,22 +19,22 @@ River handles rendering, input devices and the lock screen.
 No socket command may start a program. Only hotkeys and the startup script do.
 
 **While locked:** river 0.5.2 reports that the session is locked, but keeps a window
-manager's key and pointer bindings active. It leaves that to zwm, which must:
+manager's key and pointer bindings active. It leaves that to zbspwm, which must:
 
 - start with every binding off, and turn them on only in a manage sequence that
   has not reported a lock
 - not rely on that report after a restart or crash. River marks a lock as reported
-  even when no window manager is connected, so a new zwm may never hear of it.
+  even when no window manager is connected, so a new zbspwm may never hear of it.
   Bindings then stay off until river reports an unlock or a window is clicked,
   which cannot happen on the lock screen. After `bspc wm -r` they stay on if the
-  old zwm knew that the session was unlocked. A lock in the few milliseconds
+  old zbspwm knew that the session was unlocked. A lock in the few milliseconds
   between the two would be missed. After a crash without any window, there is
   nothing to click until some program opens one
 - turn them off when the session locks
 - cancel a half-finished chord, or river swallows the next key typed into the
   lock screen
 
-This is required before zwm is used as a real daily session.
+This is required before zbspwm is used as a real daily session.
 
 ## What we do not defend against
 
@@ -63,5 +63,5 @@ every time. The rules catch honest mistakes, not deliberate evasion. TruffleHog 
 contacts that provider when it finds one.
 
 Not used: CodeQL, which needs a paid plan for private repositories. Reconsider it
-if zwm becomes public. Fuzzing the parsers is planned in #25, and a review of the
+if zbspwm becomes public. Fuzzing the parsers is planned in #25, and a review of the
 whole project before daily use in #26.

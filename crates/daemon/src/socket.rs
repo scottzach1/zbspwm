@@ -42,12 +42,12 @@ pub fn path(runtime_dir: Option<&OsStr>, display: Option<&OsStr>) -> Result<Path
         .and_then(OsStr::to_str)
         .filter(|name| !name.is_empty() && !name.contains('/'))
         .ok_or("WAYLAND_DISPLAY is not a plain name")?;
-    Ok(dir.join(format!("zwm-{display}.sock")))
+    Ok(dir.join(format!("zbspwm-{display}.sock")))
 }
 
 impl Socket {
     /// Replaces a socket left by a crash. Only call this once river has accepted
-    /// zwm, because until then the old socket may be in use.
+    /// zbspwm, because until then the old socket may be in use.
     pub fn bind(path: PathBuf) -> std::io::Result<Self> {
         if fs::symlink_metadata(&path).is_ok_and(|found| found.file_type().is_socket()) {
             fs::remove_file(&path)?;
@@ -193,7 +193,7 @@ mod tests {
     }
 
     fn ask(name: &str, parts: &[&[u8]]) -> Vec<u8> {
-        let file = format!("zwm-test-{}-{name}", std::process::id());
+        let file = format!("zbspwm-test-{}-{name}", std::process::id());
         let path = std::env::temp_dir().join(file);
         let mut socket = Socket::bind(path.clone()).unwrap();
         let mode = fs::metadata(&path).unwrap().permissions().mode();
@@ -233,7 +233,7 @@ mod tests {
     }
 
     fn temporary(name: &str) -> Socket {
-        let file = format!("zwm-test-{}-{name}", std::process::id());
+        let file = format!("zbspwm-test-{}-{name}", std::process::id());
         Socket::bind(std::env::temp_dir().join(file)).unwrap()
     }
 
@@ -298,7 +298,7 @@ mod tests {
             super::path(Some(OsStr::new(dir)), Some(OsStr::new(display)))
         };
         let good = path("/run/user/1", "wayland-1").unwrap();
-        assert_eq!(good, Path::new("/run/user/1/zwm-wayland-1.sock"));
+        assert_eq!(good, Path::new("/run/user/1/zbspwm-wayland-1.sock"));
         for display in ["", "/tmp/x", "../x"] {
             assert!(path("/run/user/1", display).is_err(), "{display}");
         }

@@ -1,4 +1,4 @@
-//! zwm, a window manager for the river compositor.
+//! zbspwm, a window manager for the river compositor.
 
 mod protocol;
 mod river;
@@ -20,7 +20,7 @@ use wayland_client::backend::WaylandError;
 use river::{River, Status};
 use saved::Saved;
 use socket::Socket;
-use zwm_hotkeys::Hotkeys;
+use zbspwm_hotkeys::Hotkeys;
 
 /// Also set on hangup, when reading reports the error.
 const READABLE: PollFlags = PollFlags::IN.union(PollFlags::HUP).union(PollFlags::ERR);
@@ -42,7 +42,7 @@ fn save(river: &mut River, saved: &mut Saved) {
         && let Err(error) = state.and_then(|s| saved.save(s).map_err(|e| e.to_string()))
     {
         // Losing the layout later is better than losing the session now.
-        eprintln!("zwm: cannot save the layout: {error}");
+        eprintln!("zbspwm: cannot save the layout: {error}");
     }
 }
 
@@ -52,7 +52,7 @@ fn arguments() -> Result<Option<PathBuf>, String> {
     match args.as_slice() {
         [] => Ok(None),
         [option, file] if option == "--sxhkdrc" => Ok(Some(file.into())),
-        _ => Err("usage: zwm [--sxhkdrc FILE]".into()),
+        _ => Err("usage: zbspwm [--sxhkdrc FILE]".into()),
     }
 }
 
@@ -79,23 +79,23 @@ fn read_config(file: &Path) -> std::io::Result<String> {
 /// nothing else could be started.
 fn hotkeys(file: &Path) -> Hotkeys {
     let text = read_config(file).unwrap_or_else(|error| {
-        eprintln!("zwm: cannot read {}: {error}", file.display());
+        eprintln!("zbspwm: cannot read {}: {error}", file.display());
         String::new()
     });
-    let (mut hotkeys, warnings) = zwm_hotkeys::parse(&text);
+    let (mut hotkeys, warnings) = zbspwm_hotkeys::parse(&text);
     for warning in warnings {
-        eprintln!("zwm: {}: {warning}", file.display());
+        eprintln!("zbspwm: {}: {warning}", file.display());
     }
     if hotkeys.is_empty() {
-        eprintln!("zwm: there are no hotkeys, so Alt+Return opens a terminal");
+        eprintln!("zbspwm: there are no hotkeys, so Alt+Return opens a terminal");
         let terminal = std::env::var("TERMINAL").ok().filter(|t| !t.is_empty());
         let terminal = terminal.unwrap_or_else(|| "foot".into());
-        hotkeys = zwm_hotkeys::parse(&format!("alt + Return\n\t{terminal}\n")).0;
+        hotkeys = zbspwm_hotkeys::parse(&format!("alt + Return\n\t{terminal}\n")).0;
     }
     Hotkeys::new(hotkeys)
 }
 
-/// Returns when a new zwm should replace this one, and whether the session may be
+/// Returns when a new zbspwm should replace this one, and whether the session may be
 /// locked.
 fn run() -> Result<bool, Box<dyn Error>> {
     let variable = |name: &str| std::env::var_os(name);
@@ -185,6 +185,6 @@ fn run() -> Result<bool, Box<dyn Error>> {
 
 fn main() -> ExitCode {
     let error = run().map_or_else(|error| error, |locked| spawn::restart(locked).into());
-    eprintln!("zwm: {error}");
+    eprintln!("zbspwm: {error}");
     ExitCode::FAILURE
 }

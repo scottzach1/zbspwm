@@ -1,7 +1,7 @@
 //! What the comparison with sxhkd does not cover.
 #![allow(clippy::unwrap_used, reason = "a test may panic")]
 
-use zwm_hotkeys::{Hotkeys, Key, parse};
+use zbspwm_hotkeys::{Hotkeys, Key, parse};
 
 const SUPER: u32 = 64;
 

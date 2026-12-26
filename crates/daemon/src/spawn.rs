@@ -15,31 +15,31 @@ pub fn run(command: &str, socket: &Path) {
     let child = Command::new(shell.unwrap_or_else(|| "/bin/sh".into()))
         .arg("-c")
         .arg(command)
-        // A signal to zwm's group, such as Ctrl+C in a terminal, is not for it.
+        // A signal to zbspwm's group, such as Ctrl+C in a terminal, is not for it.
         .process_group(0)
         .env("BSPWM_SOCKET", socket)
         .env_remove(LOCKED)
         .stdin(Stdio::null())
         .spawn();
     if let Err(error) = child {
-        eprintln!("zwm: cannot run '{command}': {error}");
+        eprintln!("zbspwm: cannot run '{command}': {error}");
     }
 }
 
-/// Tells the next zwm about the lock screen during a restart.
-const LOCKED: &str = "ZWM_LOCKED";
+/// Tells the next zbspwm about the lock screen during a restart.
+const LOCKED: &str = "ZBSPWM_LOCKED";
 
-/// Whether the session may have been locked when this zwm replaced another one, or
+/// Whether the session may have been locked when this zbspwm replaced another one, or
 /// nothing if it did not.
 pub fn was_locked() -> Option<bool> {
     std::env::var_os(LOCKED).map(|value| value != "0")
 }
 
-/// Replaces this process with a new zwm. Only returns if that fails.
+/// Replaces this process with a new zbspwm. Only returns if that fails.
 pub fn restart(locked: bool) -> io::Error {
-    // By name, so that a newly installed zwm is used.
+    // By name, so that a newly installed zbspwm is used.
     let mut args = std::env::args_os();
-    let mut command = Command::new(args.next().unwrap_or_else(|| "zwm".into()));
+    let mut command = Command::new(args.next().unwrap_or_else(|| "zbspwm".into()));
     let locked = if locked { "1" } else { "0" };
     command.args(args).env(LOCKED, locked).exec()
 }

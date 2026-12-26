@@ -6,4 +6,4 @@ RUN echo 'Server=https://archive.archlinux.org/repos/2026/12/25/$repo/os/$arch' 
 	&& pacman -Scc --noconfirm \
 	&& useradd --create-home tester
 USER tester
-ENV ZWM_BUILT=1
+ENV ZBSPWM_BUILT=1

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs zwm in river, in a window on the current desktop.
+# Runs zbspwm in river, in a window on the current desktop.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 cargo build --quiet --locked
@@ -23,16 +23,16 @@ unset BSPWM_SOCKET
 # The desktop takes keys with super, so use alt instead of it, ctrl + alt for
 # super + alt, and ctrl + shift for super + ctrl. Nothing is left for the few with
 # super and two others.
-ZWM_HOTKEYS=$(mktemp)
-trap 'rm "$ZWM_HOTKEYS"' EXIT
-export ZWM_HOTKEYS ZWM=$PWD/target/debug/zwm
+ZBSPWM_HOTKEYS=$(mktemp)
+trap 'rm "$ZBSPWM_HOTKEYS"' EXIT
+export ZBSPWM_HOTKEYS ZBSPWM=$PWD/target/debug/zbspwm
 sed '/^[^#[:space:]]/ {
 	/super + ctrl + \(alt\|shift\)/b
 	s/super + alt/ctrl + alt/g
 	s/super + ctrl/ctrl + shift/g
 	s/super/alt/g
-}' "${XDG_CONFIG_HOME:-$HOME/.config}/sxhkd/sxhkdrc" >"$ZWM_HOTKEYS" 2>/dev/null ||
-	printf 'alt + Return\n\t%s\n' "${TERMINAL:-foot}" >"$ZWM_HOTKEYS"
+}' "${XDG_CONFIG_HOME:-$HOME/.config}/sxhkd/sxhkdrc" >"$ZBSPWM_HOTKEYS" 2>/dev/null ||
+	printf 'alt + Return\n\t%s\n' "${TERMINAL:-foot}" >"$ZBSPWM_HOTKEYS"
 # The shell that river starts expands these.
 # shellcheck disable=SC2016
-river -c 'exec "$ZWM" --sxhkdrc "$ZWM_HOTKEYS"'
+river -c 'exec "$ZBSPWM" --sxhkdrc "$ZBSPWM_HOTKEYS"'

@@ -114,7 +114,7 @@ fn expand(chain: &[u8], command: &[u8], hotkeys: &mut Vec<Hotkey>, warnings: &mu
         }
         match parse_chain(&keys) {
             Ok(chain) => {
-                // sxhkd waits for commands that start with ";". zwm never waits.
+                // sxhkd waits for commands that start with ";". zbspwm never waits.
                 let command = match command.strip_prefix(b";") {
                     Some(command) => command.trim_ascii_start(),
                     None => &command,

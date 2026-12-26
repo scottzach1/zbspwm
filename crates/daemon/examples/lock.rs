@@ -1,4 +1,4 @@
-//! Locks the session until its input closes, to test zwm on the lock screen.
+//! Locks the session until its input closes, to test zbspwm on the lock screen.
 
 use std::error::Error;
 use std::io::Read;

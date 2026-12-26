@@ -8,8 +8,8 @@ use wayland_client::protocol::wl_registry::{self, WlRegistry};
 use wayland_client::{
     Connection, Dispatch, Proxy, QueueHandle, delegate_noop, event_created_child,
 };
-use zwm_core::{Color, Command, Effect, NodeId, Placement, Rect, State, Window};
-use zwm_hotkeys::{Hotkeys, Key};
+use zbspwm_core::{Color, Command, Effect, NodeId, Placement, Rect, State, Window};
+use zbspwm_hotkeys::{Hotkeys, Key};
 
 use crate::protocol::window_management::river_node_v1::RiverNodeV1;
 use crate::protocol::window_management::river_output_v1::{self, RiverOutputV1};
@@ -35,7 +35,7 @@ const REPEAT_INTERVAL: Duration = Duration::from_millis(25);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Status {
-    /// River has not yet said whether it accepts zwm.
+    /// River has not yet said whether it accepts zbspwm.
     Waiting,
     Refused,
     Running,
@@ -73,7 +73,7 @@ struct Seat {
     keys: Option<RiverXkbBindingsSeatV1>,
     /// Each with whether it is enabled.
     bindings: BTreeMap<Key, (RiverXkbBindingV1, bool)>,
-    /// The next key goes to zwm, even if it is not a hotkey.
+    /// The next key goes to zbspwm, even if it is not a hotkey.
     eats_next: bool,
     removed: bool,
 }
@@ -102,7 +102,7 @@ pub struct River {
     shown: Vec<Placement>,
     /// The state may have changed since `take_unsaved`.
     unsaved: bool,
-    /// The state is from an earlier zwm, whose windows are not matched yet.
+    /// The state is from an earlier zbspwm, whose windows are not matched yet.
     restored: bool,
     /// Windows to close in the next manage sequence.
     closing: Vec<NodeId>,
@@ -166,9 +166,9 @@ impl River {
 
     /// Runs a `bspc` command.
     pub fn command(&mut self, args: &[&str]) -> Result<String, String> {
-        // River ignores what comes after a stop, and so would the next zwm.
+        // River ignores what comes after a stop, and so would the next zbspwm.
         if self.status != Status::Running {
-            return Err("zwm is quitting or restarting.\n".into());
+            return Err("zbspwm is quitting or restarting.\n".into());
         }
         let command = Command::parse(args)?;
         let changes = !matches!(
@@ -192,7 +192,7 @@ impl River {
                 self.status = Status::Stopping;
                 manager.exit_session();
             }
-            // River only accepts the next zwm once it has let go of this one.
+            // River only accepts the next zbspwm once it has let go of this one.
             Some(Effect::Restart) => {
                 manager.stop();
                 self.status = Status::Stopping;
@@ -533,7 +533,7 @@ impl Dispatch<RiverWindowManagerV1, ()> for River {
                     proxy: id,
                     keys: None,
                     bindings: BTreeMap::new(),
-                    // An earlier zwm may have asked for it and not undone it.
+                    // An earlier zbspwm may have asked for it and not undone it.
                     eats_next: true,
                     removed: false,
                 });

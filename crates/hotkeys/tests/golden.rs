@@ -2,10 +2,10 @@
 #![allow(clippy::unwrap_used, reason = "a test may panic")]
 
 use serde_json::Value;
-use zwm_hotkeys::{Hotkeys, Key, parse};
+use zbspwm_hotkeys::{Hotkeys, Key, parse};
 
 fn key(keysym: u32, modifiers: u32) -> Key {
-    // zwm reads "X" as shift and "x". sxhkd does so when it looks for the key.
+    // zbspwm reads "X" as shift and "x". sxhkd does so when it looks for the key.
     match u8::try_from(keysym) {
         Ok(letter) if letter.is_ascii_uppercase() => Key {
             keysym: letter.to_ascii_lowercase().into(),
@@ -21,9 +21,9 @@ fn numbers(text: &str) -> Vec<u32> {
 
 #[test]
 fn matches_sxhkd() {
-    // Another recording can be checked with ZWM_GOLDEN=FILE.
+    // Another recording can be checked with ZBSPWM_GOLDEN=FILE.
     let recorded = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/golden.json");
-    let file = std::env::var("ZWM_GOLDEN").unwrap_or(recorded.into());
+    let file = std::env::var("ZBSPWM_GOLDEN").unwrap_or(recorded.into());
     let golden: Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
     let lines = |value: &Value| -> Vec<String> {
         let lines = value.as_array().unwrap().iter();

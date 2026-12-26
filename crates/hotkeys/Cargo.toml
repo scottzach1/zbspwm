@@ -1,5 +1,5 @@
 [package]
-name = "zwm-hotkeys"
+name = "zbspwm-hotkeys"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

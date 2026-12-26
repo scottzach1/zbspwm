@@ -8,7 +8,7 @@
 )]
 
 use serde_json::{Value, json};
-use zwm_core::{Command, Kind, NodeId, Rect, State, Window};
+use zbspwm_core::{Command, Kind, NodeId, Rect, State, Window};
 
 fn rect(v: &Value) -> Rect {
     let n = |i: usize| v[i].as_i64().unwrap() as i32;
@@ -104,9 +104,9 @@ fn compare(ours: &Value, bspwm: &Value, at: &str, path: &str) {
 
 #[test]
 fn matches_bspwm() {
-    // Another recording can be checked with ZWM_GOLDEN=FILE.
+    // Another recording can be checked with ZBSPWM_GOLDEN=FILE.
     let recorded = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/golden.json");
-    let file = std::env::var("ZWM_GOLDEN").unwrap_or(recorded.into());
+    let file = std::env::var("ZBSPWM_GOLDEN").unwrap_or(recorded.into());
     let golden: Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
     for (run, steps) in golden["runs"].as_array().unwrap().iter().enumerate() {
         let mut state = State::default();

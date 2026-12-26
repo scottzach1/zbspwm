@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Runs zwm in a private river without a screen and checks it from outside.
+# Runs zbspwm in a private river without a screen and checks it from outside.
 # Needs river, foot, wtype, grim, jq and bspc. Usage: dev/headless.sh [screenshot.png]
-# Set ZWM_BUILT to use the programs in target/debug as they are.
+# Set ZBSPWM_BUILT to use the programs in target/debug as they are.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-[[ -n ${ZWM_BUILT:-} ]] || cargo build --quiet --locked --bins --examples
-zwm=$PWD/target/debug/zwm
+[[ -n ${ZBSPWM_BUILT:-} ]] || cargo build --quiet --locked --bins --examples
+zbspwm=$PWD/target/debug/zbspwm
 screenshot=${1:-}
 dir=$(mktemp -d)
 trap 'kill "${river:-}" 2>/dev/null || true; wait "${river:-}" 2>/dev/null || true; rm -rf "$dir"' EXIT
@@ -27,7 +27,7 @@ eventually() {
 }
 # A tree of N windows has 2N - 1 nodes.
 windows() { [[ $(bspc query -N | wc -l) == $(($1 ? 2 * $1 - 1 : 0)) ]]; }
-# Waits for a new zwm to take over the socket.
+# Waits for a new zbspwm to take over the socket.
 socket_id() { stat -c '%i %y' "$BSPWM_SOCKET"; }
 replaced() { [[ -S $BSPWM_SOCKET && $(socket_id) != "$old" ]]; }
 # Closing the locker's input unlocks. A crash would leave the session locked.
@@ -46,7 +46,7 @@ cat >"$dir/init" <<INIT
 #!/bin/sh
 echo "\$WAYLAND_DISPLAY" >"$dir/display"
 echo "\$\$" >"$dir/pid"
-exec "$zwm"
+exec "$zbspwm"
 INIT
 chmod +x "$dir/init"
 mkdir -p "$dir/config/sxhkd"
@@ -65,7 +65,7 @@ super + not_a_key
 	printf wrong >>$dir/ran
 SXHKDRC
 # Left by an earlier river, whose window was just closed. It must have no effect.
-printf '1-1\n{}' >"$dir/zwm-wayland-1.json"
+printf '1-1\n{}' >"$dir/zbspwm-wayland-1.json"
 export XDG_CONFIG_HOME=$dir/config SHELL=/bin/sh
 env -u DISPLAY -u WAYLAND_DISPLAY XDG_RUNTIME_DIR="$dir" \
 	WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1 \
@@ -75,13 +75,13 @@ eventually "river did not start" test -s "$dir/display"
 export XDG_RUNTIME_DIR=$dir WAYLAND_DISPLAY
 WAYLAND_DISPLAY=$(cat "$dir/display")
 [[ $WAYLAND_DISPLAY == wayland-1 ]] || fail "the saved layout has the wrong name"
-export BSPWM_SOCKET=$dir/zwm-$WAYLAND_DISPLAY.sock
-eventually "zwm did not open its socket" test -S "$BSPWM_SOCKET"
+export BSPWM_SOCKET=$dir/zbspwm-$WAYLAND_DISPLAY.sock
+eventually "zbspwm did not open its socket" test -S "$BSPWM_SOCKET"
 [[ $(stat -c %a "$BSPWM_SOCKET") == 600 ]] || fail "others can reach the socket"
 
-if timeout 5 "$zwm" 2>"$dir/second"; then fail "a second zwm was accepted"; fi
-grep -q "already running" "$dir/second" || fail "a second zwm failed for another reason"
-[[ -S $BSPWM_SOCKET ]] || fail "a second zwm removed the socket"
+if timeout 5 "$zbspwm" 2>"$dir/second"; then fail "a second zbspwm was accepted"; fi
+grep -q "already running" "$dir/second" || fail "a second zbspwm failed for another reason"
+[[ -S $BSPWM_SOCKET ]] || fail "a second zbspwm removed the socket"
 
 for count in 1 2 3; do
 	# Each notes what is typed into it.
@@ -99,7 +99,7 @@ windows 4 || fail "the hotkey works on the lock screen"
 rm "${BSPWM_SOCKET%.sock}.json"
 old=$(socket_id)
 bspc wm -r
-eventually "zwm did not restart" replaced
+eventually "zbspwm did not restart" replaced
 eventually "windows were lost on the lock screen" windows 4
 wtype -M alt -k Return -m alt
 sleep 0.5
@@ -199,21 +199,21 @@ stopped=$(wc -c <"$dir/held")
 ((stopped > held + 1)) || fail "a held hotkey did not repeat again"
 wait "$typing"
 [[ $(wc -c <"$dir/held") == "$stopped" ]] || fail "another key did not stop a held hotkey"
-# A restart in a chain must not leave the next key to the old zwm.
+# A restart in a chain must not leave the next key to the old zbspwm.
 press -M logo -k z -m logo
 old=$(socket_id)
 bspc wm -r
-eventually "zwm did not restart in a chain" replaced
+eventually "zbspwm did not restart in a chain" replaced
 keyboard whole
 
-# A new zwm has to find the same tree, focus and settings.
+# A new zbspwm has to find the same tree, focus and settings.
 same_tree() { [[ $(tree) == "$before" ]]; }
 bspc config window_gap 20
 bspc node -f west
 before=$(tree)
 [[ $before == *'"identifier"'* ]] || fail "the tree has no identifiers"
 old=$(socket_id)
-# Both wait while zwm is frozen, so that the second comes before the restart.
+# Both wait while zbspwm is frozen, so that the second comes before the restart.
 kill -STOP "$(cat "$dir/pid")"
 bspc wm -r &
 restart=$!
@@ -224,7 +224,7 @@ sleep 0.2
 kill -CONT "$(cat "$dir/pid")"
 wait "$restart" || fail "the restart was refused"
 if wait "$late"; then fail "a command was accepted and lost by the restart"; fi
-eventually "zwm did not restart" replaced
+eventually "zbspwm did not restart" replaced
 eventually "the layout did not survive a restart" same_tree
 wtype -M alt -k Return -m alt
 eventually "the hotkey did not survive a restart" windows 6
@@ -233,8 +233,8 @@ eventually "a window did not close after a restart" windows 5
 before=$(tree)
 old=$(socket_id)
 kill -9 "$(cat "$dir/pid")"
-"$zwm" 2>>"$dir/log" &
-eventually "zwm did not start after a crash" replaced
+"$zbspwm" 2>>"$dir/log" &
+eventually "zbspwm did not start after a crash" replaced
 eventually "the layout did not survive a crash" same_tree
 eventually "the restored windows are not where the tree says" in_place 20
 

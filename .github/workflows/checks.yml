@@ -34,4 +34,4 @@ jobs:
         run: >-
           docker run --rm --network none --cap-drop all --security-opt no-new-privileges
           --read-only --tmpfs /tmp:exec
-          --volume "$PWD:/zwm:ro" --workdir /zwm headless dev/headless.sh
+          --volume "$PWD:/zbspwm:ro" --workdir /zbspwm headless dev/headless.sh
