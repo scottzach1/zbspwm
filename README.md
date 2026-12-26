@@ -20,7 +20,9 @@ Nobody should use this daily yet, myself included.
 What works so far: the tree, node commands, selectors, focus history, `sxhkdrc`
 hotkeys and chains, desktops, floating, fullscreen and monocle, window rules,
 bars and launchers such as Waybar and fuzzel, the mouse, several monitors and
-unplugging them, and surviving a restart. It hasn't run on real hardware yet.
+unplugging them, and surviving a restart. bspwm has no tabs, and no way to make
+one window count for two when balancing. This does. It hasn't run on real
+hardware yet.
 
 The plan and design notes are in [docs/scope.md](docs/scope.md),
 [docs/architecture.md](docs/architecture.md), and

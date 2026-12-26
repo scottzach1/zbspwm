@@ -141,12 +141,24 @@ impl Flags {
     }
 }
 
+/// For how many windows one can count.
+pub(crate) const EMPHASIS: std::ops::RangeInclusive<f64> = 0.1..=10.0;
+
+fn one() -> f64 {
+    1.0
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Node {
     pub parent: Option<NodeId>,
     pub presel: Option<Presel>,
     #[serde(default)]
     pub flags: Flags,
+    /// For how many windows it counts when balancing. That of a split multiplies
+    /// what is below it. Tabs count as one, with that of their split, and only keep
+    /// their own for later.
+    #[serde(default = "one")]
+    pub emphasis: f64,
     /// Only used for windows.
     #[serde(default)]
     pub shape: Shape,
@@ -303,7 +315,9 @@ impl Tree {
     /// Forgets what has no meaning below a tabbed split.
     fn clear(&mut self, id: NodeId) {
         let node = self.node_mut(id);
-        node.flags.tabbed = false;
+        if std::mem::take(&mut node.flags.tabbed) {
+            node.emphasis = one();
+        }
         node.presel = None;
     }
 
@@ -321,24 +335,31 @@ impl Tree {
         else {
             return false;
         };
-        self.node_mut(id).flags.tabbed = value;
+        let node = self.node_mut(id);
+        // From now on, each window has its own again.
+        if node.flags.tabbed && !value {
+            node.emphasis = one();
+        }
+        node.flags.tabbed = value;
         self.settle(first);
         self.settle(second);
         true
     }
 
     /// Links `new`, which is not in a tree, as the last tab of a node, with everything
-    /// below that. The place keeps its preselection.
+    /// below that. The place keeps its preselection and emphasis.
     pub(crate) fn join(&mut self, new: NodeId, at: NodeId) {
         let at = self.group_of(at).unwrap_or(at);
         let Some(desktop) = self.desktop_of(at) else {
             return;
         };
         let presel = self.node_mut(at).presel.take();
+        let emphasis = self.node(at).emphasis;
         self.attach(desktop, new, Some(at), 0.5);
         if let Some(split) = self.node(new).parent {
             self.set_tabbed(split, true);
-            self.node_mut(split).presel = presel;
+            let split = self.node_mut(split);
+            (split.presel, split.emphasis) = (presel, emphasis);
         }
     }
 
@@ -505,6 +526,7 @@ impl Tree {
                 || node.parent != parent
                 || id.0 > self.last_id
                 || !presel_is_valid
+                || !EMPHASIS.contains(&node.emphasis)
                 || !floating_is_valid
             {
                 return false;
@@ -537,6 +559,7 @@ impl Tree {
                 parent,
                 presel: None,
                 flags: Flags::default(),
+                emphasis: one(),
                 shape: Shape::default(),
                 rect: Rect::default(),
                 kind,
@@ -633,12 +656,16 @@ impl Tree {
         if !is_vacant && let Kind::Split { axis, .. } = &mut self.node_mut(brother).kind {
             *axis = longest_side(old.rect);
         }
-        // The other tabs stay together, and the place keeps its preselection.
+        // The other tabs stay together, and the place keeps its preselection. A
+        // window that is left alone has its own emphasis again.
         if old.flags.tabbed {
             let is_split = self.window(brother).is_none();
             let brother = self.node_mut(brother);
             brother.flags.tabbed = is_split;
             brother.presel = old.presel;
+            if is_split {
+                brother.emphasis = old.emphasis;
+            }
         }
         Some(parent)
     }
@@ -752,23 +779,25 @@ impl Tree {
         }
     }
 
-    /// Gives every window below a node the same area. Tabs count as one.
+    /// Gives every window below a node the same area, times its emphasis. Tabs count
+    /// as one.
     pub(crate) fn balance(&mut self, top: NodeId) {
-        let mut windows = BTreeMap::new();
+        let mut weights = BTreeMap::new();
         let vacant = self.vacant(top);
         for id in self.cells(top).into_iter().rev() {
             let children = self.children(id).filter(|_| !self.is_tabbed(id));
-            let count = match children {
-                None => u32::from(!vacant.contains(&id)),
+            let weight = match children {
+                None if vacant.contains(&id) => 0.0,
+                None => 1.0,
                 Some((first, second)) => {
-                    let (a, b): (u32, u32) = (windows[&first], windows[&second]);
-                    if a > 0 && b > 0 {
-                        self.set_ratio(id, f64::from(a) / f64::from(a + b));
+                    let (a, b): (f64, f64) = (weights[&first], weights[&second]);
+                    if a > 0.0 && b > 0.0 {
+                        self.set_ratio(id, a / (a + b));
                     }
                     a + b
                 }
             };
-            windows.insert(id, count);
+            weights.insert(id, weight * self.node(id).emphasis);
         }
     }
 

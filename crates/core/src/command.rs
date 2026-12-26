@@ -10,6 +10,7 @@ use crate::event::Topics;
 use crate::monitor::{MonitorFilter, MonitorSelector};
 use crate::rule::{self, Pattern, RuleAction};
 use crate::selector::{Filter, Selector};
+use crate::tree::EMPHASIS;
 use crate::{Axis, Color, Direction, Mode, Modifier, NodeId, PointerAction};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -157,6 +158,8 @@ pub enum NodeAction {
     Rotate(u8),
     Equalize,
     Balance,
+    /// Sets for how many windows the target counts, and balances its desktop.
+    Emphasize(Emphasis),
     Circulate {
         forward: bool,
     },
@@ -164,6 +167,28 @@ pub enum NodeAction {
     SetFlag(Flag, Option<bool>),
     Close,
     Kill,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Emphasis {
+    Set(f64),
+    /// Back to 1 if it is this already.
+    Toggle(f64),
+    Change(f64),
+}
+
+impl Emphasis {
+    fn parse(word: &str) -> Option<Self> {
+        let number = |word: &str| word.parse::<f64>().ok().filter(|n| n.is_finite());
+        let valid = |word| number(word).filter(|number| EMPHASIS.contains(number));
+        if word.starts_with(['+', '-']) {
+            number(word).map(Self::Change)
+        } else if let Some(word) = word.strip_prefix('~') {
+            valid(word).map(Self::Toggle)
+        } else {
+            valid(word).map(Self::Set)
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -499,6 +524,7 @@ fn node(rest: &[&str]) -> Result<Command, String> {
             })?),
             "-E" | "--equalize" => NodeAction::Equalize,
             "-B" | "--balance" => NodeAction::Balance,
+            "--emphasis" => NodeAction::Emphasize(words.value(Emphasis::parse)?),
             "-C" | "--circulate" => words.value(|word| match word {
                 "forward" => Some(NodeAction::Circulate { forward: true }),
                 "backward" => Some(NodeAction::Circulate { forward: false }),

@@ -143,6 +143,9 @@ const ACTIONS: &[&str] = &[
     "--tab NODE",
     "--tab NODE",
     "--untab",
+    "--emphasis 3",
+    "--emphasis ~0.5",
+    "--emphasis +1.1",
     "-g tabbed",
 ];
 const OTHERS: &[&str] = &[
