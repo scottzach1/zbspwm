@@ -67,6 +67,13 @@ week, without missing anything.
   match the app id, so rules that rely on the instance, such as `win0` for
   JetBrains, need rewriting.
 - Environment settings for X11, such as `wmname`, have no equivalent.
+- Nothing in a command runs unless all of it can be understood. bspwm runs the
+  words before a mistake.
+- Only splits have a ratio and a direction. bspwm also keeps both for windows,
+  where nothing uses them.
+- Minimum sizes are always up to date, and the layout settles at once. In bspwm,
+  a closed window can leave an old minimum behind, and tiny windows can still
+  move by a pixel later.
 
 ## Later, if still wanted
 

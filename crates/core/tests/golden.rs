@@ -1,7 +1,11 @@
 //! Replays sequences recorded from the real bspwm (see `dev/record-golden.py`)
 //! and compares the whole tree after every step.
 
-#![allow(clippy::unwrap_used, reason = "a test should stop at bad data")]
+#![allow(
+    clippy::unwrap_used,
+    clippy::panic,
+    reason = "a test should stop at bad data"
+)]
 
 use serde_json::{Value, json};
 use zwm_core::{Command, Kind, NodeId, Rect, State, Window};
@@ -19,42 +23,91 @@ fn describe(state: &State, id: NodeId) -> Value {
         width,
         height,
     } = node.rect;
-    let cell = json!([x, y, width, height]);
+    let mut value = json!({ "cell": [x, y, width, height] });
+    for (name, on) in [
+        ("marked", node.flags.marked),
+        ("locked", node.flags.locked),
+        ("private", node.flags.private),
+    ] {
+        if on {
+            value[name] = json!(true);
+        }
+    }
+    // bspc prints ratios with six decimals.
+    // bspwm prints ratios with "%lf", which rounds exact ties to even.
+    let round = |ratio: f64| format!("{ratio:.6}").parse::<f64>().unwrap();
+    if let Some(presel) = node.presel {
+        value["presel"] = json!([presel.dir, round(presel.ratio)]);
+    }
     match &node.kind {
         Kind::Leaf(window) => {
             let placements = state.placements();
             let p = placements.iter().find(|p| p.node == id).unwrap();
-            json!({
-                "window": window.identifier.parse::<u32>().unwrap(),
-                "cell": cell,
-                // bspwm's position is the corner of the border.
-                "tiled": [
-                    p.content.x - p.border,
-                    p.content.y - p.border,
-                    p.content.width,
-                    p.content.height,
-                ],
-            })
+            value["window"] = json!(window.identifier.parse::<u32>().unwrap());
+            // bspwm's position is the corner of the border.
+            value["tiled"] = json!([
+                p.content.x - p.border,
+                p.content.y - p.border,
+                p.content.width,
+                p.content.height,
+            ]);
         }
         Kind::Split {
             axis,
             ratio,
             first,
             second,
-        } => json!({
-            "axis": format!("{axis:?}").to_lowercase(),
-            // bspc prints ratios with six decimals.
-            "ratio": (ratio * 1e6).round() / 1e6,
-            "cell": cell,
-            "first": describe(state, *first),
-            "second": describe(state, *second),
-        }),
+        } => {
+            value["axis"] = json!(axis);
+            value["ratio"] = json!(round(*ratio));
+            value["first"] = describe(state, *first);
+            value["second"] = describe(state, *second);
+        }
+    }
+    value
+}
+
+/// Where a node is, as in "/12" for the second child of the first.
+fn path(state: &State, id: NodeId) -> String {
+    let Some(parent) = state.tree().get(id).unwrap().parent else {
+        return "/".into();
+    };
+    let is_first = state.tree().children(parent).unwrap().0 == id;
+    path(state, parent) + if is_first { "1" } else { "2" }
+}
+
+/// Runs a command, and returns its reply unless it failed.
+fn bspc(state: &mut State, args: &[&str]) -> Option<String> {
+    let command = Command::parse(args).unwrap_or_else(|error| panic!("{args:?}: {error}"));
+    state.apply(command).ok().map(|outcome| outcome.reply)
+}
+
+/// Fails at the first node that differs, since whole trees are hard to read.
+fn compare(ours: &Value, bspwm: &Value, at: &str, path: &str) {
+    let without_children = |node: &Value| {
+        let mut node = node.clone();
+        for child in ["first", "second"] {
+            if let Some(value) = node.get_mut(child) {
+                *value = Value::Null;
+            }
+        }
+        node.to_string()
+    };
+    let (a, b) = (without_children(ours), without_children(bspwm));
+    assert_eq!(a, b, "{at}, node {path}");
+    for (child, step) in [("first", "1"), ("second", "2")] {
+        if let (Some(a), Some(b)) = (ours.get(child), bspwm.get(child)) {
+            compare(a, b, at, &format!("{path}{step}"));
+        }
     }
 }
 
 #[test]
 fn matches_bspwm() {
-    let golden: Value = serde_json::from_str(include_str!("golden.json")).unwrap();
+    // Another recording can be checked with ZWM_GOLDEN=FILE.
+    let recorded = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/golden.json");
+    let file = std::env::var("ZWM_GOLDEN").unwrap_or(recorded.into());
+    let golden: Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
     for (run, steps) in golden["runs"].as_array().unwrap().iter().enumerate() {
         let mut state = State::default();
         state.set_area(rect(&golden["area"]));
@@ -71,14 +124,19 @@ fn matches_bspwm() {
                     }));
                 }
                 "close" => state.remove_window(opened[arg.parse::<usize>().unwrap()]),
-                op => {
-                    let command = match op {
-                        "focus" => ["node", "-f", &arg],
-                        "swap" => ["node", "-s", &arg],
-                        key => ["config", key, &arg],
-                    };
-                    let done = state.apply(Command::parse(&command).unwrap());
-                    assert_eq!(done.is_ok(), step["ok"], "{at}");
+                "find" => {
+                    let reply = bspc(&mut state, &["query", "-N", "-n", &arg]);
+                    let found = reply.map(|reply| {
+                        let id = reply.trim_end().trim_start_matches("0x");
+                        path(&state, NodeId(u32::from_str_radix(id, 16).unwrap()))
+                    });
+                    assert_eq!(json!(found), step["found"], "{at}");
+                }
+                _ => {
+                    let args = step["arg"].as_array().unwrap().iter();
+                    let args: Vec<_> = args.map(|arg| arg.as_str().unwrap()).collect();
+                    let done = bspc(&mut state, &args);
+                    assert_eq!(done.is_some(), step["ok"], "{at}");
                 }
             }
             // A restart at any point must not change anything.
@@ -87,9 +145,8 @@ fn matches_bspwm() {
             for state in [&state, &loaded] {
                 let root = state.tree().root();
                 let tree = root.map_or(Value::Null, |root| describe(state, root));
-                assert_eq!(tree, step["root"], "{at}");
-                let focused = state.focused().and_then(|id| state.tree().window(id));
-                let focused = focused.map(|w| w.identifier.parse::<u32>().unwrap());
+                compare(&tree, &step["root"], &at, "/");
+                let focused = state.focused().map(|id| path(state, id));
                 assert_eq!(json!(focused), step["focused"], "{at}");
             }
             state = loaded;

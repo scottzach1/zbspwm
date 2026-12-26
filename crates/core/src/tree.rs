@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use crate::Rect;
+use crate::{Direction, Flag, Rect};
 
 /// The smallest cell bspwm gives a window.
 const MIN_CELL: i32 = 32;
@@ -18,6 +18,7 @@ pub struct NodeId(pub u32);
 
 /// `Vertical` puts children side by side, as in bspwm.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Axis {
     Vertical,
     Horizontal,
@@ -42,9 +43,46 @@ pub enum Kind {
     },
 }
 
+/// Where the next window goes, instead of the usual place.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Presel {
+    pub dir: Direction,
+    pub ratio: f64,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Flags {
+    /// Only there to be selected.
+    pub marked: bool,
+    /// `bspc node -c` leaves it open.
+    pub locked: bool,
+    /// New windows are not inserted here, if possible.
+    pub private: bool,
+}
+
+impl Flags {
+    pub fn has(self, flag: Flag) -> bool {
+        match flag {
+            Flag::Marked => self.marked,
+            Flag::Locked => self.locked,
+            Flag::Private => self.private,
+        }
+    }
+
+    pub fn set(&mut self, flag: Flag, value: bool) {
+        match flag {
+            Flag::Marked => self.marked = value,
+            Flag::Locked => self.locked = value,
+            Flag::Private => self.private = value,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Node {
     pub parent: Option<NodeId>,
+    pub presel: Option<Presel>,
+    pub flags: Flags,
     /// Not saved. The next layout works it out again.
     #[serde(skip)]
     pub rect: Rect,
@@ -66,6 +104,26 @@ fn longest_side(rect: Rect) -> Axis {
     }
 }
 
+/// Cuts a rectangle in two, `fence` pixels from its start.
+fn divide(rect: Rect, axis: Axis, fence: i32) -> (Rect, Rect) {
+    let Rect {
+        x,
+        y,
+        width,
+        height,
+    } = rect;
+    match axis {
+        Axis::Vertical => (
+            Rect::new(x, y, fence, height),
+            Rect::new(x + fence, y, width - fence, height),
+        ),
+        Axis::Horizontal => (
+            Rect::new(x, y, width, fence),
+            Rect::new(x, y + fence, width, height - fence),
+        ),
+    }
+}
+
 impl Tree {
     pub fn root(&self) -> Option<NodeId> {
         self.root
@@ -73,6 +131,10 @@ impl Tree {
 
     pub fn get(&self, id: NodeId) -> Option<&Node> {
         self.nodes.get(&id)
+    }
+
+    pub(crate) fn get_mut(&mut self, id: NodeId) -> Option<&mut Node> {
+        self.nodes.get_mut(&id)
     }
 
     fn node(&self, id: NodeId) -> &Node {
@@ -97,16 +159,99 @@ impl Tree {
         }
     }
 
-    /// Every node, parents before children and first before second.
-    pub fn ids(&self) -> Vec<NodeId> {
+    pub fn axis(&self, id: NodeId) -> Option<Axis> {
+        match self.get(id)?.kind {
+            Kind::Leaf(_) => None,
+            Kind::Split { axis, .. } => Some(axis),
+        }
+    }
+
+    pub fn children(&self, id: NodeId) -> Option<(NodeId, NodeId)> {
+        match self.get(id)?.kind {
+            Kind::Leaf(_) => None,
+            Kind::Split { first, second, .. } => Some((first, second)),
+        }
+    }
+
+    pub fn brother(&self, id: NodeId) -> Option<NodeId> {
+        let (first, second) = self.children(self.get(id)?.parent?)?;
+        Some(if first == id { second } else { first })
+    }
+
+    /// The nodes above one, from its parent to the root.
+    pub fn ancestors(&self, id: NodeId) -> impl Iterator<Item = NodeId> {
+        let parent = |id| self.get(id).and_then(|node| node.parent);
+        std::iter::successors(parent(id), move |&id| parent(id))
+    }
+
+    /// Whether `id` is `top` or below it.
+    pub fn contains(&self, top: NodeId, id: NodeId) -> bool {
+        id == top || self.ancestors(id).any(|ancestor| ancestor == top)
+    }
+
+    /// Every other node, first to second with splits between their children,
+    /// starting after `id` and going round.
+    pub(crate) fn after(&self, id: NodeId) -> Vec<NodeId> {
+        let (mut ids, mut stack, mut next) = (Vec::new(), Vec::new(), self.root);
+        loop {
+            while let Some(id) = next {
+                stack.push(id);
+                next = self.children(id).map(|(first, _)| first);
+            }
+            let Some(id) = stack.pop() else { break };
+            ids.push(id);
+            next = self.children(id).map(|(_, second)| second);
+        }
+        if let Some(position) = ids.iter().position(|&other| other == id) {
+            ids.rotate_left(position);
+            ids.remove(0);
+        }
+        ids
+    }
+
+    /// The closest split above `id` that continues past it in that direction.
+    pub(crate) fn fence(&self, id: NodeId, dir: Direction) -> Option<NodeId> {
+        let inner = self.get(id)?.rect;
+        self.ancestors(id).find(|&split| {
+            let outer = self.node(split).rect;
+            let (axis, beyond) = match dir {
+                Direction::North => (Axis::Horizontal, outer.y < inner.y),
+                Direction::West => (Axis::Vertical, outer.x < inner.x),
+                Direction::South => (
+                    Axis::Horizontal,
+                    outer.y + outer.height > inner.y + inner.height,
+                ),
+                Direction::East => (
+                    Axis::Vertical,
+                    outer.x + outer.width > inner.x + inner.width,
+                ),
+            };
+            beyond && self.axis(split) == Some(axis)
+        })
+    }
+
+    /// Every node from `top` down, parents before children.
+    pub fn below(&self, top: NodeId) -> Vec<NodeId> {
         let mut ids = Vec::new();
-        let mut stack: Vec<_> = self.root.into_iter().collect();
+        let mut stack = vec![top];
         while let Some(id) = stack.pop() {
             ids.push(id);
-            if let Kind::Split { first, second, .. } = self.node(id).kind {
+            if let Some((first, second)) = self.children(id) {
                 stack.extend([second, first]);
             }
         }
+        ids
+    }
+
+    /// Every node, parents before children and first before second.
+    pub fn ids(&self) -> Vec<NodeId> {
+        self.root.map_or_else(Vec::new, |root| self.below(root))
+    }
+
+    /// Windows from `top` down, first to last.
+    pub fn leaves_below(&self, top: NodeId) -> Vec<NodeId> {
+        let mut ids = self.below(top);
+        ids.retain(|&id| self.window(id).is_some());
         ids
     }
 
@@ -129,7 +274,9 @@ impl Tree {
             let Some(node) = self.nodes.get(&id) else {
                 return false;
             };
-            if !seen.insert(id) || node.parent != parent || id.0 > self.last_id {
+            let presel_is_valid = node.presel.is_none_or(|p| p.ratio > 0.0 && p.ratio < 1.0);
+            if !seen.insert(id) || node.parent != parent || id.0 > self.last_id || !presel_is_valid
+            {
                 return false;
             }
             if let Kind::Split {
@@ -139,7 +286,8 @@ impl Tree {
                 ..
             } = node.kind
             {
-                if !(ratio > 0.0 && ratio < 1.0) {
+                // Resizing in a very small space can reach either end.
+                if !(0.0..=1.0).contains(&ratio) {
                     return false;
                 }
                 stack.extend([(first, Some(id)), (second, Some(id))]);
@@ -149,17 +297,6 @@ impl Tree {
         seen.len() == self.nodes.len() && !seen.contains(&NodeId(0)) && self.last_id <= u32::MAX / 2
     }
 
-    fn is_descendant(&self, id: NodeId, ancestor: NodeId) -> bool {
-        let mut parent = self.node(id).parent;
-        while let Some(id) = parent {
-            if id == ancestor {
-                return true;
-            }
-            parent = self.node(id).parent;
-        }
-        false
-    }
-
     fn add(&mut self, parent: Option<NodeId>, kind: Kind) -> NodeId {
         self.last_id += 1;
         let id = NodeId(self.last_id);
@@ -167,6 +304,8 @@ impl Tree {
             id,
             Node {
                 parent,
+                presel: None,
+                flags: Flags::default(),
                 rect: Rect::default(),
                 kind,
             },
@@ -188,61 +327,81 @@ impl Tree {
         self.node_mut(new).parent = parent;
     }
 
-    /// Splits `at` along its longest side and puts the window second. Splits the
-    /// root when `at` does not exist.
-    pub fn insert(&mut self, window: Window, at: Option<NodeId>, ratio: f64) -> NodeId {
-        let at = at.filter(|at| self.nodes.contains_key(at)).or(self.root);
-        let leaf = self.add(None, Kind::Leaf(window));
-        let Some(at) = at else {
-            self.root = Some(leaf);
-            return leaf;
+    /// Adds a window that is not linked to the tree yet.
+    pub(crate) fn add_leaf(&mut self, window: Window) -> NodeId {
+        self.add(None, Kind::Leaf(window))
+    }
+
+    /// Links `new`, which is not in the tree, next to `at`, or to the root without
+    /// one. Follows the preselection of `at`, or else splits its longest side and
+    /// puts `new` second.
+    pub(crate) fn attach(&mut self, new: NodeId, at: Option<NodeId>, ratio: f64) {
+        let Some(at) = at.or(self.root) else {
+            self.root = Some(new);
+            return;
         };
-        let Node { parent, rect, .. } = *self.node(at);
-        let axis = longest_side(rect);
+        let Node {
+            parent,
+            rect,
+            presel,
+            ..
+        } = *self.node(at);
+        let (axis, ratio, new_first) = match presel {
+            None => (longest_side(rect), ratio, false),
+            Some(Presel { dir, ratio }) => match dir {
+                Direction::West => (Axis::Vertical, ratio, true),
+                Direction::East => (Axis::Vertical, ratio, false),
+                Direction::North => (Axis::Horizontal, ratio, true),
+                Direction::South => (Axis::Horizontal, ratio, false),
+            },
+        };
+        let (first, second) = if new_first { (new, at) } else { (at, new) };
         let split = self.add(
             parent,
             Kind::Split {
                 axis,
                 ratio,
-                first: at,
-                second: leaf,
+                first,
+                second,
             },
         );
         self.relink(parent, at, split);
         self.node_mut(at).parent = Some(split);
-        self.node_mut(leaf).parent = Some(split);
-        leaf
+        self.node_mut(new).parent = Some(split);
+        if presel.is_some() {
+            self.node_mut(at).presel = None;
+            self.node_mut(new).flags.marked = false;
+        }
     }
 
-    /// Removes a leaf. Its sibling takes over the parent's place. Does nothing
-    /// for any other node.
-    pub fn remove(&mut self, id: NodeId) {
-        if self.window(id).is_none() {
-            return;
-        }
-        let Some(node) = self.nodes.remove(&id) else {
-            return;
-        };
-        let Some(parent) = node.parent else {
+    /// Takes a node and everything below it out of the tree, but keeps it for
+    /// `attach`. Its brother takes over the parent's place. Returns the parent,
+    /// which is gone.
+    pub(crate) fn detach(&mut self, id: NodeId) -> Option<NodeId> {
+        let brother = self.brother(id);
+        let parent = self.nodes.get_mut(&id)?.parent.take();
+        let Some((parent, brother)) = parent.zip(brother) else {
             self.root = None;
-            return;
+            return None;
         };
-        let parent_node = self.nodes.remove(&parent).expect("node links are valid");
-        let Kind::Split { first, second, .. } = parent_node.kind else {
-            unreachable!()
-        };
-        let sibling = if first == id { second } else { first };
-        self.relink(parent_node.parent, parent, sibling);
-        if let Kind::Split { axis, .. } = &mut self.node_mut(sibling).kind {
-            *axis = longest_side(parent_node.rect);
+        let old = self.nodes.remove(&parent)?;
+        self.relink(old.parent, parent, brother);
+        if let Kind::Split { axis, .. } = &mut self.node_mut(brother).kind {
+            *axis = longest_side(old.rect);
         }
+        Some(parent)
+    }
+
+    /// Forgets a node that is not linked to the tree.
+    pub(crate) fn drop_leaf(&mut self, id: NodeId) {
+        self.nodes.remove(&id);
     }
 
     /// Exchanges the places of two nodes. Returns false when that is impossible,
     /// because one is missing or contains the other.
     pub fn swap(&mut self, a: NodeId, b: NodeId) -> bool {
         let exist = self.nodes.contains_key(&a) && self.nodes.contains_key(&b);
-        if !exist || a == b || self.is_descendant(a, b) || self.is_descendant(b, a) {
+        if !exist || self.contains(a, b) || self.contains(b, a) {
             return false;
         }
         let (pa, pb) = (self.node(a).parent, self.node(b).parent);
@@ -256,6 +415,132 @@ impl Tree {
         self.relink(pa, a, b);
         self.relink(pb, b, a);
         true
+    }
+
+    /// Turns everything below a node clockwise, in quarters of a circle.
+    pub(crate) fn rotate(&mut self, top: NodeId, quarters: u8) {
+        for id in self.below(top) {
+            let Kind::Split { axis, .. } = self.node(id).kind else {
+                continue;
+            };
+            let reverse = match quarters {
+                1 => axis == Axis::Horizontal,
+                2 => true,
+                3 => axis == Axis::Vertical,
+                _ => return,
+            };
+            if reverse {
+                self.reverse(id);
+            }
+            if quarters != 2 {
+                self.set_axis(id, None);
+            }
+        }
+    }
+
+    /// Mirrors everything below a node.
+    pub(crate) fn flip(&mut self, top: NodeId, axis: Axis) {
+        for id in self.below(top) {
+            if self.axis(id) == Some(axis) {
+                self.reverse(id);
+            }
+        }
+    }
+
+    fn reverse(&mut self, id: NodeId) {
+        if let Kind::Split {
+            ratio,
+            first,
+            second,
+            ..
+        } = &mut self.node_mut(id).kind
+        {
+            std::mem::swap(first, second);
+            *ratio = 1.0 - *ratio;
+        }
+    }
+
+    /// Changes the direction of a split, to the other one without `to`.
+    pub(crate) fn set_axis(&mut self, id: NodeId, to: Option<Axis>) {
+        if let Kind::Split { axis, .. } = &mut self.node_mut(id).kind {
+            *axis = to.unwrap_or(match axis {
+                Axis::Vertical => Axis::Horizontal,
+                Axis::Horizontal => Axis::Vertical,
+            });
+        }
+    }
+
+    pub fn ratio(&self, id: NodeId) -> Option<f64> {
+        match self.get(id)?.kind {
+            Kind::Leaf(_) => None,
+            Kind::Split { ratio, .. } => Some(ratio),
+        }
+    }
+
+    pub(crate) fn set_ratio(&mut self, id: NodeId, to: f64) {
+        if let Kind::Split { ratio, .. } = &mut self.node_mut(id).kind {
+            *ratio = to;
+        }
+    }
+
+    pub(crate) fn equalize(&mut self, top: NodeId, ratio: f64) {
+        for id in self.below(top) {
+            self.set_ratio(id, ratio);
+        }
+    }
+
+    /// Gives every window below a node the same area.
+    pub(crate) fn balance(&mut self, top: NodeId) {
+        let mut windows = BTreeMap::new();
+        for id in self.below(top).into_iter().rev() {
+            let count = match self.children(id) {
+                None => 1,
+                Some((first, second)) => {
+                    let (a, b): (u32, u32) = (windows[&first], windows[&second]);
+                    self.set_ratio(id, f64::from(a) / f64::from(a + b));
+                    a + b
+                }
+            };
+            windows.insert(id, count);
+        }
+    }
+
+    /// Moves the divider of a split, given its position from 0 to 1. The dividers
+    /// below it stay where they are on the screen.
+    pub(crate) fn move_fence(&mut self, id: NodeId, position: f64) {
+        self.set_ratio(id, position);
+        self.keep_dividers(id, self.node(id).rect);
+    }
+
+    /// Changes ratios so that dividers do not move when a node gets a new
+    /// rectangle. This is bspwm's `adjust_ratios`.
+    fn keep_dividers(&mut self, id: NodeId, rect: Rect) {
+        let Node { rect: old, .. } = *self.node(id);
+        let Kind::Split {
+            axis,
+            ratio,
+            first,
+            second,
+        } = self.node(id).kind
+        else {
+            return;
+        };
+        let (old_start, old_length, start, length) = match axis {
+            Axis::Vertical => (old.x, old.width, rect.x, rect.width),
+            Axis::Horizontal => (old.y, old.height, rect.y, rect.height),
+        };
+        let position = f64::from(old_start) + ratio * f64::from(old_length);
+        let moved = (position - f64::from(start)) / f64::from(length);
+        // Not a number without any length, so there is nothing to keep.
+        let ratio = if moved.is_nan() {
+            ratio
+        } else {
+            moved.clamp(0.0, 1.0)
+        };
+        self.set_ratio(id, ratio);
+        let (a, b) = divide(rect, axis, (f64::from(length) * ratio) as i32);
+        self.keep_dividers(first, a);
+        self.keep_dividers(second, b);
     }
 
     /// The least room each node needs.
@@ -288,11 +573,20 @@ impl Tree {
         if let Some(root) = self.root {
             let (width, height) = (rect.width.max(0), rect.height.max(0));
             let rect = Rect::new(rect.x, rect.y, width, height);
-            self.layout_node(root, rect, &self.min_sizes());
+            let min = self.min_sizes();
+            // A ratio that changes to respect a minimum size can round to
+            // another pixel in the next layout. Settle now, so that windows do
+            // not move later. Two or three rounds do, the limit is for safety.
+            for _ in 0..10 {
+                if !self.layout_node(root, rect, &min) {
+                    break;
+                }
+            }
         }
     }
 
-    fn layout_node(&mut self, id: NodeId, rect: Rect, min: &BTreeMap<NodeId, (i32, i32)>) {
+    /// Returns whether any ratio changed.
+    fn layout_node(&mut self, id: NodeId, rect: Rect, min: &BTreeMap<NodeId, (i32, i32)>) -> bool {
         self.node_mut(id).rect = rect;
         let Kind::Split {
             axis,
@@ -301,40 +595,26 @@ impl Tree {
             second,
         } = self.node(id).kind
         else {
-            return;
+            return false;
         };
         let (min_first, min_second) = (min[&first], min[&second]);
         let (length, min_first, min_second) = match axis {
             Axis::Vertical => (rect.width, min_first.0, min_second.0),
             Axis::Horizontal => (rect.height, min_first.1, min_second.1),
         };
+        let mut changed = false;
         let mut fence = (f64::from(length) * ratio) as i32;
         if min_first + min_second <= length {
             let clamped = fence.clamp(min_first, length - min_second);
             if clamped != fence {
                 fence = clamped;
-                if let Kind::Split { ratio, .. } = &mut self.node_mut(id).kind {
-                    *ratio = f64::from(fence) / f64::from(length);
-                }
+                changed = true;
+                self.set_ratio(id, f64::from(fence) / f64::from(length));
             }
         }
-        let Rect {
-            x,
-            y,
-            width,
-            height,
-        } = rect;
-        let (a, b) = match axis {
-            Axis::Vertical => (
-                Rect::new(x, y, fence, height),
-                Rect::new(x + fence, y, width - fence, height),
-            ),
-            Axis::Horizontal => (
-                Rect::new(x, y, width, fence),
-                Rect::new(x, y + fence, width, height - fence),
-            ),
-        };
-        self.layout_node(first, a, min);
-        self.layout_node(second, b, min);
+        let (a, b) = divide(rect, axis, fence);
+        changed |= self.layout_node(first, a, min);
+        changed |= self.layout_node(second, b, min);
+        changed
     }
 }

@@ -151,13 +151,16 @@ impl River {
             return Err("zwm is quitting or restarting.\n".into());
         }
         let command = Command::parse(args)?;
-        let changes = !matches!(command, Command::QueryTree | Command::QueryNodes);
+        let changes = !matches!(
+            command,
+            Command::QueryTree(_) | Command::QueryNodes(_) | Command::GetConfig(_)
+        );
         let outcome = self.state.apply(command)?;
         let Some(manager) = &self.manager else {
             return Ok(outcome.reply);
         };
         match outcome.effect {
-            Some(Effect::Close(node)) => self.closing.push(node),
+            Some(Effect::Close(nodes)) => self.closing.extend(nodes),
             Some(Effect::Quit) => {
                 self.quitting = true;
                 self.status = Status::Stopping;

@@ -4,10 +4,12 @@
 
 mod command;
 mod geometry;
+mod selector;
 mod state;
 mod tree;
 
-pub use command::{Command, ConfigKey, Effect, NodeAction, Outcome};
+pub use command::{Command, ConfigKey, ConfigName, Effect, Flag, NodeAction, Outcome, Query};
 pub use geometry::{Direction, Rect};
+pub use selector::{Filter, Selector};
 pub use state::{Color, Config, Placement, State};
-pub use tree::{Axis, Kind, Node, NodeId, Tree, Window};
+pub use tree::{Axis, Flags, Kind, Node, NodeId, Presel, Tree, Window};
