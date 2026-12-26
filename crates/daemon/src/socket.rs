@@ -10,6 +10,8 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use rustix::event::PollFlags;
+
 const FAILURE: u8 = 7;
 /// What bspc can send at most.
 const MAX_MESSAGE: usize = 8192;
@@ -19,6 +21,8 @@ const PATIENCE: Duration = Duration::from_secs(2);
 struct Client {
     stream: UnixStream,
     message: Vec<u8>,
+    /// What is left to send, once the message is complete.
+    reply: Option<Vec<u8>>,
     deadline: Instant,
 }
 
@@ -57,9 +61,18 @@ impl Socket {
         })
     }
 
-    pub fn fds(&self) -> impl Iterator<Item = BorrowedFd<'_>> {
-        let clients = self.clients.iter().map(|client| client.stream.as_fd());
-        std::iter::once(self.listener.as_fd()).chain(clients)
+    /// What to wait for: clients to read from, or with room for more of a reply.
+    pub fn fds(&self) -> impl Iterator<Item = (BorrowedFd<'_>, PollFlags)> {
+        let clients = self.clients.iter().map(|client| {
+            let waiting = client.reply.is_none();
+            let flags = if waiting {
+                PollFlags::IN
+            } else {
+                PollFlags::OUT
+            };
+            (client.stream.as_fd(), flags)
+        });
+        std::iter::once((self.listener.as_fd(), PollFlags::IN)).chain(clients)
     }
 
     /// When the first unfinished client runs out of time.
@@ -69,28 +82,45 @@ impl Socket {
 
     /// Answers every client that has sent a whole message.
     pub fn serve(&mut self, mut run: impl FnMut(&[&str]) -> Result<String, String>) {
+        // First, to make room for new ones.
+        self.clients.retain_mut(|client| client.advance(&mut run));
         while let Ok((stream, _)) = self.listener.accept() {
             if self.clients.len() < MAX_CLIENTS && stream.set_nonblocking(true).is_ok() {
                 self.clients.push(Client {
                     stream,
                     message: Vec::new(),
+                    reply: None,
                     deadline: Instant::now() + PATIENCE,
                 });
             }
         }
-        self.clients.retain_mut(|client| {
-            let open = client.read();
-            if client.message.last() == Some(&0) && client.message.len() <= MAX_MESSAGE {
-                // A client that does not read its answer only loses it.
-                let _ = client.stream.write_all(&answer(&client.message, &mut run));
-                return false;
-            }
-            open && client.message.len() <= MAX_MESSAGE && Instant::now() < client.deadline
-        });
+        self.clients.retain_mut(|client| client.advance(&mut run));
     }
 }
 
 impl Client {
+    /// Goes on reading or replying. Returns false when the client is done or late.
+    fn advance(&mut self, run: &mut impl FnMut(&[&str]) -> Result<String, String>) -> bool {
+        if self.reply.is_none() {
+            let open = self.read();
+            if self.message.len() > MAX_MESSAGE {
+                return false;
+            }
+            if self.message.last() == Some(&0) {
+                self.reply = Some(answer(&self.message, run));
+                self.deadline = Instant::now() + PATIENCE;
+            } else if !open {
+                return false;
+            }
+        }
+        let sent = self.reply.as_mut().is_some_and(|reply| {
+            // A client that hangs up only loses its answer.
+            let result = send(&mut self.stream, reply);
+            !matches!(result, Err(error) if error.kind() == ErrorKind::WouldBlock)
+        });
+        !sent && Instant::now() < self.deadline
+    }
+
     /// Reads what has arrived. Returns false when no more can follow.
     fn read(&mut self) -> bool {
         let mut buffer = [0; 1024];
@@ -104,6 +134,19 @@ impl Client {
         }
         false
     }
+}
+
+/// Sends as much as fits, and leaves the rest in `reply`.
+fn send(stream: &mut UnixStream, reply: &mut Vec<u8>) -> std::io::Result<()> {
+    while !reply.is_empty() {
+        match stream.write(reply) {
+            Ok(0) => return Err(ErrorKind::WriteZero.into()),
+            Ok(count) => drop(reply.drain(..count)),
+            Err(error) if error.kind() == ErrorKind::Interrupted => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(())
 }
 
 fn answer(message: &[u8], run: &mut impl FnMut(&[&str]) -> Result<String, String>) -> Vec<u8> {
@@ -177,6 +220,48 @@ mod tests {
     #[test]
     fn drops_oversized_messages() {
         assert_eq!(ask("huge", &[&[b'a'; MAX_MESSAGE + 1]]), b"");
+    }
+
+    fn temporary(name: &str) -> Socket {
+        let file = format!("zwm-test-{}-{name}", std::process::id());
+        Socket::bind(std::env::temp_dir().join(file)).unwrap()
+    }
+
+    #[test]
+    fn sends_long_replies_whole() {
+        let mut socket = temporary("long");
+        let mut client = UnixStream::connect(&socket.path).unwrap();
+        client.write_all(b"long\0").unwrap();
+        let mut run = |_: &[&str]| Ok("x".repeat(1 << 20));
+        socket.serve(&mut run);
+        assert_eq!(socket.fds().last().unwrap().1, PollFlags::OUT);
+        let reader = std::thread::spawn(move || {
+            let mut reply = Vec::new();
+            client.read_to_end(&mut reply).unwrap();
+            reply.len()
+        });
+        while !socket.clients.is_empty() {
+            socket.serve(&mut run);
+        }
+        assert_eq!(reader.join().unwrap(), 1 << 20);
+    }
+
+    #[test]
+    fn makes_room_for_new_clients() {
+        let mut socket = temporary("room");
+        let connect = |socket: &Socket| UnixStream::connect(&socket.path).unwrap();
+        let _slow: Vec<_> = (0..MAX_CLIENTS).map(|_| connect(&socket)).collect();
+        socket.serve(echo);
+        assert_eq!(socket.clients.len(), MAX_CLIENTS);
+        for client in &mut socket.clients {
+            client.deadline = Instant::now();
+        }
+        let mut client = connect(&socket);
+        client.write_all(b"node\0").unwrap();
+        socket.serve(echo);
+        let mut reply = Vec::new();
+        client.read_to_end(&mut reply).unwrap();
+        assert_eq!(reply, b"node");
     }
 
     #[test]

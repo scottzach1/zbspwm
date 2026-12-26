@@ -90,7 +90,7 @@ fn run() -> Result<bool, Box<dyn Error>> {
                 fds.extend(
                     socket
                         .fds()
-                        .map(|fd| PollFd::from_borrowed_fd(fd, PollFlags::IN)),
+                        .map(|(fd, flags)| PollFd::from_borrowed_fd(fd, flags)),
                 );
             }
             match poll(&mut fds, timeout.as_ref()) {
