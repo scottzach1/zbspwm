@@ -1,0 +1,14 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "BSD-2-Clause"
+repository = "https://github.com/scottzach1/zwm"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+# Exact ratios, so a reloaded layout is not off by a pixel.
+serde_json = { version = "1", features = ["float_roundtrip"] }
