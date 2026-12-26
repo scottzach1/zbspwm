@@ -252,6 +252,23 @@ open_bar() {
 	eventually "windows are below the bar" in_place 6
 }
 typed() { [[ $(grep -c typed "$dir/bar") == "$1" ]]; }
+# Where the border of a window ends at the right.
+corner_right() { tree | jq --argjson id "$1" '.. | select(.id? == $id and .client?).rectangle | .x + .width - 7'; }
+# A slow machine can miss it, so it goes back and forth.
+moves() {
+	local before ratio
+	before=$(corner_right "$1")
+	ratio=$(tree | jq '.root.splitRatio')
+	bspc node @/ -r "$([[ $ratio == 0.3 ]] && echo 0.7 || echo 0.3)"
+	between "$before" "$(corner_right "$1")"
+}
+# Whether it ends somewhere between two such places.
+between() {
+	local low=$((($1 < $2 ? $1 : $2) + 20)) high=$((($1 < $2 ? $2 : $1) - 20))
+	grim -t ppm "$dir/screen"
+	# All at once, to look again before it arrives.
+	[[ $(od -An -v -tx1 -w3 -j $((16 + 3 * (100 * 1280 + low))) -N $((3 * (high - low))) "$dir/screen") == *"00 ff 00"* ]]
+}
 # The mouse. It focuses a window only when it moves there itself.
 corner_of() { tree | jq -r --argjson id "$1" --argjson at "$2" '.. | select(.id? == $id and .client?).rectangle | "\(.x + $at),\(.y + $at)"'; }
 on_window() { [[ $(tree | jq .focusedNodeId) == "$1" ]]; }
@@ -717,6 +734,18 @@ test_windows() {
 	keyboard same-tab
 	bspc node --untab
 	eventually "the windows are not next to each other without tabs" in_place 6
+
+	# Smoothly, windows are on their way first. One that gets smaller is cut off
+	# until it arrives, and only then draws less.
+	bspc config animation_duration 1000
+	bspc node "$w1" -f
+	eventually "no window is on its way" moves "$w1"
+	eventually "the windows did not arrive" in_place 6
+	# Without a duration they are there in the next picture.
+	bspc config animation_duration 0
+	bspc node @/ -r 0.5
+	sleep 0.2
+	in_place 6 || fail "the windows are still on their way"
 
 	# Not all bspc commands change what a bar reads.
 	bspc desktop -f III

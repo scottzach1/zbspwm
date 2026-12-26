@@ -10,6 +10,7 @@ use crate::event::Topics;
 use crate::monitor::{MonitorFilter, MonitorSelector};
 use crate::rule::{self, Pattern, RuleAction};
 use crate::selector::{Filter, Selector};
+use crate::state::MAX_ANIMATION;
 use crate::{Axis, Color, Direction, Layer, Mode, Modifier, NodeId, PointerAction, Scheme, Side};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -204,6 +205,7 @@ pub enum ConfigKey {
     GaplessMonocle(bool),
     LoneWindowMaxWidth(i32),
     TabHeight(i32),
+    AnimationDuration(u32),
     BorderlessSingleton(bool),
     SingleMonocle(bool),
     CenterPseudoTiled(bool),
@@ -237,6 +239,7 @@ pub enum ConfigName {
     GaplessMonocle,
     LoneWindowMaxWidth,
     TabHeight,
+    AnimationDuration,
     BorderlessSingleton,
     SingleMonocle,
     CenterPseudoTiled,
@@ -268,6 +271,7 @@ impl ConfigName {
             "gapless_monocle" => Self::GaplessMonocle,
             "lone_window_max_width" => Self::LoneWindowMaxWidth,
             "tab_height" => Self::TabHeight,
+            "animation_duration" => Self::AnimationDuration,
             "borderless_singleton" => Self::BorderlessSingleton,
             "single_monocle" => Self::SingleMonocle,
             "center_pseudo_tiled" => Self::CenterPseudoTiled,
@@ -950,6 +954,10 @@ fn config(rest: &[&str]) -> Result<Command, String> {
         ConfigName::TabHeight => {
             let height = value.parse::<u8>().ok();
             height.map(|height| ConfigKey::TabHeight(height.into()))
+        }
+        ConfigName::AnimationDuration => {
+            let duration = value.parse().ok().filter(|ms| *ms <= MAX_ANIMATION);
+            duration.map(ConfigKey::AnimationDuration)
         }
         ConfigName::PreselFeedback => boolean(value).map(ConfigKey::PreselFeedback),
         ConfigName::PreselFeedbackColor => Color::parse(value).map(ConfigKey::PreselFeedbackColor),

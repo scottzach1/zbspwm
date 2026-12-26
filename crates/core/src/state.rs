@@ -80,6 +80,8 @@ pub struct Config {
     pub lone_window_max_width: i32,
     /// Of the strip that shows how many tabs there are.
     pub tab_height: i32,
+    /// How long windows take to get to a new place, in milliseconds. Zero is at once.
+    pub animation_duration: u32,
     /// Whether to colour the place that a preselection keeps for the next window.
     pub presel_feedback: bool,
     pub presel_feedback_color: Color,
@@ -126,6 +128,7 @@ impl Default for Config {
             monocle_padding: Padding::default(),
             lone_window_max_width: 0,
             tab_height: 6,
+            animation_duration: 0,
             presel_feedback: true,
             presel_feedback_color: Color {
                 r: 0xf4,
@@ -168,6 +171,9 @@ pub struct Placement {
     pub color: Color,
     pub layer: Layer,
 }
+
+/// The longest `animation_duration`.
+pub(crate) const MAX_ANIMATION: u32 = 1000;
 
 /// The most bytes of JSON to load. More than a state within the other limits needs,
 /// so that whatever is saved can be loaded.
@@ -233,6 +239,7 @@ impl Config {
             && self.monocle_padding.is_valid()
             && is_prefix(&self.status_prefix)
             && (0..=u8::MAX.into()).contains(&self.tab_height)
+            && self.animation_duration <= MAX_ANIMATION
             && i16::try_from(self.window_gap).is_ok()
             && self.split_ratio > 0.0
             && self.split_ratio < 1.0
@@ -1289,6 +1296,42 @@ impl State {
         stack.map(|&id| self.placement(id)).collect()
     }
 
+    /// Where a window opens from: the side of its place that is away from its
+    /// brother. There is none if it did not take that place from a brother.
+    pub fn opening_side(&self, id: NodeId) -> Option<Rect> {
+        let node = self.tree.get(id)?;
+        let desktop = self.desktop(self.tree.desktop_of(id)?);
+        let is_tab = self.tree.group_of(id).is_some();
+        if node.shape.mode != Mode::Tiled || desktop.layout != Layout::Tiled || is_tab {
+            return None;
+        }
+        let Kind::Split {
+            axis,
+            first,
+            second,
+            ..
+        } = self.tree.get(node.parent?)?.kind
+        else {
+            return None;
+        };
+        let brother = if id == first { second } else { first };
+        if self.tree.is_vacant(brother) {
+            return None;
+        }
+        let mut place = self.placement(id).content;
+        match axis {
+            Axis::Vertical => {
+                place.x += if id == second { place.width } else { 0 };
+                place.width = 0;
+            }
+            Axis::Horizontal => {
+                place.y += if id == second { place.height } else { 0 };
+                place.height = 0;
+            }
+        }
+        Some(place)
+    }
+
     fn leaves_on_screen(&self) -> impl Iterator<Item = NodeId> {
         let monitors = self.monitors.iter();
         monitors.flat_map(|monitor| self.tree.leaves(monitor.shown))
@@ -1831,6 +1874,7 @@ impl State {
             ConfigName::GaplessMonocle => config.gapless_monocle.to_string(),
             ConfigName::LoneWindowMaxWidth => config.lone_window_max_width.to_string(),
             ConfigName::TabHeight => config.tab_height.to_string(),
+            ConfigName::AnimationDuration => config.animation_duration.to_string(),
             ConfigName::PreselFeedback => config.presel_feedback.to_string(),
             ConfigName::PreselFeedbackColor => config.presel_feedback_color.to_string(),
             ConfigName::FocusFollowsPointer => config.focus_follows_pointer.to_string(),
@@ -2094,6 +2138,7 @@ impl State {
                     ConfigKey::GaplessMonocle(v) => self.config.gapless_monocle = v,
                     ConfigKey::LoneWindowMaxWidth(v) => self.config.lone_window_max_width = v,
                     ConfigKey::TabHeight(v) => self.config.tab_height = v,
+                    ConfigKey::AnimationDuration(v) => self.config.animation_duration = v,
                     ConfigKey::PreselFeedback(v) => self.config.presel_feedback = v,
                     ConfigKey::PreselFeedbackColor(v) => self.config.presel_feedback_color = v,
                     ConfigKey::FocusFollowsPointer(v) => self.config.focus_follows_pointer = v,

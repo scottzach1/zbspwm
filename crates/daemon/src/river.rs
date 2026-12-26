@@ -12,17 +12,18 @@ use wayland_client::protocol::wl_region::WlRegion;
 use wayland_client::protocol::wl_registry::{self, WlRegistry};
 use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_client::{
-    Connection, Dispatch, Proxy, QueueHandle, delegate_noop, event_created_child,
+    Connection, Dispatch, Proxy, QueueHandle, WEnum, delegate_noop, event_created_child,
 };
 use wayland_protocols::wp::single_pixel_buffer::v1::client::wp_single_pixel_buffer_manager_v1::WpSinglePixelBufferManagerV1;
 use wayland_protocols::wp::viewporter::client::wp_viewport::WpViewport;
 use wayland_protocols::wp::viewporter::client::wp_viewporter::WpViewporter;
 use zbspwm_core::{
-    Color, Command, Drag, Effect, Event, Layer, Mode, NodeId, Placement, PointerAction, Rect,
-    RuleAction, Screen, State, Window, Wishes,
+    Color, Command, DesktopId, Drag, Effect, Event, Layer, Mode, NodeId, Placement, PointerAction,
+    Rect, RuleAction, Screen, State, Window, Wishes,
 };
 use zbspwm_hotkeys::{Hotkeys, Key};
 
+use crate::motion::Place;
 use crate::paint::Painter;
 use crate::process::{self, Process};
 use crate::protocol::layer_shell::river_layer_shell_output_v1::{self, RiverLayerShellOutputV1};
@@ -61,6 +62,14 @@ const MAX_EVENTS: usize = 100_000;
 const REPEAT_DELAY: Duration = Duration::from_millis(400);
 const REPEAT_INTERVAL: Duration = Duration::from_millis(25);
 
+/// How often monitors show a new picture, in thousandths of a hertz.
+const USUAL_REFRESH: i32 = 60_000;
+/// More pictures than this are not worth the work.
+const MAX_REFRESH: i32 = 500_000;
+/// A picture that is this late ends all motions. River waits 100 ms in each sequence
+/// for a window that hangs, which leaves too few pictures.
+const TOO_LATE: Duration = Duration::from_millis(80);
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Status {
     /// River has not yet said whether it accepts zbspwm, or where windows can go.
@@ -94,6 +103,8 @@ struct ManagedWindow {
     has_parent: bool,
     /// Unknown at first, because an earlier zbspwm may have hidden it.
     visible: Option<bool>,
+    /// While it is on screen.
+    place: Option<Place>,
     /// There was no room for it, so it was asked to close. It stays hidden if it
     /// does not.
     refused: bool,
@@ -148,7 +159,14 @@ impl ManagedWindow {
             self.proxy.set_dimension_bounds(bounds.0, bounds.1);
         }
         // River chooses the size of one that fills an output.
-        let size = (placement.content.width, placement.content.height);
+        let mut size = (placement.content.width, placement.content.height);
+        // What a window draws cannot shrink with it, so it is cut off on the way.
+        if placement.mode == Mode::Tiled
+            && self.place.is_some_and(|place| place.is_moving())
+            && let Some((width, height)) = self.proposed
+        {
+            size = (size.0.max(width), size.1.max(height));
+        }
         if !is_filling && self.proposed != Some(size) {
             self.proxy.propose_dimensions(size.0, size.1);
             self.proposed = Some(size);
@@ -174,6 +192,8 @@ struct Global {
     proxy: WlOutput,
     /// Such as `HDMI-A-1`. It arrives after the output too.
     name: Option<String>,
+    /// In thousandths of a hertz, or 0 if it has none.
+    refresh: i32,
 }
 
 /// Whether a bar or menu has the keyboard.
@@ -290,6 +310,14 @@ pub struct River {
     shown: Vec<Placement>,
     /// The coloured places that belong to it.
     colored: Vec<(Rect, Color)>,
+    colored_places: Vec<Place>,
+    /// The desktop on each monitor, and where that is. Windows only move smoothly
+    /// while these stay the same.
+    view: Vec<(DesktopId, Rect)>,
+    /// When to draw moving windows again.
+    next_frame: Option<Instant>,
+    /// River was asked for a sequence to draw them in.
+    frame_is_due: bool,
     painter: Painter,
     /// The windows as river stacks them, from the bottom to the top. The coloured
     /// places are where there is none.
@@ -340,6 +368,10 @@ impl River {
             repeats: None,
             shown: Vec::new(),
             colored: Vec::new(),
+            colored_places: Vec::new(),
+            view: Vec::new(),
+            next_frame: None,
+            frame_is_due: false,
             painter: Painter::default(),
             stacked: Vec::new(),
             closing: Vec::new(),
@@ -528,6 +560,8 @@ impl River {
         }
         self.update_windows();
         self.update_seats();
+        // Before the button is released, which can still move something.
+        let is_dragging = self.seats.iter().any(|s| s.pointer.dragged.is_some());
         self.update_pointers();
         for node in std::mem::take(&mut self.closing) {
             if let Some(window) = self.windows.iter().find(|w| w.node == Some(node)) {
@@ -537,11 +571,69 @@ impl River {
         if !self.is_waiting() {
             self.shown = self.state.placements();
             self.colored = self.state.colored();
+            // In this order, since the first needs to know how windows were shown, and
+            // the second which ones are moving.
+            self.move_windows(is_dragging);
             self.inform_windows();
         }
         self.update_focus();
         manager.manage_finish();
         self.unsaved = true;
+    }
+
+    /// Sends the windows to their places, which they reach over several pictures.
+    fn move_windows(&mut self, is_dragging: bool) {
+        let now = Instant::now();
+        let monitors = self.state.monitors().iter();
+        let view: Vec<_> = monitors.map(|m| (m.shown, m.area)).collect();
+        let is_same_view = std::mem::replace(&mut self.view, view) == self.view;
+        // What the pointer moves stays with it.
+        let is_smooth = is_same_view && !is_dragging && self.state.config().animation_duration > 0;
+        for window in &mut self.windows {
+            let mut shown = self.shown.iter();
+            let Some(placement) = shown.find(|p| window.node == Some(p.node)) else {
+                window.place = None;
+                continue;
+            };
+            let target = placement.content;
+            // River places those that fill an output, and others choose their size.
+            let is_full =
+                placement.mode == Mode::Fullscreen || window.mode == Some(Mode::Fullscreen);
+            let has_size = |rect: Rect| rect.width > 0 && rect.height > 0;
+            let can_move = is_smooth && !is_full && has_size(target);
+            window.place = Some(match window.place {
+                Some(place) if is_same_view && place.target() == target => place,
+                Some(mut place) if can_move && has_size(place.target()) => {
+                    place.go_to(target, now);
+                    place
+                }
+                None if can_move => match self.state.opening_side(placement.node) {
+                    Some(origin) => Place::opening(origin, target),
+                    None => Place::at(target),
+                },
+                _ => Place::at(target),
+            });
+        }
+        let is_same_count = self.colored_places.len() == self.colored.len();
+        if is_smooth && is_same_count {
+            for (place, (target, _)) in self.colored_places.iter_mut().zip(&self.colored) {
+                place.go_to(*target, now);
+            }
+        } else {
+            let places = self.colored.iter().map(|(target, _)| Place::at(*target));
+            self.colored_places = places.collect();
+        }
+    }
+
+    /// Chooses when to draw the next picture while something moves.
+    fn plan_frame(&mut self, now: Instant) {
+        let rates = self.globals.values().map(|global| global.refresh);
+        let rate = rates.max().filter(|rate| *rate > 0);
+        let rate = rate.unwrap_or(USUAL_REFRESH).min(MAX_REFRESH);
+        let interval = Duration::from_secs_f64(1000.0 / f64::from(rate));
+        // Counted from the last one, so that the time it took does not add up.
+        let next = self.next_frame.map(|last| last + interval);
+        self.next_frame = Some(next.filter(|next| *next > now).unwrap_or(now + interval));
     }
 
     fn inform_windows(&mut self) {
@@ -902,7 +994,9 @@ impl River {
     /// When `check_time` has something to do.
     pub fn deadline(&self) -> Option<Instant> {
         let repeat = self.repeats.map(|(_, next)| next);
-        self.chain_ends.into_iter().chain(repeat).min()
+        let frame = self.next_frame.filter(|_| !self.frame_is_due);
+        let others = self.chain_ends.into_iter().chain(repeat);
+        others.chain(frame).min()
     }
 
     pub fn check_time(&mut self) {
@@ -912,6 +1006,12 @@ impl River {
             if let Some(manager) = &self.manager {
                 manager.manage_dirty();
             }
+        }
+        if self.next_frame.is_some_and(|next| next <= now)
+            && !std::mem::replace(&mut self.frame_is_due, true)
+            && let Some(manager) = &self.manager
+        {
+            manager.manage_dirty();
         }
         if let Some((key, _)) = self.repeats.take_if(|(_, next)| *next <= now)
             && self.status == Status::Running
@@ -948,9 +1048,31 @@ impl River {
         let Some(manager) = &self.manager else { return };
         if self.is_waiting() {
             manager.render_finish();
+            (self.next_frame, self.frame_is_due) = (None, false);
             return;
         }
-        self.painter.paint(&self.colored, manager, &self.queue);
+        let now = Instant::now();
+        let duration = self.state.config().animation_duration;
+        let is_late = self
+            .next_frame
+            .is_some_and(|planned| now.saturating_duration_since(planned) > TOO_LATE);
+        let duration = if is_late {
+            Duration::ZERO
+        } else {
+            Duration::from_millis(duration.into())
+        };
+        let (mut is_moving, mut has_arrived) = (false, false);
+        let mut draw = |place: &mut Place| {
+            let was_moving = place.is_moving();
+            let rect = place.draw(now, duration);
+            is_moving |= place.is_moving();
+            has_arrived |= was_moving && !place.is_moving();
+            rect
+        };
+        let places = self.colored_places.iter_mut().map(&mut draw);
+        let colors = self.colored.iter().map(|(_, color)| *color);
+        let colored: Vec<_> = places.zip(colors).collect();
+        self.painter.paint(&colored, manager, &self.queue);
         let nodes = |shown: &[Placement]| shown.iter().map(|p| Some(p.node)).collect();
         let is_tiled = |p: &Placement| matches!(p.mode, Mode::Tiled | Mode::PseudoTiled);
         // Those in the highest layer are above everything else.
@@ -983,12 +1105,17 @@ impl River {
             }
             // The others are on another desktop, or without a place yet.
             let Some(placement) = placement else { continue };
+            let place = window.place.get_or_insert(Place::at(placement.content));
+            // The window has just chosen its size.
+            if place.target() != placement.content {
+                *place = Place::at(placement.content);
+            }
             let Rect {
                 x,
                 y,
                 width,
                 height,
-            } = placement.content;
+            } = draw(place);
             let Color { r, g, b } = placement.color;
             let full = |channel: u8| u32::from_ne_bytes([channel; 4]);
             window.render.set_position(x, y);
@@ -1009,6 +1136,18 @@ impl River {
             );
         }
         manager.render_finish();
+        // Windows that get smaller are only told now.
+        if has_arrived {
+            manager.manage_dirty();
+        }
+        // An early picture, because something else happened, leaves the plan as it is.
+        let is_planned = self.next_frame.is_some() && !self.frame_is_due;
+        if !is_moving {
+            self.next_frame = None;
+        } else if !is_planned {
+            self.plan_frame(now);
+        }
+        self.frame_is_due = false;
     }
 }
 
@@ -1053,7 +1192,14 @@ impl Dispatch<WlRegistry, ()> for River {
             river.layer_shell = Some(registry.bind(name, LAYER_SHELL_VERSION, queue, ()));
         } else if interface == WlOutput::interface().name && version >= 4 {
             let proxy = registry.bind(name, 4, queue, name);
-            river.globals.insert(name, Global { proxy, name: None });
+            river.globals.insert(
+                name,
+                Global {
+                    proxy,
+                    name: None,
+                    refresh: 0,
+                },
+            );
         } else if interface == WlCompositor::interface().name && version >= 4 {
             river.painter.compositor = Some(registry.bind(name, 4, queue, ()));
         } else if interface == WpSinglePixelBufferManagerV1::interface().name {
@@ -1125,6 +1271,7 @@ impl Dispatch<RiverWindowManagerV1, ()> for River {
                 wants_fullscreen: None,
                 has_parent: false,
                 visible: None,
+                place: None,
                 refused: false,
                 closed: false,
             }),
@@ -1262,14 +1409,23 @@ impl Dispatch<WlOutput, u32> for River {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        if let wl_output::Event::Name { name } = event
-            && let Some(global) = river.globals.get_mut(global)
-        {
-            global.name = Some(name);
-            // River does not start a sequence for it.
-            if let Some(manager) = &river.manager {
-                manager.manage_dirty();
+        let Some(global) = river.globals.get_mut(global) else {
+            return;
+        };
+        match event {
+            wl_output::Event::Name { name } => {
+                global.name = Some(name);
+                // River does not start a sequence for it.
+                if let Some(manager) = &river.manager {
+                    manager.manage_dirty();
+                }
             }
+            wl_output::Event::Mode {
+                flags: WEnum::Value(flags),
+                refresh,
+                ..
+            } if flags.contains(wl_output::Mode::Current) => global.refresh = refresh,
+            _ => {}
         }
     }
 }

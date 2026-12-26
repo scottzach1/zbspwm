@@ -160,6 +160,8 @@ fn rejects_bad_commands() {
         "config gapless_monocle maybe",
         "config lone_window_max_width -1",
         "config lone_window_max_width 65536",
+        "config animation_duration -1",
+        "config animation_duration 1001",
         "node -g marked=maybe",
         "rule",
         "rule -a",
@@ -1740,6 +1742,51 @@ fn queries_can_start_elsewhere() {
     let last = format!("0x{:08X}\n", ids[2].0);
     let query = format!("query -N {first} -n east");
     assert_eq!(run(&mut state, &query).unwrap(), last);
+}
+
+#[test]
+fn a_window_opens_from_the_side_away_from_its_brother() {
+    let (mut state, ids) = state(3);
+    let origin = |state: &State, at: usize| {
+        let place = state.placement(ids[at]).content;
+        let Rect {
+            x,
+            y,
+            width,
+            height,
+        } = state.opening_side(ids[at])?;
+        let end = (place.x + place.width, place.y + place.height);
+        Some((
+            (x, y) == (place.x, place.y),
+            (x + width, y + height) == end,
+            width,
+            height,
+        ))
+    };
+    let place = |state: &State, at: usize| state.placement(ids[at]).content;
+    // The first one is at the left of the others, which are above each other.
+    let height = place(&state, 0).height;
+    assert_eq!(origin(&state, 0), Some((true, false, 0, height)));
+    let width = place(&state, 2).width;
+    assert_eq!(origin(&state, 1), Some((true, false, width, 0)));
+    assert_eq!(origin(&state, 2), Some((false, true, width, 0)));
+    for command in [
+        "node -t floating",
+        "node -t pseudo_tiled",
+        "node -t fullscreen",
+    ] {
+        run(&mut state, command).unwrap();
+        assert_eq!(origin(&state, 2), None, "{command}");
+        // Floating, it leaves the place to its brother.
+        let takes_all = command == "node -t floating" || command == "node -t fullscreen";
+        assert_eq!(origin(&state, 1).is_none(), takes_all, "{command}");
+        run(&mut state, "node -t tiled").unwrap();
+    }
+    run(&mut state, "desktop -l monocle").unwrap();
+    assert_eq!(origin(&state, 2), None);
+    run(&mut state, "desktop -l tiled").unwrap();
+    run(&mut state, "node --tab north").unwrap();
+    assert_eq!(origin(&state, 2), None);
 }
 
 #[test]

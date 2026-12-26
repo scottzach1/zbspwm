@@ -48,7 +48,7 @@ week, without missing anything.
 | Bar, launcher, notifications | Waybar, rofi, mako |
 | Lock screen, idle, wallpaper | hyprlock, hypridle, hyprpaper, or similar |
 | Screenshots, clipboard, monitor modes | grim and slurp, wl-clipboard, kanshi |
-| Blur, shadows, animations | Not planned. river controls rendering |
+| Blur, shadows, fading | Not planned. river controls rendering |
 | X11 support | bspwm |
 | Packaging, and support for other setups | Not for now |
 | Compositors other than river | Not planned, but the core does not depend on river |
@@ -102,6 +102,13 @@ week, without missing anything.
   - It can be from 0.1 to 10
   - On a split it is for everything below. Tabs count as one, whichever has the
     focus
+- `bspc config animation_duration 150` is not in bspwm. Windows then take that many
+  milliseconds to get to a new place, up to 1000. The default is 0, for at once.
+  - A new tiled window opens from the side of its place away from its brother
+  - River cannot stretch what a window draws, so it is cut off on the way. One that
+    gets smaller only draws less once it is there
+  - What the mouse drags, fullscreen, tabs, and going to another desktop do not wait
+  - `query` and events have the new place from the start
 - `bspc config lone_window_max_width 2000` is not in bspwm. The only tiled window
   on a desktop then gets no wider than that, with its borders, and stays in the
   middle. It takes its usual place once another one opens, and has the whole
