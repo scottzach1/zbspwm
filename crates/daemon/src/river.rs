@@ -31,6 +31,8 @@ pub enum Status {
     Waiting,
     Refused,
     Running,
+    /// Told to quit or restart, which river has not confirmed yet.
+    Stopping,
     Finished,
 }
 
@@ -144,6 +146,10 @@ impl River {
 
     /// Runs a `bspc` command.
     pub fn command(&mut self, args: &[&str]) -> Result<String, String> {
+        // River ignores what comes after a stop, and so would the next zwm.
+        if self.status != Status::Running {
+            return Err("zwm is quitting or restarting.\n".into());
+        }
         let command = Command::parse(args)?;
         let changes = !matches!(command, Command::QueryTree | Command::QueryNodes);
         let outcome = self.state.apply(command)?;
@@ -154,11 +160,13 @@ impl River {
             Some(Effect::Close(node)) => self.closing.push(node),
             Some(Effect::Quit) => {
                 self.quitting = true;
+                self.status = Status::Stopping;
                 manager.exit_session();
             }
             // River only accepts the next zwm once it has let go of this one.
             Some(Effect::Restart) => {
                 manager.stop();
+                self.status = Status::Stopping;
                 return Ok(outcome.reply);
             }
             None => {}
@@ -190,7 +198,9 @@ impl River {
         let Some(manager) = self.manager.clone() else {
             return;
         };
-        self.status = Status::Running;
+        if self.status == Status::Waiting {
+            self.status = Status::Running;
+        }
         self.update_outputs();
         self.update_windows();
         self.update_seats();

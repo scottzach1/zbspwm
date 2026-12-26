@@ -7,7 +7,7 @@ cargo build --quiet --locked
 # A terminal that belongs to a background service does not know the desktop.
 if [[ -z ${WAYLAND_DISPLAY:-}${DISPLAY:-} ]]; then
 	while IFS='=' read -r name value; do
-		case $name in WAYLAND_DISPLAY | DISPLAY | XAUTHORITY) export "$name=$value" ;; esac
+		case $name in WAYLAND_DISPLAY | DISPLAY | XAUTHORITY | XDG_RUNTIME_DIR) export "$name=$value" ;; esac
 	done < <(systemctl --user show-environment)
 fi
 # Named, because river would otherwise try to take over the graphics card.

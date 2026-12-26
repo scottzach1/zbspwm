@@ -23,7 +23,12 @@ impl Saved {
         let display = fs::metadata(display)?;
         Ok(Self {
             path,
-            river: format!("{}-{}", display.ino(), display.mtime_nsec()),
+            river: format!(
+                "{}-{}-{}",
+                display.ino(),
+                display.mtime(),
+                display.mtime_nsec()
+            ),
             last: String::new(),
         })
     }
@@ -58,7 +63,8 @@ impl Saved {
         Ok(())
     }
 
-    pub fn delete(&self) {
+    pub fn delete(&mut self) {
+        self.last.clear();
         // There may be none.
         let _ = fs::remove_file(&self.path);
     }

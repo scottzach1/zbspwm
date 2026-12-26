@@ -74,7 +74,7 @@ fn run() -> Result<bool, Box<dyn Error>> {
                 return Ok(river.is_locked());
             }
             Status::Running if socket.is_none() => socket = Some(Socket::bind(path.clone())?),
-            Status::Running => {}
+            Status::Running | Status::Stopping => {}
         }
         if river.is_quitting() {
             saved.delete();
@@ -118,10 +118,7 @@ fn run() -> Result<bool, Box<dyn Error>> {
             drop(events);
         }
         queue.dispatch_pending(&mut river)?;
-        // Once river has let go, a command would be lost.
-        if let Some(socket) = &mut socket
-            && river.status() == Status::Running
-        {
+        if let Some(socket) = &mut socket {
             socket.serve(|args| river.command(args));
         }
     }

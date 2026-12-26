@@ -126,7 +126,17 @@ bspc node -f west
 before=$(tree)
 [[ $before == *'"identifier"'* ]] || fail "the tree has no identifiers"
 old=$(socket_id)
-bspc wm -r
+# Both wait while zwm is frozen, so that the second comes before the restart.
+kill -STOP "$(cat "$dir/pid")"
+bspc wm -r &
+restart=$!
+sleep 0.2
+bspc node -c 2>/dev/null &
+late=$!
+sleep 0.2
+kill -CONT "$(cat "$dir/pid")"
+wait "$restart" || fail "the restart was refused"
+if wait "$late"; then fail "a command was accepted and lost by the restart"; fi
 eventually "zwm did not restart" replaced
 eventually "the layout did not survive a restart" same_tree
 wtype -M alt -k Return -m alt
