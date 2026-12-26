@@ -67,8 +67,8 @@ week, without missing anything.
 - Windows have an app id and a title, but no separate class and instance. Both
   match the app id, so rules that rely on the instance, such as `win0` for
   JetBrains, need rewriting.
-- Rules know `node`, `desktop`, `state`, `split_dir`, `split_ratio`,
-  `rectangle`, `center`, `follow`, `focus`, `monitor` and the flags. As in bspwm,
+- Rules know `node`, `desktop`, `state`, `layer`, `split_dir`, `split_ratio`,
+  `rectangle`, `center`, `follow`, `focus`, `border`, `monitor` and the flags. As in bspwm,
   anything else has no effect, which here includes `manage` and
   `honor_size_hints`.
 - `bspc scratchpad NAME` is not in bspwm. It brings the windows with that name to
@@ -191,6 +191,8 @@ week, without missing anything.
 - Receptacles cannot be hidden or among tabs. There can be 500 of them and windows
   together.
 - Tabs are in the normal layer until they leave the others.
+- A fullscreen window with others above it, because of their layers, is below bars
+  too. River only puts one above a bar if it hides all other windows.
 - With `focus_follows_pointer`, the focus moves as soon as the pointer enters a
   window. bspwm waits for 10 pixels of movement. A window that comes to a resting
   pointer does not get the focus in either, but in bspwm it does as soon as the

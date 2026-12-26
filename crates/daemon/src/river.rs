@@ -1,6 +1,6 @@
 //! Connects the core to river: its events go in, and the layout comes out.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::os::fd::AsFd;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -86,8 +86,8 @@ struct ManagedWindow {
     answered: bool,
     /// What the window was last told. Unknown at first, like `visible`.
     mode: Option<Mode>,
-    /// Where it is, for a fullscreen one that moves.
-    output: Option<RiverOutputV1>,
+    /// The output that river fills with it.
+    filled: Option<RiverOutputV1>,
     /// The window asked to become fullscreen, or to stop.
     wants_fullscreen: Option<bool>,
     /// It belongs to another window, as a dialog does.
@@ -106,11 +106,24 @@ impl ManagedWindow {
         self.proxy.set_capabilities(Capabilities::Fullscreen);
     }
 
-    /// Tells the window how it is shown, and proposes a size.
-    fn inform(&mut self, placement: &Placement, output: &Output) {
+    /// Tells the window how it is shown, and proposes a size. River shows nothing
+    /// else on an output that it fills, so one with others above it only gets the
+    /// same place and size.
+    fn inform(&mut self, placement: &Placement, output: &Output, is_top: bool) {
         let area = output.area;
         let old = self.mode.replace(placement.mode);
-        let has_moved = self.output.replace(output.proxy.clone()) != self.output;
+        let is_filling = placement.mode == Mode::Fullscreen && is_top;
+        let filled = is_filling.then(|| output.proxy.clone());
+        // An earlier zbspwm may have left it fullscreen.
+        if filled != self.filled || (old.is_none() && filled.is_none()) {
+            if let Some(output) = &filled {
+                self.proxy.fullscreen(output);
+            } else {
+                self.proxy.exit_fullscreen();
+                self.proposed = None;
+            }
+            self.filled = filled;
+        }
         if old != Some(placement.mode) {
             let is_floating = placement.mode == Mode::Floating;
             let edges = if is_floating {
@@ -120,15 +133,10 @@ impl ManagedWindow {
             };
             self.proxy.set_tiled(edges);
             if placement.mode == Mode::Fullscreen {
-                self.proxy.fullscreen(&output.proxy);
                 self.proxy.inform_fullscreen();
             } else if matches!(old, None | Some(Mode::Fullscreen)) {
-                self.proxy.exit_fullscreen();
                 self.proxy.inform_not_fullscreen();
-                self.proposed = None;
             }
-        } else if has_moved && placement.mode == Mode::Fullscreen {
-            self.proxy.fullscreen(&output.proxy);
         }
         // For the size that a floating window chooses itself.
         let border = 2 * placement.border;
@@ -139,9 +147,9 @@ impl ManagedWindow {
         if self.bounds.replace(bounds) != Some(bounds) {
             self.proxy.set_dimension_bounds(bounds.0, bounds.1);
         }
-        // River gives a fullscreen window its size.
+        // River chooses the size of one that fills an output.
         let size = (placement.content.width, placement.content.height);
-        if placement.mode != Mode::Fullscreen && self.proposed != Some(size) {
+        if !is_filling && self.proposed != Some(size) {
             self.proxy.propose_dimensions(size.0, size.1);
             self.proposed = Some(size);
             self.answered = false;
@@ -366,6 +374,8 @@ impl River {
                 | Command::QueryNodes(_)
                 | Command::QueryDesktops { .. }
                 | Command::QueryMonitors { .. }
+                | Command::GetReport
+                | Command::Dump
                 | Command::GetConfig(..)
                 | Command::Subscribe { .. }
                 | Command::Rule(RuleAction::List)
@@ -514,12 +524,16 @@ impl River {
                 global.is_some_and(|global| global.name.as_ref() == Some(screen))
             })
         };
-        for placement in &self.shown {
-            let output = self.state.monitor_of(placement.node).and_then(output_of);
+        // From the top, to know which have others above them.
+        let mut used = BTreeSet::new();
+        for placement in self.shown.iter().rev() {
+            let monitor = self.state.monitor_of(placement.node);
+            let is_top = used.insert(monitor);
+            let output = monitor.and_then(output_of);
             let mut windows = self.windows.iter_mut();
             let window = windows.find(|w| w.node == Some(placement.node));
             if let Some((window, output)) = window.zip(output) {
-                window.inform(placement, output);
+                window.inform(placement, output, is_top);
             }
         }
         if let Some(output) = output_of(self.state.focused_monitor())
@@ -1065,7 +1079,7 @@ impl Dispatch<RiverWindowManagerV1, ()> for River {
                 bounds: None,
                 answered: false,
                 mode: None,
-                output: None,
+                filled: None,
                 wants_fullscreen: None,
                 has_parent: false,
                 visible: None,

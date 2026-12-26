@@ -90,7 +90,7 @@ pub fn read(path: &Path) -> Result<String, String> {
         return Err("not a file, or too long".into());
     }
     let text = fs::read_to_string(path).map_err(|error| error.to_string())?;
-    let state = State::from_json(&text).ok_or("this is not from 'wm -d', or damaged")?;
+    let state = State::from_dump(&text).ok_or("this is not from 'wm -d', or damaged")?;
     state.to_json()
 }
 

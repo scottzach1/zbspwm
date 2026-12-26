@@ -2439,6 +2439,14 @@ fn tabs_are_in_one_layer() {
             .collect::<Vec<_>>()
     };
     assert_eq!(shown(&state), [ids[1]]);
+    // Not even when another window has the focus.
+    let other = state.add_window(Window::default());
+    let tab = format!("node 0x{:X}", ids[1].0);
+    for layer in ["above", "normal"] {
+        run(&mut state, &format!("{tab} -l {layer}")).unwrap();
+        assert!(!shown(&state).contains(&ids[0]), "{layer}");
+    }
+    state.remove_window(other);
     run(&mut state, "node -f next.same_tabs.window").unwrap();
     assert_eq!(shown(&state), [ids[0]]);
     run(&mut state, "node @parent -g tabbed=off").unwrap();
@@ -2488,6 +2496,10 @@ fn receptacles_keep_a_place() {
     let x = place(&mut state);
     let loaded = State::from_json(&state.to_json().unwrap()).unwrap();
     assert_eq!(loaded.to_json().unwrap(), state.to_json().unwrap());
+    assert!(State::from_dump(&state.to_json().unwrap()).is_some());
+    for other in ["{}", "[]", "{\"tree\":{}}", "null", ""] {
+        assert!(State::from_dump(other).is_none(), "{other}");
+    }
     // A window takes it, and not half of it.
     run(&mut state, &format!("rule -a a node={empty}")).unwrap();
     let new = state.add_window(Window {

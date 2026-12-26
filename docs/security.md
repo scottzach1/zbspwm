@@ -19,7 +19,8 @@ River handles rendering, input devices and the lock screen.
 | Vulnerable or malicious dependencies | Few of them, locked, from crates.io only, and checked against published advisories | |
 
 No socket command may choose a program to start. Only hotkeys and the startup
-script do. `bspc wm -r` starts zbspwm again, which runs the startup script.
+script do. `bspc wm -r` and `bspc wm -l FILE` start zbspwm again, which runs the
+startup script. FILE is read like a saved layout, with the same limits and checks.
 
 **While locked:** river 0.5.2 reports that the session is locked, but keeps a window
 manager's key and pointer bindings active. It leaves that to zbspwm, which must:

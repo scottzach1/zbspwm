@@ -1,8 +1,9 @@
 //! Everything zbspwm knows, and the one place where it changes.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
+use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -255,7 +256,9 @@ impl State {
         state.history.repair(|place| {
             let mut ids = desktops.iter().map(|desktop| desktop.id);
             ids.any(|id| id == place.desktop)
-                && (place.node).is_none_or(|id| tree.desktop_of(id) == Some(place.desktop))
+                && (place.node).is_none_or(|id| {
+                    tree.desktop_of(id) == Some(place.desktop) && !tree.is_receptacle(id)
+                })
         });
         for desktop in &mut state.desktops {
             let is_here = |id: &NodeId| state.tree.desktop_of(*id) == Some(desktop.id);
@@ -277,6 +280,15 @@ impl State {
             }
         }
         Some(state)
+    }
+
+    /// Loads what the user says is a saved state. Any other object would do for
+    /// `from_json`, which then has nothing but defaults.
+    pub fn from_dump(text: &str) -> Option<Self> {
+        let file: BTreeMap<String, IgnoredAny> = serde_json::from_str(text).ok()?;
+        let parts = ["tree", "monitors", "desktops"];
+        let is_dump = parts.iter().all(|&part| file.contains_key(part));
+        is_dump.then(|| Self::from_json(text)).flatten()
     }
 
     /// Makes sure that every window is in the stack once, and in its layer.
@@ -494,11 +506,16 @@ impl State {
         let Some(desktop) = desktop else {
             return false;
         };
+        let level = self.level(id);
         let Some(node) = self.tree.get_mut(id).filter(|n| n.shape.layer != layer) else {
             return false;
         };
         node.shape.last_layer = node.shape.layer;
         node.shape.layer = layer;
+        // Tabs stay where they are.
+        if self.level(id) == level {
+            return true;
+        }
         let has_focus = self.desktop(desktop).focus == Some(id);
         if has_focus {
             self.uncover(desktop, id);
@@ -810,6 +827,7 @@ impl State {
         let at = to.node.or(self.tree.root(to.desktop));
         if let Some(receptacle) = at.filter(|&at| self.tree.fill(at, id)) {
             self.note_removed(receptacle, to.desktop);
+            self.forget(receptacle);
             return None;
         }
         let at = at.map(|at| {

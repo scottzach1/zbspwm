@@ -223,6 +223,12 @@ monocle() {
 hidden_one() { [[ $(tree | jq '[.. | select(.client? != null and .hidden)] | length') == 1 ]]; }
 looks() { grim -t ppm "$dir/screen" && [[ $(at "$x" "$y") == "$1" ]]; }
 looks_not() { ! looks "$1"; }
+on_top() {
+	local left top
+	read -r left top <<<"$(tree | jq -r --argjson id "$node" '.. | select(.id? == $id).rectangle | "\(.x) \(.y)"')"
+	grim -t ppm "$dir/screen"
+	[[ $(at "$left" "$top") == "${1:-00ff00}" ]]
+}
 focused() { [[ $(tree | jq .focusedNodeId) == "$1" ]]; }
 # The layout changes with the other window, which covers the place as soon as it
 # does not have one there itself.
@@ -570,6 +576,14 @@ test_windows() {
 	eventually "the dropdown window does not stay above the others" looks ff0000
 	bspc node "$node" -l above
 	eventually "a window in the highest layer is below another" looks_not ff0000
+	# Nor does a fullscreen window cover it, as river would do by itself.
+	bspc node any.sticky -t fullscreen
+	bspc node "$node" -f
+	eventually "a fullscreen window covers one in a higher layer" on_top
+	bspc node any.sticky -f
+	eventually "a window in the highest layer went away with the focus" on_top ff0000
+	bspc node any.sticky -t floating
+	bspc node "$node" -f
 	bspc node "$node" -l normal
 	eventually "a window is still in the highest layer" looks ff0000
 	bspc node "$node" -c
@@ -801,7 +815,8 @@ test_restarts() {
 	bspc node @/ -R 90
 	[[ $(tree) != "$before" ]] || fail "the layout did not change"
 	mkfifo "$dir/pipe"
-	for file in layout "$dir/missing" "$dir" "$dir/pipe" "$dir/levels"; do
+	echo '{"name":"other"}' >"$dir/other"
+	for file in layout "$dir/other" "$dir/missing" "$dir" "$dir/pipe" "$dir/levels"; do
 		refused wm -l "$file" || fail "$file was loaded"
 	done
 	old=$(socket_id)
