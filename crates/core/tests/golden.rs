@@ -28,7 +28,11 @@ fn describe(state: &State, id: NodeId) -> Value {
         ("marked", node.flags.marked),
         ("locked", node.flags.locked),
         ("private", node.flags.private),
-        ("hidden", state.tree().is_hidden(id)),
+        // Receptacles have nothing to hide.
+        (
+            "hidden",
+            state.tree().is_hidden(id) && state.tree().is_vacant(id),
+        ),
         ("sticky", node.flags.sticky),
     ] {
         if on {
@@ -41,12 +45,14 @@ fn describe(state: &State, id: NodeId) -> Value {
         value["presel"] = json!([presel.dir, round(presel.ratio)]);
     }
     match &node.kind {
+        Kind::Receptacle => {}
         Kind::Leaf(window) => {
             let p = state.placement(id);
             value["window"] = json!(window.identifier.parse::<u32>().unwrap());
             // bspwm's position is the corner of the border.
             value["mode"] = json!(node.shape.mode);
             value["last"] = json!(node.shape.last);
+            value["layers"] = json!([node.shape.layer, node.shape.last_layer]);
             value["frame"] = json!([
                 p.content.x - p.border,
                 p.content.y - p.border,

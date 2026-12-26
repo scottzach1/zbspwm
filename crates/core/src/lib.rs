@@ -29,5 +29,6 @@ pub use selector::{Filter, Selector};
 pub use settings::{Padding, Scheme, Side};
 pub use state::{Color, Config, MAX_SAVED, Placement, State};
 pub use tree::{
-    Axis, DesktopId, Flags, Kind, MAX_WINDOWS, Mode, Node, NodeId, Presel, Shape, Tree, Window,
+    Axis, DesktopId, Flags, Kind, Layer, MAX_WINDOWS, Mode, Node, NodeId, Presel, Shape, Tree,
+    Window,
 };

@@ -560,6 +560,22 @@ test_windows() {
 	bspc scratchpad dropdown
 	hidden_one || fail "the dropdown window is not hidden"
 	eventually "the dropdown window is still on screen" is_empty
+	# A tiled window can be above one that floats.
+	foot 2>/dev/null &
+	eventually "a window did not open on the second desktop" windows 2
+	node=$(tree | jq .focusedNodeId)
+	bspc scratchpad dropdown
+	eventually "the dropdown window is not above the others" floats 0
+	bspc node "$node" -f
+	eventually "the dropdown window does not stay above the others" looks ff0000
+	bspc node "$node" -l above
+	eventually "a window in the highest layer is below another" looks_not ff0000
+	bspc node "$node" -l normal
+	eventually "a window is still in the highest layer" looks ff0000
+	bspc node "$node" -c
+	eventually "the window on the second desktop did not close" windows 1
+	bspc scratchpad dropdown
+	hidden_one || fail "the dropdown window is not hidden again"
 	bspc scratchpad dropdown
 	eventually "the dropdown window did not come back" floats 0
 	! bspc scratchpad missing 2>/dev/null || fail "a missing scratchpad is no error"
@@ -778,6 +794,20 @@ test_restarts() {
 	eventually "the kept layout did not come back" same_tree
 	read -r x y <<<"$(focused_window | jq -r '.rectangle | "\(.x + 40) \(.y + 40)"')"
 	mouse "$x,$y" +left -left
+
+	# A layout can be kept in a file.
+	before=$(tree)
+	bspc wm -d >"$dir/layout"
+	bspc node @/ -R 90
+	[[ $(tree) != "$before" ]] || fail "the layout did not change"
+	mkfifo "$dir/pipe"
+	for file in layout "$dir/missing" "$dir" "$dir/pipe" "$dir/levels"; do
+		refused wm -l "$file" || fail "$file was loaded"
+	done
+	old=$(socket_id)
+	bspc wm -l "$dir/layout"
+	eventually "zbspwm did not load a layout" replaced
+	eventually "the layout from a file is another one" same_tree
 	still_floating
 }
 

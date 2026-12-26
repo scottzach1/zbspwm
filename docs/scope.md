@@ -69,8 +69,8 @@ week, without missing anything.
   JetBrains, need rewriting.
 - Rules know `node`, `desktop`, `state`, `split_dir`, `split_ratio`,
   `rectangle`, `center`, `follow`, `focus`, `monitor` and the flags. As in bspwm,
-  anything else has no effect, which here includes `layer`, `border`, `manage`
-  and `honor_size_hints`.
+  anything else has no effect, which here includes `manage` and
+  `honor_size_hints`.
 - `bspc scratchpad NAME` is not in bspwm. It brings the windows with that name to
   the desktop on screen and focuses the top one, or hides them if one is there
   already. They leave their own desktops, so use a name of their own, as in
@@ -171,15 +171,26 @@ week, without missing anything.
   looks at one of its desktops.
 - `pointed` is unknown, for monitors, desktops and windows, as river does not
   always tell where the pointer is.
-- `bspc subscribe` has no `--fifo`. A report is sent when it differs from the
+- A report is sent when it differs from the
   last one, and a reader that is slow skips to the newest.
 - Other events tell how a command has changed things, once each and with what is
   new first. bspwm repeats some, such as `node_focus`, and tells of steps in
   between. A subscriber that leaves 1 MB unread is disconnected, and its last line
-  can be cut short, without a line break. `node_layer` never comes, as there are no
-  layers to choose, and neither does the flag `urgent`. A floating window only has
-  a `node_geometry` once it has chosen its size, and gets one for each step of a
-  drag, not only the last. `node -C` tells of each swap, which bspwm does not.
+  can be cut short, without a line break. The flag `urgent` never comes. A floating
+  window only has a `node_geometry` once it has chosen its size, and gets one for
+  each step of a drag, not only the last. `node -C` tells of each swap, which bspwm
+  does not, and a window that takes the place of a receptacle comes with a
+  `node_remove` for that.
+- Instead of `--fifo`, run `bspc subscribe >FILE`.
+- `bspc wm -d` prints the state that zbspwm saves, which differs from that of bspwm.
+  `bspc wm -l FILE` restarts with it, so the start script runs too. FILE has to be an
+  absolute path. Windows are found again until river ends, and the place of one that
+  is gone goes to the others.
+- `bspc wm -a`, `-O` and `-o` do not exist, since monitors and
+  windows come from river.
+- Receptacles cannot be hidden or among tabs. There can be 500 of them and windows
+  together.
+- Tabs are in the normal layer until they leave the others.
 - With `focus_follows_pointer`, the focus moves as soon as the pointer enters a
   window. bspwm waits for 10 pixels of movement. A window that comes to a resting
   pointer does not get the focus in either, but in bspwm it does as soon as the

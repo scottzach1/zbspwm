@@ -2,11 +2,11 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::command::{boolean, direction, fraction, mode};
+use crate::command::{boolean, direction, fraction, layer, mode};
 use crate::state::State;
 use crate::{
-    Command, DesktopSelector, Direction, Mode, MonitorSelector, NodeId, Place, Rect, Selector,
-    Window,
+    Command, DesktopSelector, Direction, Layer, Mode, MonitorSelector, NodeId, Place, Rect,
+    Selector, Window,
 };
 
 const ANY: &str = "*";
@@ -179,6 +179,8 @@ struct Effects {
     split_dir: Option<Direction>,
     split_ratio: Option<f64>,
     mode: Option<Mode>,
+    layer: Option<Layer>,
+    border: bool,
     rect: Option<Rect>,
     center: bool,
     hidden: bool,
@@ -199,6 +201,8 @@ impl Effects {
             "split_dir" => return self.split_dir = direction(value).ok().or(self.split_dir),
             "split_ratio" => return self.split_ratio = fraction(value).or(self.split_ratio),
             "state" => return self.mode = mode(value).or(self.mode),
+            "layer" => return self.layer = layer(value).or(self.layer),
+            "border" => &mut self.border,
             "rectangle" => return self.rect = rectangle(value),
             "center" => &mut self.center,
             "hidden" => &mut self.hidden,
@@ -284,6 +288,8 @@ impl State {
             split_dir: None,
             split_ratio: None,
             mode,
+            layer: None,
+            border: true,
             rect: None,
             center: false,
             hidden: false,
@@ -349,7 +355,7 @@ impl State {
         let id = self.tree.add_leaf(window);
         if let Some(node) = self.tree.get_mut(id) {
             node.shape.mode = effects.mode.unwrap_or_default();
-            node.shape.border = border;
+            node.shape.border = if effects.border { border } else { Some(0) };
             if wishes.floating && node.shape.mode == Mode::Fullscreen {
                 node.shape.last = Mode::Floating;
             }
@@ -358,8 +364,16 @@ impl State {
             node.flags.private = effects.private;
             node.flags.locked = effects.locked;
         }
-        self.attach(id, place);
-        self.note_added(id, desktop);
+        let beside = self.attach(id, place);
+        self.note_added(id, desktop, beside);
+        // As in bspwm, one that floats is not below the one that it belongs to.
+        let layer = beside.filter(|_| effects.mode == Some(Mode::Floating));
+        let layer = layer.and_then(|id| Some(self.tree.get(id)?.shape.layer));
+        if let Some(layer) = effects.layer.or(layer)
+            && let Some(node) = self.tree.get_mut(id)
+        {
+            node.shape.layer = layer;
+        }
         if let Some(node) = self.tree.get_mut(id) {
             // Not earlier, because a preselection takes the mark away.
             node.flags.marked = effects.marked;

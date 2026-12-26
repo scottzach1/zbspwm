@@ -58,6 +58,16 @@ pub enum Mode {
     Fullscreen,
 }
 
+/// Windows in a higher one are above all others.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Layer {
+    Below,
+    #[default]
+    Normal,
+    Above,
+}
+
 /// How a window is shown. bspwm calls it a state.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -73,6 +83,9 @@ pub struct Shape {
     pub is_centered: bool,
     /// The width of its border, if it is not the one of the settings.
     pub border: Option<i32>,
+    pub layer: Layer,
+    /// The one before.
+    pub last_layer: Layer,
 }
 
 impl Shape {
@@ -91,6 +104,9 @@ pub enum Kind {
         first: NodeId,
         second: NodeId,
     },
+    /// Keeps a place in the layout for the next window that opens next to it. Never
+    /// among tabs.
+    Receptacle,
 }
 
 /// Where the next window goes, instead of the usual place.
@@ -254,27 +270,27 @@ impl Tree {
     pub fn window(&self, id: NodeId) -> Option<&Window> {
         match &self.get(id)?.kind {
             Kind::Leaf(window) => Some(window),
-            Kind::Split { .. } => None,
+            Kind::Split { .. } | Kind::Receptacle => None,
         }
     }
 
     pub fn window_mut(&mut self, id: NodeId) -> Option<&mut Window> {
         match &mut self.nodes.get_mut(&id)?.kind {
             Kind::Leaf(window) => Some(window),
-            Kind::Split { .. } => None,
+            Kind::Split { .. } | Kind::Receptacle => None,
         }
     }
 
     pub fn axis(&self, id: NodeId) -> Option<Axis> {
         match self.get(id)?.kind {
-            Kind::Leaf(_) => None,
+            Kind::Leaf(_) | Kind::Receptacle => None,
             Kind::Split { axis, .. } => Some(axis),
         }
     }
 
     pub fn children(&self, id: NodeId) -> Option<(NodeId, NodeId)> {
         match self.get(id)?.kind {
-            Kind::Leaf(_) => None,
+            Kind::Leaf(_) | Kind::Receptacle => None,
             Kind::Split { first, second, .. } => Some((first, second)),
         }
     }
@@ -327,12 +343,15 @@ impl Tree {
     }
 
     /// Makes tabs of the windows below a split, or ends that. Returns false if it
-    /// is not a split, or already among tabs.
+    /// is not a split, already among tabs, or has a receptacle.
     pub(crate) fn set_tabbed(&mut self, id: NodeId, value: bool) -> bool {
         let Some((first, second)) = self.children(id).filter(|_| self.group_of(id).is_none())
         else {
             return false;
         };
+        if self.has_receptacle(id) {
+            return false;
+        }
         self.node_mut(id).flags.tabbed = value;
         self.settle(first);
         self.settle(second);
@@ -430,12 +449,39 @@ impl Tree {
         ids
     }
 
-    /// Whether everything from `top` down leaves its room in the layout to others.
+    /// Like `leaves_below`, with receptacles.
+    pub(crate) fn ends_below(&self, top: NodeId) -> Vec<NodeId> {
+        let mut ids = self.below(top);
+        ids.retain(|&id| self.children(id).is_none());
+        ids
+    }
+
+    /// Like `leaves`, with receptacles.
+    pub(crate) fn ends(&self, desktop: DesktopId) -> Vec<NodeId> {
+        let root = self.root(desktop);
+        root.map_or_else(Vec::new, |root| self.ends_below(root))
+    }
+
+    pub(crate) fn is_receptacle(&self, id: NodeId) -> bool {
+        self.get(id)
+            .is_some_and(|node| matches!(node.kind, Kind::Receptacle))
+    }
+
+    pub(crate) fn has_receptacle(&self, top: NodeId) -> bool {
+        self.below(top).into_iter().any(|id| self.is_receptacle(id))
+    }
+
+    /// Whether a window or receptacle leaves its room in the layout to others.
+    fn is_vacant_end(&self, id: NodeId) -> bool {
+        let node = self.node(id);
+        let has_room = node.shape.is_tiled() && !node.flags.hidden;
+        !has_room && !self.is_receptacle(id)
+    }
+
+    /// The same for everything from `top` down.
     pub fn is_vacant(&self, top: NodeId) -> bool {
-        let leaves = self.leaves_below(top).into_iter();
-        leaves
-            .map(|id| self.node(id))
-            .all(|node| node.flags.hidden || !node.shape.is_tiled())
+        let mut ends = self.ends_below(top).into_iter();
+        ends.all(|id| self.is_vacant_end(id))
     }
 
     /// Whether nothing from `top` down is on screen, and so nothing can be focused.
@@ -447,7 +493,8 @@ impl Tree {
     /// Whether a node has a flag. That a split is hidden depends on its windows.
     pub(crate) fn has_flag(&self, id: NodeId, flag: Flag) -> bool {
         match flag {
-            Flag::Hidden => self.is_hidden(id),
+            // A receptacle has nothing on screen, but does have its place.
+            Flag::Hidden => self.is_hidden(id) && self.is_vacant(id),
             flag => self.get(id).is_some_and(|node| node.flags.has(flag)),
         }
     }
@@ -468,10 +515,7 @@ impl Tree {
         for id in self.below(top).into_iter().rev() {
             let is_vacant = match self.children(id) {
                 Some((first, second)) => vacant.contains(&first) && vacant.contains(&second),
-                None => {
-                    let node = self.node(id);
-                    node.flags.hidden || !node.shape.is_tiled()
-                }
+                None => self.is_vacant_end(id),
             };
             if is_vacant {
                 vacant.insert(id);
@@ -486,8 +530,10 @@ impl Tree {
         root.map_or_else(Vec::new, |root| self.leaves_below(root))
     }
 
+    /// Whether there is no room for another window or receptacle.
     pub(crate) fn is_full(&self) -> bool {
-        self.windows().count() >= MAX_WINDOWS
+        let is_split = |node: &&Node| matches!(node.kind, Kind::Split { .. });
+        self.nodes.len() - self.nodes.values().filter(is_split).count() >= MAX_WINDOWS
     }
 
     /// The windows of all desktops, in no useful order.
@@ -495,7 +541,7 @@ impl Tree {
         let nodes = self.nodes.iter();
         nodes.filter_map(|(&id, node)| match &node.kind {
             Kind::Leaf(window) => Some((id, window)),
-            Kind::Split { .. } => None,
+            Kind::Split { .. } | Kind::Receptacle => None,
         })
     }
 
@@ -515,8 +561,11 @@ impl Tree {
             let presel_is_valid = node.presel.is_none_or(|p| p.ratio > 0.0 && p.ratio < 1.0);
             let floating_is_valid = node.shape.floating.is_none_or(Rect::is_valid_window)
                 && node.shape.border.is_none_or(is_border);
-            let is_leaf = matches!(node.kind, Kind::Leaf(_));
-            if (is_leaf || is_tab) && node.flags.tabbed || is_tab && node.presel.is_some() {
+            let is_split = matches!(node.kind, Kind::Split { .. });
+            let is_receptacle = matches!(node.kind, Kind::Receptacle);
+            if (!is_split || is_tab) && node.flags.tabbed
+                || is_tab && (node.presel.is_some() || is_receptacle)
+            {
                 return false;
             }
             if !seen.insert(id)
@@ -587,6 +636,22 @@ impl Tree {
         self.add(None, Kind::Leaf(window))
     }
 
+    /// Adds a receptacle that is not linked to the tree yet.
+    pub(crate) fn add_receptacle(&mut self) -> NodeId {
+        self.add(None, Kind::Receptacle)
+    }
+
+    /// Puts `new`, which is not in a tree, in the place of a receptacle. Returns false if
+    /// that is something else, or has a preselection.
+    pub(crate) fn fill(&mut self, receptacle: NodeId, new: NodeId) -> bool {
+        if !self.is_receptacle(receptacle) || self.node(receptacle).presel.is_some() {
+            return false;
+        }
+        self.relink(self.node(receptacle).parent, receptacle, new);
+        self.nodes.remove(&receptacle);
+        true
+    }
+
     /// Links `new`, which is not in a tree, next to `at`, or to the root of the
     /// desktop without one. Follows the preselection of `at`, or else the scheme.
     pub(crate) fn attach(
@@ -608,13 +673,9 @@ impl Tree {
         } = *self.node(at);
         let (axis, ratio, new_first) = match presel {
             None => {
-                let is_tiled = |id: &NodeId| {
-                    let node = self.node(*id);
-                    let is_tiled = node.shape.is_tiled() && !node.flags.hidden;
-                    is_tiled && self.children(*id).is_none()
-                };
-                let is_leaf = self.children(at).is_none();
-                let mut tiled = self.on_desktop(desktop).into_iter().filter(is_tiled);
+                let is_leaf = self.window(at).is_some();
+                let ends = self.ends(desktop).into_iter();
+                let mut tiled = ends.filter(|&id| !self.is_vacant_end(id));
                 let is_only = tiled.next().is_some() && tiled.next().is_none();
                 let is_only = is_leaf && self.node(at).shape.is_tiled() && is_only;
                 match (how.scheme, parent) {
@@ -730,7 +791,7 @@ impl Tree {
         }
         // The other tabs stay together, and the place keeps its preselection.
         if old.flags.tabbed {
-            let is_split = self.window(brother).is_none();
+            let is_split = self.children(brother).is_some();
             let brother = self.node_mut(brother);
             brother.flags.tabbed = is_split;
             brother.presel = old.presel;
@@ -827,7 +888,7 @@ impl Tree {
 
     pub fn ratio(&self, id: NodeId) -> Option<f64> {
         match self.get(id)?.kind {
-            Kind::Leaf(_) => None,
+            Kind::Leaf(_) | Kind::Receptacle => None,
             Kind::Split { ratio, .. } => Some(ratio),
         }
     }
@@ -922,7 +983,7 @@ impl Tree {
         // Children come after their parents, so go backwards.
         for id in self.below(root).into_iter().rev() {
             let size = match self.node(id).kind {
-                Kind::Leaf(_) => (MIN_CELL, MIN_CELL),
+                Kind::Leaf(_) | Kind::Receptacle => (MIN_CELL, MIN_CELL),
                 Kind::Split { .. } if self.is_tabbed(id) => (MIN_CELL, MIN_CELL + strip),
                 Kind::Split {
                     axis,

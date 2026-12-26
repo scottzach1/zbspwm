@@ -95,6 +95,8 @@ const NODES: &[&str] = &[
     "@brother.leaf",
     "next.same_tabs",
     "any.tabbed",
+    "any.leaf.!window",
+    "any.above",
 ];
 const ACTIONS: &[&str] = &[
     "-f",
@@ -146,10 +148,21 @@ const ACTIONS: &[&str] = &[
     "--emphasis 3",
     "--emphasis 0.5",
     "-g tabbed",
+    "-l above",
+    "-l below",
+    "-l normal",
+    "-a",
+    "-a NODE",
+    "-i",
 ];
 const OTHERS: &[&str] = &[
     "node NODE -c",
     "node NODE -k",
+    "node any.leaf.!window -k",
+    "desktop -a DESKTOP",
+    "desktop DESKTOP -a",
+    "rule -a a -o layer=above border=off",
+    "rule -a a -o layer=below state=fullscreen",
     "scratchpad a",
     "scratchpad b",
     "desktop -f DESKTOP",

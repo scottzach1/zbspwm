@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::os::fd::AsFd;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use wayland_client::protocol::wl_buffer::WlBuffer;
@@ -18,8 +18,8 @@ use wayland_protocols::wp::single_pixel_buffer::v1::client::wp_single_pixel_buff
 use wayland_protocols::wp::viewporter::client::wp_viewport::WpViewport;
 use wayland_protocols::wp::viewporter::client::wp_viewporter::WpViewporter;
 use zbspwm_core::{
-    Color, Command, Drag, Effect, Event, Mode, NodeId, Placement, PointerAction, Rect, RuleAction,
-    Screen, State, Window, Wishes,
+    Color, Command, Drag, Effect, Event, Layer, Mode, NodeId, Placement, PointerAction, Rect,
+    RuleAction, Screen, State, Window, Wishes,
 };
 use zbspwm_hotkeys::{Hotkeys, Key};
 
@@ -40,6 +40,7 @@ use crate::protocol::window_management::river_window_v1::{
 use crate::protocol::xkb_bindings::river_xkb_binding_v1::{self, RiverXkbBindingV1};
 use crate::protocol::xkb_bindings::river_xkb_bindings_seat_v1::{self, RiverXkbBindingsSeatV1};
 use crate::protocol::xkb_bindings::river_xkb_bindings_v1::RiverXkbBindingsV1;
+use crate::saved;
 use crate::socket::Answer;
 use crate::spawn;
 
@@ -258,6 +259,8 @@ pub struct River {
     stacked: Vec<Option<NodeId>>,
     /// The state may have changed since `take_unsaved`.
     unsaved: bool,
+    /// A state that the next zbspwm should start with, instead of this one.
+    loaded: Option<String>,
     /// The state is from an earlier zbspwm, whose windows are not matched yet.
     restored: bool,
     /// Windows to close in the next manage sequence.
@@ -289,6 +292,7 @@ impl River {
             restored: saved.is_some(),
             state: saved.unwrap_or_default(),
             unsaved: false,
+            loaded: None,
             windows: Vec::new(),
             outputs: Vec::new(),
             globals: BTreeMap::new(),
@@ -321,6 +325,10 @@ impl River {
 
     /// The state as JSON, if it may have changed since the last call.
     pub fn take_unsaved(&mut self) -> Option<Result<String, String>> {
+        // It may be asked again before river lets go, and must not save the old one then.
+        if let Some(loaded) = &self.loaded {
+            return Some(Ok(loaded.clone()));
+        }
         std::mem::take(&mut self.unsaved).then(|| self.state.to_json())
     }
 
@@ -384,6 +392,13 @@ impl River {
                 self.quitting = true;
                 self.status = Status::Stopping;
                 manager.exit_session();
+            }
+            // The next zbspwm finds it as if it was saved.
+            Some(Effect::Load(file)) => {
+                let error = |error| format!("wm -l: Cannot load '{file}': {error}.\n");
+                self.loaded = Some(saved::read(Path::new(&file)).map_err(error)?);
+                manager.stop();
+                self.status = Status::Stopping;
             }
             // River only accepts the next zbspwm once it has let go of this one.
             Some(Effect::Restart) => {
@@ -882,7 +897,9 @@ impl River {
         self.painter.paint(&self.colored, manager, &self.queue);
         let nodes = |shown: &[Placement]| shown.iter().map(|p| Some(p.node)).collect();
         let is_tiled = |p: &Placement| matches!(p.mode, Mode::Tiled | Mode::PseudoTiled);
-        let tiled = self.shown.partition_point(is_tiled);
+        // Those in the highest layer are above everything else.
+        let is_low = |p: &Placement| is_tiled(p) && p.layer != Layer::Above;
+        let tiled = self.shown.iter().rposition(is_low).map_or(0, |at| at + 1);
         let mut stacked: Vec<_> = nodes(&self.shown[..tiled]);
         // One for each, so that a new one counts as a change.
         stacked.extend(self.colored.iter().map(|_| None));

@@ -1,7 +1,7 @@
 //! Cases that cannot be recorded from bspwm.
 
 use zbspwm_core::{
-    Color, Command, Direction, Drag, Effect, Event, MAX_SAVED, MAX_WINDOWS, Mode, NodeId,
+    Color, Command, Direction, Drag, Effect, Event, Layer, MAX_SAVED, MAX_WINDOWS, Mode, NodeId,
     PointerAction, Rect, Screen, State, Topics, Window, Wishes,
 };
 
@@ -2390,4 +2390,139 @@ fn one_window_can_mean_monocle() {
     assert!(!layout(&mut state));
     run(&mut state, "desktop -l monocle").unwrap();
     assert!(layout(&mut state));
+}
+
+#[test]
+fn layers_are_above_each_other() {
+    let (mut state, ids) = state(3);
+    let order = |state: &State| {
+        let at = |id: &NodeId| ids.iter().position(|other| other == id).unwrap();
+        state
+            .placements()
+            .iter()
+            .map(|p| at(&p.node))
+            .collect::<Vec<_>>()
+    };
+    run(&mut state, "node -t floating").unwrap();
+    assert_eq!(order(&state), [0, 1, 2]);
+    let first = format!("node 0x{:X}", ids[0].0);
+    run(&mut state, &format!("{first} -l above")).unwrap();
+    assert_eq!(order(&state), [1, 2, 0]);
+    assert!(run(&mut state, &format!("{first} -l above")).is_err());
+    assert!(
+        run(&mut state, "node @/ -l below").is_err(),
+        "a split has none"
+    );
+    // A fullscreen window does not have to end for one that is above it anyway.
+    run(&mut state, "node -t fullscreen").unwrap();
+    run(&mut state, &format!("{first} -f")).unwrap();
+    assert_eq!(state.placement(ids[2]).mode, Mode::Fullscreen);
+    run(&mut state, &format!("{first} -l normal")).unwrap();
+    assert_eq!(state.placement(ids[2]).mode, Mode::Floating);
+    let tree = run(&mut state, "query -T -n").unwrap();
+    for part in ["\"layer\":\"normal\"", "\"lastLayer\":\"above\""] {
+        assert!(tree.contains(part), "{tree}");
+    }
+}
+
+#[test]
+fn tabs_are_in_one_layer() {
+    let (mut state, ids) = state(2);
+    run(&mut state, "node west -l above").unwrap();
+    run(&mut state, "node --tab west").unwrap();
+    // Otherwise the first would always be the one on screen.
+    let shown = |state: &State| {
+        state
+            .placements()
+            .iter()
+            .map(|p| p.node)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(shown(&state), [ids[1]]);
+    run(&mut state, "node -f next.same_tabs.window").unwrap();
+    assert_eq!(shown(&state), [ids[0]]);
+    run(&mut state, "node @parent -g tabbed=off").unwrap();
+    assert_eq!(shown(&state), [ids[1], ids[0]]);
+}
+
+#[test]
+fn rules_choose_a_layer_and_no_border() {
+    let (mut state, ids) = state(1);
+    run(&mut state, "node -l above").unwrap();
+    run(&mut state, "rule -a a layer=below border=off").unwrap();
+    let mut open = |app_id: &str, floating| {
+        let window = Window {
+            app_id: app_id.into(),
+            ..Window::default()
+        };
+        let wishes = Wishes {
+            floating,
+            ..Wishes::default()
+        };
+        let id = state.open_window(window, wishes);
+        let shape = state.tree().get(id).unwrap().shape;
+        state.focus(ids[0]);
+        (shape.layer, state.placement(id).border)
+    };
+    assert_eq!(open("a", true), (Layer::Below, 0));
+    // A dialog is not below the window that it belongs to.
+    assert_eq!(open("b", true), (Layer::Above, 1));
+    assert_eq!(open("b", false), (Layer::Normal, 1));
+}
+
+#[test]
+fn receptacles_keep_a_place() {
+    let (mut state, ids) = state(1);
+    let wide = state.placement(ids[0]).content.width;
+    run(&mut state, "node -i").unwrap();
+    assert!(state.placement(ids[0]).content.width < wide / 2);
+    assert_eq!(state.focused(), Some(ids[0]));
+    let empty = "any.leaf.!window";
+    assert!(run(&mut state, &format!("node {empty} -f")).is_err());
+    assert!(run(&mut state, "node @/ -g tabbed").is_err());
+    let place = |state: &mut State| {
+        let tree = run(state, &format!("query -T -n {empty}")).unwrap();
+        let tree: serde_json::Value = serde_json::from_str(&tree).unwrap();
+        tree["rectangle"]["x"].as_i64().unwrap()
+    };
+    let x = place(&mut state);
+    let loaded = State::from_json(&state.to_json().unwrap()).unwrap();
+    assert_eq!(loaded.to_json().unwrap(), state.to_json().unwrap());
+    // A window takes it, and not half of it.
+    run(&mut state, &format!("rule -a a node={empty}")).unwrap();
+    let new = state.add_window(Window {
+        app_id: "a".into(),
+        ..Window::default()
+    });
+    assert_eq!(i64::from(state.tree().get(new).unwrap().rect.x), x);
+    assert!(run(&mut state, &format!("query -N -n {empty}")).is_err());
+    // One on an empty desktop is as good.
+    run(&mut state, "monitor -a II").unwrap();
+    run(&mut state, "desktop -f II").unwrap();
+    run(&mut state, "node -i").unwrap();
+    run(&mut state, &format!("node {empty} -k")).unwrap();
+    assert!(run(&mut state, "query -N -d").is_err());
+    // They count towards the limit, which protects the stack.
+    state.add_window(Window::default());
+    let left = MAX_WINDOWS - 3;
+    (0..left).for_each(|_| assert!(run(&mut state, "node -i").is_ok()));
+    assert!(state.is_full());
+    assert!(run(&mut state, "node -i").is_err());
+}
+
+#[test]
+fn others_can_be_activated() {
+    let mut state = State::default();
+    state.set_screens(&[screen("left", 0), screen("right", 1000)]);
+    run(&mut state, "monitor right -d a b").unwrap();
+    run(&mut state, "monitor left -d c d").unwrap();
+    run(&mut state, "monitor -f left").unwrap();
+    let shown = |state: &mut State| run(state, "query -D -d .active --names").unwrap();
+    assert_eq!(shown(&mut state), "c\na\n");
+    run(&mut state, "desktop -a b").unwrap();
+    assert_eq!(shown(&mut state), "c\nb\n");
+    assert_eq!(state.report().split(':').next(), Some("WMleft"));
+    for command in ["desktop -a b", "desktop -a d", "node -a"] {
+        assert_eq!(run(&mut state, command), Err(String::new()), "{command}");
+    }
 }

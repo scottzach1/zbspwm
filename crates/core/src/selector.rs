@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::command::{direction, flag};
 use crate::desktop::parse_id;
 use crate::history::Place;
-use crate::{Axis, DesktopSelector, Direction, Mode, NodeId, State};
+use crate::{Axis, DesktopSelector, Direction, Layer, Mode, NodeId, State};
 
 /// Picks a node, seen from a reference, which is the focused node by default.
 #[derive(Clone, Debug, PartialEq)]
@@ -62,10 +62,9 @@ enum Property {
     /// On the same desktop as the reference.
     Local,
     Mode(Mode),
-    /// Holds for every window until there are other layers.
-    Normal,
-    /// Holds for no window until there are other layers and urgent ones.
-    Special,
+    Layer(Layer),
+    /// Never holds, as river does not tell.
+    Urgent,
     Flag(crate::Flag),
     SameClass,
     /// Tabs of the same split, which can be the reference too. A window that is hidden
@@ -107,8 +106,10 @@ impl Filter {
                 "pseudo_tiled" => Property::Mode(Mode::PseudoTiled),
                 "floating" => Property::Mode(Mode::Floating),
                 "fullscreen" => Property::Mode(Mode::Fullscreen),
-                "normal" => Property::Normal,
-                "below" | "above" | "urgent" => Property::Special,
+                "below" => Property::Layer(Layer::Below),
+                "normal" => Property::Layer(Layer::Normal),
+                "above" => Property::Layer(Layer::Above),
+                "urgent" => Property::Urgent,
                 "same_class" => Property::SameClass,
                 "same_tabs" => Property::SameTabs,
                 "descendant_of" => Property::DescendantOf,
@@ -237,7 +238,8 @@ impl State {
                 Property::Focused => has_focus && is_shown,
                 Property::Active if wanted => has_focus && is_active,
                 Property::Active => has_focus || is_active,
-                Property::Leaf | Property::Window => window.is_some(),
+                Property::Leaf => tree.children(id).is_none(),
+                Property::Window => window.is_some(),
                 Property::Local => place.desktop == from.desktop,
                 Property::Flag(flag) => tree.has_flag(id, flag),
                 Property::DescendantOf => from.node.is_some_and(|from| tree.contains(from, id)),
@@ -246,8 +248,8 @@ impl State {
                 // For splits, bspwm accepts these when negated and refuses them
                 // otherwise.
                 Property::Mode(mode) => window.is_some() && node.shape.mode == mode,
-                Property::Normal => window.is_some(),
-                Property::Special => false,
+                Property::Layer(layer) => window.is_some() && node.shape.layer == layer,
+                Property::Urgent => false,
                 Property::SameTabs => {
                     let other = from.node.and_then(|from| {
                         let is_group = tree.has_flag(from, crate::Flag::Tabbed);
@@ -331,7 +333,7 @@ impl State {
             let fits = |place: &Place| place.node != from.node && is_visible(place) && fits(place);
             self.history.recall(older, fits)
         };
-        let leaves = || self.everywhere(|state, desktop| state.tree().leaves(desktop));
+        let leaves = || self.everywhere(|state, desktop| state.tree().ends(desktop));
         let covered = match base {
             Base::Biggest | Base::Smallest => self.covered(),
             _ => BTreeSet::new(),

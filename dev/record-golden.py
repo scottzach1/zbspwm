@@ -91,8 +91,16 @@ def selector(rng):
         text += "." + rng.choice(["", "", "!"]) + rng.choice([
             "window", "leaf", "marked", "private", "locked", "automatic", "local", "tiled",
             "focused", "active", "descendant_of", "ancestor_of", "same_class", "floating", "normal",
-            "pseudo_tiled", "fullscreen", "hidden", "sticky"])
+            "pseudo_tiled", "fullscreen", "hidden", "sticky", "above", "below"])
     return f"{selector(rng)}#{text}" if rng.random() < 0.1 else text
+
+
+def receptacles(n):
+    """Whether there is one from a node down."""
+    if n is None:
+        return False
+    is_one = n["client"] is None and n["firstChild"] is None
+    return is_one or receptacles(n["firstChild"]) or receptacles(n["secondChild"])
 
 
 def follow(rng):
@@ -110,6 +118,8 @@ def desktop_action(rng):
         ["desktop", *target, "-m", monitor_selector(rng), *follow(rng)],
         ["desktop", "-f", desktop_selector(rng)],
         ["desktop", *target, "-f"],
+        ["desktop", *target, "-a"],
+        ["desktop", "-a", desktop_selector(rng)],
         ["desktop", *target, "-s", desktop_selector(rng), *follow(rng)],
         ["desktop", *target, "-b", rng.choice(["next", "prev"])],
         ["desktop", *target, "-n", rng.choice(NAMES)],
@@ -118,7 +128,7 @@ def desktop_action(rng):
         ["monitor", *monitor, "-d", *names],
         ["monitor", *monitor, "-a", *names[:2]],
         ["monitor", *monitor, "-o", *names],
-    ], [12, 3, 12, 40, 5, 5, 5, 3, 12, 4, 4, 6, 4])[0]
+    ], [12, 3, 12, 40, 5, 4, 8, 5, 5, 3, 12, 4, 4, 6, 4])[0]
 
 
 def action(rng):
@@ -148,6 +158,10 @@ def action(rng):
         lambda: ["-B"],
         lambda: ["-C", pick(["forward", "backward"])],
         lambda: ["-g", pick(["hidden", "hidden", "sticky"]) + pick(["", "", "=on", "=off"])],
+        lambda: ["-l", pick(["below", "normal", "above", "above"])],
+        lambda: ["-a"],
+        lambda: ["-a", selector(rng)],
+        lambda: ["-i"],
         lambda: ["-g", pick(["marked", "locked", "private"]) + pick(["", "", "=on", "=off"])],
     ])()
 
@@ -164,6 +178,7 @@ def rule(rng):
         "state=" + pick(MODES), "state=" + pick(MODES), "state=wrong",
         "hidden=on", "sticky=on", "follow=on", "focus=off",
         "private=on", "locked=on", "marked=on",
+        "border=off", "layer=" + pick(["below", "normal", "above"]),
         "split_dir=" + pick(DIRECTIONS), "split_ratio=" + pick(["0.2", "0.7", "2"]),
     ], pick([1, 1, 2, 3]))
     names = pick(["first", "second", "*"]), pick(["", "", "*", "first"]), pick(["", "", "*", "title"])
@@ -311,9 +326,10 @@ class Session:
             node["window"] = self.windows[n["id"]][0]
             client = n["client"]
             node["mode"], node["last"] = client["state"], client["lastState"]
+            node["layers"] = [client["layer"], client["lastLayer"]]
             is_floating = client["state"] == "floating"
             node["frame"] = rect(client["floatingRectangle" if is_floating else "tiledRectangle"])
-        else:
+        elif n["firstChild"]:
             node["axis"], node["ratio"] = n["splitType"], n["splitRatio"]
             node["first"], node["second"] = self.tidy(n["firstChild"]), self.tidy(n["secondChild"])
         return node
@@ -389,6 +405,9 @@ class Session:
                 if "-t" in args and re.search("-z|west|east|north|south", " ".join(args[args.index("-t"):])):
                     # bspwm still measures with the old size of the window.
                     args = args[:args.index("-t") + 2]
+                if "hidden" in " ".join(args) and any(receptacles(d["root"]) for d in before):
+                    # bspwm can hide a receptacle, which then keeps no place.
+                    args = ["node", "-E"]
                 flag = next((i for i, arg in enumerate(args) if arg.startswith("sticky")), None)
                 if flag:
                     # A window that was elsewhere comes to the desktop on screen,

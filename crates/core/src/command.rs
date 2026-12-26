@@ -10,7 +10,7 @@ use crate::event::Topics;
 use crate::monitor::{MonitorFilter, MonitorSelector};
 use crate::rule::{self, Pattern, RuleAction};
 use crate::selector::{Filter, Selector};
-use crate::{Axis, Color, Direction, Mode, Modifier, NodeId, PointerAction, Scheme, Side};
+use crate::{Axis, Color, Direction, Layer, Mode, Modifier, NodeId, PointerAction, Scheme, Side};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
@@ -51,6 +51,11 @@ pub enum Command {
         count: Option<u32>,
     },
     Restart,
+    /// The report for bars, once.
+    GetReport,
+    /// The whole state, for `Load`.
+    Dump,
+    Load(String),
     Quit,
 }
 
@@ -100,6 +105,11 @@ pub enum Target {
 pub enum NodeAction {
     /// The target itself, if there is no selector.
     Focus(Option<Selector>),
+    /// The same on a desktop without the keyboard, which stays where it is.
+    Activate(Option<Selector>),
+    SetLayer(Layer),
+    /// Keeps a place for the next window that opens next to the target.
+    InsertReceptacle,
     Swap {
         with: Selector,
         follow: bool,
@@ -296,6 +306,8 @@ pub enum Effect {
         count: Option<u32>,
     },
     Restart,
+    /// The same, with the state in a file.
+    Load(String),
     Quit,
 }
 
@@ -381,6 +393,15 @@ fn handle(word: &str) -> Option<(Option<Direction>, Option<Direction>)> {
         "top_right" => (Some(East), Some(North)),
         "bottom_right" => (Some(East), Some(South)),
         "bottom_left" => (Some(West), Some(South)),
+        _ => return None,
+    })
+}
+
+pub(crate) fn layer(word: &str) -> Option<Layer> {
+    Some(match word {
+        "below" => Layer::Below,
+        "normal" => Layer::Normal,
+        "above" => Layer::Above,
         _ => return None,
     })
 }
@@ -505,6 +526,13 @@ fn node(rest: &[&str]) -> Result<Command, String> {
                 let selector = selector.map(|word| Selector::parse(&words.context(), word));
                 NodeAction::Focus(selector.transpose()?)
             }
+            "-a" | "--activate" => {
+                let selector = words.next_value();
+                let selector = selector.map(|word| Selector::parse(&words.context(), word));
+                NodeAction::Activate(selector.transpose()?)
+            }
+            "-l" | "--layer" => NodeAction::SetLayer(words.value(layer)?),
+            "-i" | "--insert-receptacle" => NodeAction::InsertReceptacle,
             "-s" | "--swap" | "-n" | "--to-node" => {
                 let selector = words.selector()?;
                 let follow = words.follow();
@@ -626,6 +654,11 @@ fn desktop(rest: &[&str]) -> Result<Command, String> {
                 let selector = words.next_value();
                 let selector = selector.map(|word| DesktopSelector::parse(&words.context(), word));
                 DesktopAction::Focus(selector.transpose()?)
+            }
+            "-a" | "--activate" => {
+                let selector = words.next_value();
+                let selector = selector.map(|word| DesktopSelector::parse(&words.context(), word));
+                DesktopAction::Activate(selector.transpose()?)
             }
             "-s" | "--swap" => DesktopAction::Swap {
                 with: words.desktop()?,
@@ -963,6 +996,9 @@ impl Command {
                 let error = || format!("wm -h: Invalid argument: '{value}'.\n");
                 boolean(value).map(Self::RecordHistory).ok_or_else(error)
             }
+            ["wm", "-g" | "--get-status"] => Ok(Self::GetReport),
+            ["wm", "-d" | "--dump-state"] => Ok(Self::Dump),
+            ["wm", "-l" | "--load-state", file] => Ok(Self::Load((*file).into())),
             ["wm", "-r" | "--restart"] => Ok(Self::Restart),
             ["quit"] => Ok(Self::Quit),
             [] => Err("No arguments given.\n".into()),

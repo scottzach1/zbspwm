@@ -78,6 +78,22 @@ impl Saved {
     }
 }
 
+/// Reads a file from `bspc wm -d`, and refuses one that the next zbspwm would not load.
+pub fn read(path: &Path) -> Result<String, String> {
+    // Nobody knows where zbspwm was started, and bspc does not tell where it is.
+    if !path.is_absolute() {
+        return Err("the path has to be absolute".into());
+    }
+    // Before opening it, as a pipe would wait for a writer.
+    let file = fs::metadata(path).map_err(|error| error.to_string())?;
+    if !file.is_file() || file.len() > MAX_SIZE {
+        return Err("not a file, or too long".into());
+    }
+    let text = fs::read_to_string(path).map_err(|error| error.to_string())?;
+    let state = State::from_json(&text).ok_or("this is not from 'wm -d', or damaged")?;
+    state.to_json()
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, reason = "a test may panic")]
 mod tests {

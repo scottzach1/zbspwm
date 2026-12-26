@@ -10,7 +10,7 @@ use std::fmt::{self, Display, Formatter};
 use crate::command::Flag;
 use crate::tree::Kind;
 use crate::{
-    Desktop, DesktopId, Direction, Flags, Layout, Mode, Monitor, MonitorId, NodeId, Place,
+    Desktop, DesktopId, Direction, Flags, Layer, Layout, Mode, Monitor, MonitorId, NodeId, Place,
     PointerAction, Presel, Rect, State,
 };
 
@@ -145,6 +145,7 @@ struct Seen {
     desktop: DesktopId,
     is_window: bool,
     mode: Mode,
+    layer: Layer,
     flags: Flags,
     presel: Option<Presel>,
     /// The size without borders, and where they start. Only of windows.
@@ -213,9 +214,9 @@ impl State {
         }
     }
 
-    /// The window is new, next to its brother.
-    pub(crate) fn note_added(&mut self, id: NodeId, on: DesktopId) {
-        let at = Id(self.tree.brother(id).map_or(0, |at| at.0));
+    /// The node is new, next to another one.
+    pub(crate) fn note_added(&mut self, id: NodeId, on: DesktopId, beside: Option<NodeId>) {
+        let at = Id(beside.map_or(0, |at| at.0));
         let monitor = Id(self.desktop(on).monitor.0);
         self.note("node_add", &[&monitor, &Id(on.0), &at, &Id(id.0)]);
     }
@@ -260,6 +261,7 @@ impl State {
                 desktop,
                 is_window,
                 mode: node.shape.mode,
+                layer: node.shape.layer,
                 flags: node.flags,
                 presel: node.presel,
                 geometry: geometry.unwrap_or_default(),
@@ -363,6 +365,7 @@ impl State {
             let before = old.nodes.get(&id).copied();
             let was = before.unwrap_or(Seen {
                 mode: Mode::default(),
+                layer: Layer::default(),
                 flags: Flags::default(),
                 presel: None,
                 geometry: Rect::default(),
@@ -371,6 +374,14 @@ impl State {
             if seen.mode != was.mode {
                 tell(format!("node_state {path} {} off", state_name(was.mode)));
                 tell(format!("node_state {path} {} on", state_name(seen.mode)));
+            }
+            if seen.layer != was.layer {
+                let layer = match seen.layer {
+                    Layer::Below => "below",
+                    Layer::Normal => "normal",
+                    Layer::Above => "above",
+                };
+                tell(format!("node_layer {path} {layer}"));
             }
             for (flag, name) in [
                 (Flag::Hidden, "hidden"),

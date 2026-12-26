@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use zbspwm_core::{Flag, Mode, NodeId, State};
+use zbspwm_core::{Flag, Kind, Layer, Mode, NodeId, State};
 
 pub fn check(state: &State, windows: usize, at: &str) {
     let tree = state.tree();
@@ -68,6 +68,19 @@ pub fn check(state: &State, windows: usize, at: &str) {
         .collect();
     let is_small = |place: &zbspwm_core::Rect| place.width < 1 || place.height < 1;
     assert!(!places.iter().any(is_small), "{at}: place without a size");
+    // From the bottom to the top, by layer and then by state.
+    let level = |placement: &zbspwm_core::Placement| {
+        let state = match placement.mode {
+            Mode::Tiled | Mode::PseudoTiled => 0,
+            Mode::Floating => 1,
+            Mode::Fullscreen => 2,
+        };
+        (placement.layer, state)
+    };
+    assert!(
+        state.placements().iter().is_sorted_by_key(level),
+        "{at}: order"
+    );
     let stack: BTreeSet<_> = state.stack().iter().copied().collect();
     assert_eq!(stack, seen, "{at}: windows in the stack");
     assert_eq!(state.stack().len(), windows, "{at}: size of the stack");
@@ -86,7 +99,10 @@ pub struct Listener {
     monitors: BTreeMap<String, String>,
     /// With their monitor and name.
     desktops: BTreeMap<String, (String, String)>,
+    /// Receptacles count as tiled windows.
     windows: BTreeMap<String, String>,
+    /// Only of those that are not in the normal one.
+    layers: BTreeMap<String, String>,
     flags: BTreeSet<(String, String)>,
     /// The monitor, the desktop and the node, if there is one.
     focus: [String; 3],
@@ -111,9 +127,18 @@ impl Listener {
             ],
             ..Self::default()
         };
-        for (node, _) in state.tree().windows() {
+        let desktops = state.desktops().iter();
+        for node in desktops.flat_map(|desktop| state.tree().on_desktop(desktop.id)) {
             let Some(found) = state.tree().get(node) else {
                 continue;
+            };
+            if matches!(found.kind, Kind::Split { .. }) {
+                continue;
+            }
+            match found.shape.layer {
+                Layer::Normal => None,
+                Layer::Below => listener.layers.insert(id(node.0), "below".into()),
+                Layer::Above => listener.layers.insert(id(node.0), "above".into()),
             };
             let mode = match found.shape.mode {
                 Mode::Tiled => "tiled",
@@ -219,11 +244,16 @@ impl Listener {
             }
             ["node_remove", _, _, id] => {
                 assert!(self.windows.remove(id).is_some(), "{at}: {words:?}");
+                self.layers.remove(id);
                 self.flags.retain(|(other, _)| other != id);
             }
             ["node_state", _, _, id, old, "off"] => assert_eq!(self.windows[id], old, "{at}"),
             ["node_state", _, _, id, new, "on"] => {
                 self.windows.insert(id.into(), new.into());
+            }
+            ["node_layer", _, _, id, "normal"] => _ = self.layers.remove(id).expect(at),
+            ["node_layer", _, _, id, layer] => {
+                self.layers.insert(id.into(), layer.into());
             }
             // Splits have flags too.
             ["node_flag", _, _, id, flag, value] if self.windows.contains_key(id) => {

@@ -13,7 +13,7 @@ use crate::history::{History, Place};
 use crate::rule::{self, Pattern, Rule, Wishes};
 use crate::tree::Insertion;
 use crate::{
-    Axis, Command, ConfigKey, ConfigName, Desktop, DesktopId, Direction, Effect, Flag, Kind,
+    Axis, Command, ConfigKey, ConfigName, Desktop, DesktopId, Direction, Effect, Flag, Kind, Layer,
     Layout, Mode, Modifier, Monitor, MonitorId, NodeAction, NodeId, Outcome, Padding,
     PointerAction, Presel, Query, Rect, Scheme, Scope, Side, Target, Tree, Window,
 };
@@ -165,6 +165,7 @@ pub struct Placement {
     pub content: Rect,
     pub border: i32,
     pub color: Color,
+    pub layer: Layer,
 }
 
 /// The most bytes of JSON to load. More than a state within the other limits needs,
@@ -288,7 +289,7 @@ impl State {
 
     fn sort_stack(&mut self) {
         let mut stack = std::mem::take(&mut self.stack);
-        stack.sort_by_key(|&id| self.layer(id));
+        stack.sort_by_key(|&id| self.level(id));
         self.stack = stack;
     }
 
@@ -413,6 +414,16 @@ impl State {
         }
     }
 
+    /// Gives a node the focus of its desktop, unless that is the one with the keyboard.
+    fn activate_node(&mut self, id: NodeId) -> bool {
+        let desktop = self.tree.desktop_of(id);
+        let desktop = desktop.filter(|&on| on != self.shown() && !self.tree.is_hidden(id));
+        if let Some(desktop) = desktop {
+            self.refocus(desktop, Some(id));
+        }
+        desktop.is_some()
+    }
+
     /// What to focus on a desktop: nothing if all its windows are hidden.
     fn choose(&self, desktop: DesktopId) -> Option<NodeId> {
         let visible = |id: &NodeId| !self.tree.is_hidden(*id);
@@ -440,7 +451,10 @@ impl State {
         let near = self.desktops_on(self.desktop(desktop).monitor);
         self.history
             .record(Place { desktop, node }, is_shown, &near);
-        let stays = |id| self.keeps_order && self.layer(id) == 1;
+        let stays = |id| {
+            let node = self.tree.get(id);
+            self.keeps_order && node.is_some_and(|node| node.shape.mode == Mode::Floating)
+        };
         if let Some(node) = node.filter(|&id| !stays(id)) {
             self.restack(node, true);
         }
@@ -455,27 +469,57 @@ impl State {
     }
 
     /// Fullscreen windows are above floating ones, and those above the rest.
-    fn layer(&self, id: NodeId) -> u8 {
-        match self.tree.get(id).map(|node| node.shape.mode) {
-            Some(Mode::Floating) => 1,
-            Some(Mode::Fullscreen) => 2,
-            _ => 0,
+    /// That is within a layer, except that all tabs are in the normal one, since only
+    /// one of them is on screen.
+    fn level(&self, id: NodeId) -> (Layer, u8) {
+        let shape = self.tree.get(id).map(|node| node.shape).unwrap_or_default();
+        let is_tab = || !self.tree.is_vacant(id) && self.tree.group_of(id).is_some();
+        // Few have another one, and looking for tabs takes longer.
+        let layer = if shape.layer != Layer::Normal && is_tab() {
+            Layer::Normal
+        } else {
+            shape.layer
+        };
+        let above = match shape.mode {
+            Mode::Tiled | Mode::PseudoTiled => 0,
+            Mode::Floating => 1,
+            Mode::Fullscreen => 2,
+        };
+        (layer, above)
+    }
+
+    /// Returns false if it is not a window, or nothing changes.
+    fn set_layer(&mut self, id: NodeId, layer: Layer) -> bool {
+        let desktop = self.tree.window(id).and(self.tree.desktop_of(id));
+        let Some(desktop) = desktop else {
+            return false;
+        };
+        let Some(node) = self.tree.get_mut(id).filter(|n| n.shape.layer != layer) else {
+            return false;
+        };
+        node.shape.last_layer = node.shape.layer;
+        node.shape.layer = layer;
+        let has_focus = self.desktop(desktop).focus == Some(id);
+        if has_focus {
+            self.uncover(desktop, id);
         }
+        self.restack(id, has_focus);
+        true
     }
 
     /// Puts the windows below a node at the top or bottom of their layer.
     pub(crate) fn restack(&mut self, top: NodeId, raise: bool) {
         for id in self.stacking_order(top, raise) {
-            let layer = self.layer(id);
+            let level = self.level(id);
             let old = self.stack.iter().position(|&other| other == id);
             self.stack.retain(|&other| other != id);
-            let mut layers = self.stack.iter().map(|&other| self.layer(other));
+            let mut levels = self.stack.iter().map(|&other| self.level(other));
             let at = if raise {
-                layers.position(|other| other > layer)
+                levels.position(|other| other > level)
             } else {
                 Some(
-                    layers
-                        .rposition(|other| other < layer)
+                    levels
+                        .rposition(|other| other < level)
                         .map_or(0, |at| at + 1),
                 )
             };
@@ -553,10 +597,10 @@ impl State {
         let leaves = self.tree.leaves_below(top);
         let mut changed = false;
         for id in self.tree.leaves(desktop) {
-            let is_covered = |&other: &NodeId| other != id && self.layer(other) < 2;
-            if self.layer(id) == 2 && leaves.iter().any(is_covered) {
-                let last = self.tree.get(id).map(|node| node.shape.last);
-                changed |= self.set_mode(id, last.unwrap_or_default());
+            let shape = self.tree.get(id).map(|node| node.shape).unwrap_or_default();
+            let is_covered = |&other: &NodeId| other != id && self.level(other) < self.level(id);
+            if shape.mode == Mode::Fullscreen && leaves.iter().any(is_covered) {
+                changed |= self.set_mode(id, shape.last);
             }
         }
         if changed {
@@ -722,11 +766,12 @@ impl State {
         self.open_window(window, Wishes::default())
     }
 
+    /// Removes a window, or a receptacle.
     pub fn remove_window(&mut self, id: NodeId) {
         let Some(desktop) = self.tree.desktop_of(id) else {
             return;
         };
-        if self.tree.window(id).is_none() {
+        if self.tree.children(id).is_some() {
             return;
         }
         self.note_removed(id, desktop);
@@ -760,8 +805,13 @@ impl State {
     }
 
     /// Inserts a node that is not in a tree. What goes next to a tab goes next to all.
-    pub(crate) fn attach(&mut self, id: NodeId, to: Place) {
+    /// Returns what it is next to now, but nothing if it took the place of a receptacle.
+    pub(crate) fn attach(&mut self, id: NodeId, to: Place) -> Option<NodeId> {
         let at = to.node.or(self.tree.root(to.desktop));
+        if let Some(receptacle) = at.filter(|&at| self.tree.fill(at, id)) {
+            self.note_removed(receptacle, to.desktop);
+            return None;
+        }
         let at = at.map(|at| {
             let at = self.avoid_private(to.desktop, self.whole(at));
             self.whole(at)
@@ -772,6 +822,18 @@ impl State {
             ratio: self.config.split_ratio,
         };
         self.tree.attach(to.desktop, id, at, how);
+        at
+    }
+
+    /// Returns false if there is no room for another.
+    fn insert_receptacle(&mut self, to: Place) -> bool {
+        if self.tree.is_full() {
+            return false;
+        }
+        let id = self.tree.add_receptacle();
+        let beside = self.attach(id, to);
+        self.note_added(id, to.desktop, beside);
+        true
     }
 
     /// The tabbed split above a node, or else the node.
@@ -793,7 +855,7 @@ impl State {
         }
         // The first of several equal ones, and none without an area.
         let biggest = |fits: &dyn Fn(NodeId) -> bool| {
-            let leaves = self.tree.leaves(desktop).into_iter().rev();
+            let leaves = self.tree.ends(desktop).into_iter().rev();
             leaves
                 .filter(|&id| fits(id) && !self.tree.is_vacant(id) && self.area_of(id) > 0)
                 .max_by_key(|&id| self.area_of(id))
@@ -840,7 +902,8 @@ impl State {
     /// Takes a node out of its place and inserts it next to another. To `follow`
     /// is to keep the focus on it when it goes to another desktop.
     pub(crate) fn transfer(&mut self, id: NodeId, to: Place, follow: bool) -> bool {
-        self.relocate(id, to, follow, Self::attach)
+        let attach = |state: &mut Self, id, to| _ = state.attach(id, to);
+        self.relocate(id, to, follow, attach)
     }
 
     /// Joins a node to another as a tab. Returns false if one of them has no room in
@@ -851,9 +914,14 @@ impl State {
         };
         let is_together = self.tree.contains(at, id) || self.tree.contains(id, at);
         let is_vacant = self.tree.is_vacant(id) || self.tree.is_vacant(at);
+        let has_receptacle = self.tree.has_receptacle(id) || self.tree.has_receptacle(at);
         let is_stuck = !self.is_active(to.desktop) && self.is_stuck(id);
         let join = |state: &mut Self, id, _: Place| state.tree.join(id, at);
-        !is_together && !is_vacant && !is_stuck && self.relocate(id, to, true, join)
+        !is_together
+            && !is_vacant
+            && !has_receptacle
+            && !is_stuck
+            && self.relocate(id, to, true, join)
     }
 
     /// Puts a node beside the tabs that it was one of.
@@ -949,6 +1017,10 @@ impl State {
         };
         let (focus_a, focus_b) = (held(on_a, a), held(on_b, b));
         if on_a != on_b && (self.is_stuck(a) || self.is_stuck(b)) {
+            return false;
+        }
+        let is_tab = |id| self.tree.group_of(id).is_some();
+        if is_tab(a) && self.tree.has_receptacle(b) || is_tab(b) && self.tree.has_receptacle(a) {
             return false;
         }
         if !self.tree.swap(a, b) {
@@ -1073,6 +1145,8 @@ impl State {
             self.desktop_mut(id).focus = None;
             self.refocus(id, None);
         }
+        // Windows can become tabs, or leave them, which changes their layer.
+        self.sort_stack();
         self.show_focused_tabs();
     }
 
@@ -1082,8 +1156,8 @@ impl State {
         for at in 0..self.desktops.len() {
             let desktop = &self.desktops[at];
             let is_single = self.config.single_monocle && {
-                let leaves = self.tree.leaves(desktop.id).into_iter();
-                leaves.filter(|&id| !self.tree.is_vacant(id)).count() <= 1
+                let ends = self.tree.ends(desktop.id).into_iter();
+                ends.filter(|&id| !self.tree.is_vacant(id)).count() <= 1
             };
             let chosen = desktop.chosen_layout();
             let desktop = &mut self.desktops[at];
@@ -1159,10 +1233,10 @@ impl State {
         let desktop = self.tree.desktop_of(id).map(|id| self.desktop(id));
         let desktop = desktop.filter(|desktop| desktop.chosen_layout() == Layout::Tiled);
         desktop.is_some_and(|desktop| {
-            let mut leaves = self.tree.leaves(desktop.id).into_iter();
+            let mut ends = self.tree.ends(desktop.id).into_iter();
             let group = self.tree.group_of(id);
             let is_same = |other| group.is_some() && self.tree.group_of(other) == group;
-            leaves.all(|other| other == id || self.tree.is_vacant(other) || is_same(other))
+            ends.all(|other| other == id || self.tree.is_vacant(other) || is_same(other))
         })
     }
 
@@ -1322,6 +1396,7 @@ impl State {
             } else {
                 self.config.active_border_color
             },
+            layer: self.level(node).0,
         }
     }
 
@@ -1371,6 +1446,16 @@ impl State {
             let done = self.focus(find_node(selector)?);
             return done.then_some(false).ok_or_else(String::new);
         }
+        if let NodeAction::Activate(Some(selector)) = action {
+            let done = self.activate_node(find_node(selector)?);
+            return done.then_some(false).ok_or_else(String::new);
+        }
+        // Also on an empty desktop.
+        if matches!(action, NodeAction::InsertReceptacle) {
+            let to = id.map_or(Some(from), |id| self.place_of(id));
+            let done = to.is_some_and(|to| self.insert_receptacle(to));
+            return done.then_some(true).ok_or_else(String::new);
+        }
         // An earlier action may have dissolved the split.
         let id = id.filter(|&id| self.tree.get(id).is_some());
         let id = id.ok_or_else(String::new)?;
@@ -1386,6 +1471,16 @@ impl State {
                 let done = self.focus(id);
                 return done.then_some(false).ok_or_else(String::new);
             }
+            NodeAction::Activate(_) => {
+                let done = self.activate_node(id);
+                return done.then_some(false).ok_or_else(String::new);
+            }
+            NodeAction::SetLayer(layer) => {
+                let done = self.set_layer(id, layer);
+                return done.then_some(false).ok_or_else(String::new);
+            }
+            // Handled above.
+            NodeAction::InsertReceptacle => return Ok(false),
             NodeAction::Swap { ref with, follow } => {
                 let other = find_node(with)?;
                 let done = self.swap(id, other, follow);
@@ -1474,6 +1569,10 @@ impl State {
                 }
                 self.set_flag(id, flag, value);
                 return Ok(flag == Flag::Hidden);
+            }
+            NodeAction::Kill if self.tree.is_receptacle(id) => {
+                self.remove_window(id);
+                return Ok(false);
             }
             // Even locked windows, as in bspwm.
             NodeAction::Kill => {
@@ -1988,6 +2087,9 @@ impl State {
                 }
                 outcome.effect = Some(Effect::Subscribe { topics, count });
             }
+            Command::GetReport => outcome.reply = self.report(),
+            Command::Dump => outcome.reply = self.to_json()? + "\n",
+            Command::Load(file) => outcome.effect = Some(Effect::Load(file)),
             Command::Restart => outcome.effect = Some(Effect::Restart),
             Command::Quit => outcome.effect = Some(Effect::Quit),
         }
@@ -2022,7 +2124,7 @@ impl State {
         };
         if let Some(node) = shown.focus.and_then(|id| self.tree.get(id)) {
             report += match (&node.kind, node.shape.mode) {
-                (Kind::Split { .. }, _) => ":T@:G",
+                (Kind::Split { .. } | Kind::Receptacle, _) => ":T@:G",
                 (_, Mode::Tiled) => ":TT:G",
                 (_, Mode::PseudoTiled) => ":TP:G",
                 (_, Mode::Floating) => ":TF:G",
@@ -2073,7 +2175,7 @@ impl State {
             "marked": node.flags.marked,
             "locked": node.flags.locked,
             "private": node.flags.private,
-            "hidden": self.tree.is_hidden(id),
+            "hidden": self.tree.has_flag(id, Flag::Hidden),
             "sticky": node.flags.sticky,
             "vacant": self.tree.is_vacant(id),
             "presel": node.presel.map(|presel| json!({
@@ -2085,6 +2187,7 @@ impl State {
             "secondChild": null,
         });
         match &node.kind {
+            Kind::Receptacle => {}
             Kind::Leaf(window) => {
                 value["client"] = json!({
                     "className": window.app_id,
@@ -2093,6 +2196,8 @@ impl State {
                     "identifier": window.identifier,
                     "state": node.shape.mode,
                     "lastState": node.shape.last,
+                    "layer": node.shape.layer,
+                    "lastLayer": node.shape.last_layer,
                     "borderWidth": node.shape.border.unwrap_or(self.config.border_width),
                     "floatingRectangle": node.shape.floating,
                 });

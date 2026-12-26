@@ -78,6 +78,8 @@ pub enum Layout {
 pub enum DesktopAction {
     /// The target itself, if there is no selector.
     Focus(Option<DesktopSelector>),
+    /// Shows it on a monitor without the keyboard, which stays where it is.
+    Activate(Option<DesktopSelector>),
     Swap {
         with: DesktopSelector,
         follow: bool,
@@ -609,6 +611,19 @@ impl State {
             DesktopAction::Focus(selector) => {
                 let to = selector.map_or(Ok(id), |s| self.find_desktop(&s, from))?;
                 self.show(to, None);
+            }
+            DesktopAction::Activate(selector) => {
+                let to = selector.map_or(Ok(id), |s| self.find_desktop(&s, from))?;
+                let monitor = self.desktop(to).monitor;
+                if monitor == self.focused_monitor() || self.is_active(to) {
+                    return Err(String::new());
+                }
+                for id in self.sticky_nodes(self.monitor(monitor).shown) {
+                    let node = self.desktop(to).focus;
+                    self.transfer(id, Place { desktop: to, node }, false);
+                }
+                self.monitor_mut(monitor).shown = to;
+                self.activate(to);
             }
             DesktopAction::Swap { with, follow } => {
                 let other = self.find_desktop(&with, from)?;
