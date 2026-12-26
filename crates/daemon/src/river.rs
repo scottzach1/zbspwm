@@ -8,7 +8,7 @@ use wayland_client::protocol::wl_registry::{self, WlRegistry};
 use wayland_client::{
     Connection, Dispatch, Proxy, QueueHandle, delegate_noop, event_created_child,
 };
-use zbspwm_core::{Color, Command, Effect, NodeId, Placement, Rect, State, Window};
+use zbspwm_core::{Color, Command, Effect, Mode, NodeId, Placement, Rect, State, Window};
 use zbspwm_hotkeys::{Hotkeys, Key};
 
 use crate::protocol::window_management::river_node_v1::RiverNodeV1;
@@ -52,6 +52,12 @@ struct ManagedWindow {
     /// Where the window is in the tree, once it is there.
     node: Option<NodeId>,
     proposed: Option<(i32, i32)>,
+    /// Whether the window has reported a size since that proposal.
+    answered: bool,
+    /// What the window was last told. Unknown at first, like `visible`.
+    mode: Option<Mode>,
+    /// The window asked to become fullscreen, or to stop.
+    wants_fullscreen: Option<bool>,
     /// Unknown at first, because an earlier zbspwm may have hidden it.
     visible: Option<bool>,
     closed: bool,
@@ -60,8 +66,36 @@ struct ManagedWindow {
 impl ManagedWindow {
     fn prepare(&self) {
         self.proxy.use_ssd();
-        self.proxy.set_tiled(Edges::all());
-        self.proxy.set_capabilities(Capabilities::empty());
+        self.proxy.set_capabilities(Capabilities::Fullscreen);
+    }
+
+    /// Tells the window how it is shown, and proposes a size.
+    fn inform(&mut self, placement: &Placement, output: &RiverOutputV1) {
+        let old = self.mode.replace(placement.mode);
+        if old != Some(placement.mode) {
+            let is_floating = placement.mode == Mode::Floating;
+            let edges = if is_floating {
+                Edges::empty()
+            } else {
+                Edges::all()
+            };
+            self.proxy.set_tiled(edges);
+            if placement.mode == Mode::Fullscreen {
+                self.proxy.fullscreen(output);
+                self.proxy.inform_fullscreen();
+            } else if matches!(old, None | Some(Mode::Fullscreen)) {
+                self.proxy.exit_fullscreen();
+                self.proxy.inform_not_fullscreen();
+                self.proposed = None;
+            }
+        }
+        // River gives a fullscreen window its size.
+        let size = (placement.content.width, placement.content.height);
+        if placement.mode != Mode::Fullscreen && self.proposed != Some(size) {
+            self.proxy.propose_dimensions(size.0, size.1);
+            self.proposed = Some(size);
+            self.answered = false;
+        }
     }
 }
 
@@ -103,6 +137,8 @@ pub struct River {
     /// What the last manage sequence decided. Render sequences use this, because
     /// a command may have changed the state since, while windows have not.
     shown: Vec<Placement>,
+    /// The windows as river stacks them, from the bottom to the top.
+    stacked: Vec<NodeId>,
     /// The state may have changed since `take_unsaved`.
     unsaved: bool,
     /// The state is from an earlier zbspwm, whose windows are not matched yet.
@@ -140,6 +176,7 @@ impl River {
             chain_ends: None,
             repeats: None,
             shown: Vec::new(),
+            stacked: Vec::new(),
             closing: Vec::new(),
             socket,
         }
@@ -247,14 +284,12 @@ impl River {
             }
         }
         self.shown = self.state.placements();
-        for placement in &self.shown {
-            let size = (placement.content.width, placement.content.height);
-            let window = self.windows.iter_mut();
-            if let Some(window) = window.into_iter().find(|w| w.node == Some(placement.node))
-                && window.proposed != Some(size)
-            {
-                window.proxy.propose_dimensions(size.0, size.1);
-                window.proposed = Some(size);
+        if let Some(output) = self.outputs.first() {
+            for placement in &self.shown {
+                let mut windows = self.windows.iter_mut();
+                if let Some(window) = windows.find(|w| w.node == Some(placement.node)) {
+                    window.inform(placement, &output.proxy);
+                }
             }
         }
         self.update_focus();
@@ -262,7 +297,44 @@ impl River {
         self.unsaved = true;
     }
 
+    /// Notes the size of a window, which chooses it itself when it starts to
+    /// float, and may change it later.
+    fn resized(&mut self, proxy: &RiverWindowV1, width: i32, height: i32) {
+        let Some(window) = self.windows.iter_mut().find(|w| w.proxy == *proxy) else {
+            return;
+        };
+        let is_answer = !std::mem::replace(&mut window.answered, true);
+        let chooses = window.proposed == Some((0, 0));
+        // Some only take sizes such as whole lines, which is no choice.
+        if window.proposed == Some((width, height)) || (is_answer && !chooses) {
+            return;
+        }
+        let mut shown = self.shown.iter_mut();
+        let Some(shown) = shown.find(|p| window.node == Some(p.node)) else {
+            return;
+        };
+        if !matches!(shown.mode, Mode::Floating | Mode::PseudoTiled) {
+            return;
+        }
+        self.state.set_size(shown.node, width, height);
+        self.unsaved = true;
+        // So that this render sequence already has the right place.
+        let new = self.state.placement(shown.node);
+        if new.mode == shown.mode && (new.content.width, new.content.height) == (width, height) {
+            *shown = new;
+            window.proposed = Some((width, height));
+        } else if let Some(manager) = &self.manager {
+            manager.manage_dirty();
+        }
+    }
+
     fn update_outputs(&mut self) {
+        if self.outputs.iter().any(|output| output.removed) {
+            // River ended their fullscreen, so tell them again.
+            for window in &mut self.windows {
+                window.mode = None;
+            }
+        }
         self.outputs.retain(|output| {
             if output.removed {
                 output.proxy.destroy();
@@ -298,6 +370,11 @@ impl River {
         for window in self.windows.iter_mut().filter(|w| w.node.is_none()) {
             window.node = Some(state.add_window(window.info.clone()));
             window.prepare();
+        }
+        for window in &mut self.windows {
+            if let Some((node, wanted)) = window.node.zip(window.wants_fullscreen.take()) {
+                state.set_fullscreen(node, wanted);
+            }
         }
     }
 
@@ -450,6 +527,15 @@ impl River {
 
     fn render(&mut self) {
         let Some(manager) = &self.manager else { return };
+        let stacked: Vec<_> = self.shown.iter().map(|p| p.node).collect();
+        if stacked != self.stacked {
+            for node in &stacked {
+                if let Some(window) = self.windows.iter().find(|w| w.node == Some(*node)) {
+                    window.render.place_top();
+                }
+            }
+            self.stacked = stacked;
+        }
         for window in &mut self.windows {
             let mut shown = self.shown.iter();
             let placement = shown.find(|p| window.node == Some(p.node));
@@ -471,7 +557,12 @@ impl River {
             let Color { r, g, b } = placement.color;
             let full = |channel: u8| u32::from_ne_bytes([channel; 4]);
             window.render.set_position(x, y);
-            // An application may draw more than it was given.
+            // An application may draw more than it was given. Zeros end the
+            // clipping, for a window that decides itself.
+            let (width, height) = match placement.mode {
+                Mode::Floating => (0, 0),
+                _ => (width, height),
+            };
             window.proxy.set_content_clip_box(0, 0, width, height);
             window.proxy.set_borders(
                 Edges::all(),
@@ -541,6 +632,9 @@ impl Dispatch<RiverWindowManagerV1, ()> for River {
                 info: Window::default(),
                 node: None,
                 proposed: None,
+                answered: false,
+                mode: None,
+                wants_fullscreen: None,
                 visible: None,
                 closed: false,
             }),
@@ -583,6 +677,17 @@ impl Dispatch<RiverWindowV1, ()> for River {
             Event::Closed => {
                 if let Some(window) = river.window_mut(proxy) {
                     window.closed = true;
+                }
+            }
+            Event::Dimensions { width, height } => river.resized(proxy, width, height),
+            Event::FullscreenRequested { .. } => {
+                if let Some(window) = river.window_mut(proxy) {
+                    window.wants_fullscreen = Some(true);
+                }
+            }
+            Event::ExitFullscreenRequested => {
+                if let Some(window) = river.window_mut(proxy) {
+                    window.wants_fullscreen = Some(false);
                 }
             }
             Event::AppId { app_id } => {

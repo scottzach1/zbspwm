@@ -35,6 +35,36 @@ pub struct Window {
     pub title: String,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Mode {
+    #[default]
+    Tiled,
+    /// In its place in the layout, but no larger than when it floats.
+    PseudoTiled,
+    Floating,
+    Fullscreen,
+}
+
+/// How a window is shown. bspwm calls it a state.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Shape {
+    pub mode: Mode,
+    /// The one before.
+    pub last: Mode,
+    /// Where the window goes when it floats, from the corner of its border and
+    /// with the size of its content. Unknown until it has chosen a size.
+    pub floating: Option<Rect>,
+}
+
+impl Shape {
+    /// Whether the window takes room in the layout.
+    pub fn is_tiled(self) -> bool {
+        matches!(self.mode, Mode::Tiled | Mode::PseudoTiled)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Kind {
     Leaf(Window),
@@ -88,6 +118,9 @@ pub struct Node {
     pub presel: Option<Presel>,
     #[serde(default)]
     pub flags: Flags,
+    /// Only used for windows.
+    #[serde(default)]
+    pub shape: Shape,
     /// Not saved. The next layout works it out again.
     #[serde(skip)]
     pub rect: Rect,
@@ -276,6 +309,28 @@ impl Tree {
         ids
     }
 
+    /// Whether everything from `top` down leaves its room in the layout to others.
+    pub fn is_vacant(&self, top: NodeId) -> bool {
+        let leaves = self.leaves_below(top).into_iter();
+        leaves.map(|id| self.node(id)).all(|n| !n.shape.is_tiled())
+    }
+
+    /// Like `is_vacant`, for every node from `top` down.
+    fn vacant(&self, top: NodeId) -> BTreeSet<NodeId> {
+        let mut vacant = BTreeSet::new();
+        // Children come after their parents, so go backwards.
+        for id in self.below(top).into_iter().rev() {
+            let is_vacant = match self.children(id) {
+                Some((first, second)) => vacant.contains(&first) && vacant.contains(&second),
+                None => !self.node(id).shape.is_tiled(),
+            };
+            if is_vacant {
+                vacant.insert(id);
+            }
+        }
+        vacant
+    }
+
     /// The windows of a desktop, first to last.
     pub fn leaves(&self, desktop: DesktopId) -> Vec<NodeId> {
         let root = self.root(desktop);
@@ -304,7 +359,12 @@ impl Tree {
                 return false;
             };
             let presel_is_valid = node.presel.is_none_or(|p| p.ratio > 0.0 && p.ratio < 1.0);
-            if !seen.insert(id) || node.parent != parent || id.0 > self.last_id || !presel_is_valid
+            let floating_is_valid = node.shape.floating.is_none_or(Rect::is_valid_window);
+            if !seen.insert(id)
+                || node.parent != parent
+                || id.0 > self.last_id
+                || !presel_is_valid
+                || !floating_is_valid
             {
                 return false;
             }
@@ -335,6 +395,7 @@ impl Tree {
                 parent,
                 presel: None,
                 flags: Flags::default(),
+                shape: Shape::default(),
                 rect: Rect::default(),
                 kind,
             },
@@ -419,6 +480,7 @@ impl Tree {
     /// which is gone.
     pub(crate) fn detach(&mut self, id: NodeId) -> Option<NodeId> {
         let brother = self.brother(id);
+        let is_vacant = self.is_vacant(id);
         let parent = self.nodes.get_mut(&id)?.parent.take();
         let Some((parent, brother)) = parent.zip(brother) else {
             self.roots.retain(|_, root| *root != id);
@@ -426,7 +488,7 @@ impl Tree {
         };
         let old = self.nodes.remove(&parent)?;
         self.relink(old.parent, parent, brother);
-        if let Kind::Split { axis, .. } = &mut self.node_mut(brother).kind {
+        if !is_vacant && let Kind::Split { axis, .. } = &mut self.node_mut(brother).kind {
             *axis = longest_side(old.rect);
         }
         Some(parent)
@@ -528,20 +590,26 @@ impl Tree {
     }
 
     pub(crate) fn equalize(&mut self, top: NodeId, ratio: f64) {
+        let vacant = self.vacant(top);
         for id in self.below(top) {
-            self.set_ratio(id, ratio);
+            if !vacant.contains(&id) {
+                self.set_ratio(id, ratio);
+            }
         }
     }
 
     /// Gives every window below a node the same area.
     pub(crate) fn balance(&mut self, top: NodeId) {
         let mut windows = BTreeMap::new();
+        let vacant = self.vacant(top);
         for id in self.below(top).into_iter().rev() {
             let count = match self.children(id) {
-                None => 1,
+                None => u32::from(!vacant.contains(&id)),
                 Some((first, second)) => {
                     let (a, b): (u32, u32) = (windows[&first], windows[&second]);
-                    self.set_ratio(id, f64::from(a) / f64::from(a + b));
+                    if a > 0 && b > 0 {
+                        self.set_ratio(id, f64::from(a) / f64::from(a + b));
+                    }
                     a + b
                 }
             };
@@ -553,12 +621,16 @@ impl Tree {
     /// below it stay where they are on the screen.
     pub(crate) fn move_fence(&mut self, id: NodeId, position: f64) {
         self.set_ratio(id, position);
-        self.keep_dividers(id, self.node(id).rect);
+        let vacant = self.vacant(id);
+        self.keep_dividers(id, self.node(id).rect, &vacant);
     }
 
     /// Changes ratios so that dividers do not move when a node gets a new
     /// rectangle. This is bspwm's `adjust_ratios`.
-    fn keep_dividers(&mut self, id: NodeId, rect: Rect) {
+    fn keep_dividers(&mut self, id: NodeId, rect: Rect, vacant: &BTreeSet<NodeId>) {
+        if vacant.contains(&id) {
+            return;
+        }
         let Node { rect: old, .. } = *self.node(id);
         let Kind::Split {
             axis,
@@ -582,9 +654,13 @@ impl Tree {
             moved.clamp(0.0, 1.0)
         };
         self.set_ratio(id, ratio);
-        let (a, b) = divide(rect, axis, (f64::from(length) * ratio) as i32);
-        self.keep_dividers(first, a);
-        self.keep_dividers(second, b);
+        let (a, b) = if vacant.contains(&first) || vacant.contains(&second) {
+            (rect, rect)
+        } else {
+            divide(rect, axis, (f64::from(length) * ratio) as i32)
+        };
+        self.keep_dividers(first, a, vacant);
+        self.keep_dividers(second, b, vacant);
     }
 
     /// The least room each node needs.
@@ -612,17 +688,25 @@ impl Tree {
         sizes
     }
 
-    /// Gives every node of a desktop its rectangle.
-    pub fn layout(&mut self, desktop: DesktopId, rect: Rect) {
+    /// Gives every node of a desktop its rectangle. In a monocle layout that is
+    /// the same one for all.
+    pub fn layout(&mut self, desktop: DesktopId, rect: Rect, is_monocle: bool) {
         if let Some(root) = self.root(desktop) {
             let (width, height) = (rect.width.max(0), rect.height.max(0));
             let rect = Rect::new(rect.x, rect.y, width, height);
+            if is_monocle {
+                for id in self.below(root) {
+                    self.node_mut(id).rect = rect;
+                }
+                return;
+            }
             let min = self.min_sizes(root);
+            let vacant = self.vacant(root);
             // A ratio that changes to respect a minimum size can round to
             // another pixel in the next layout. Settle now, so that windows do
             // not move later. Two or three rounds do, the limit is for safety.
             for _ in 0..10 {
-                if !self.layout_node(root, rect, &min) {
+                if !self.layout_node(root, rect, &min, &vacant) {
                     break;
                 }
             }
@@ -630,7 +714,13 @@ impl Tree {
     }
 
     /// Returns whether any ratio changed.
-    fn layout_node(&mut self, id: NodeId, rect: Rect, min: &BTreeMap<NodeId, (i32, i32)>) -> bool {
+    fn layout_node(
+        &mut self,
+        id: NodeId,
+        rect: Rect,
+        min: &BTreeMap<NodeId, (i32, i32)>,
+        vacant: &BTreeSet<NodeId>,
+    ) -> bool {
         self.node_mut(id).rect = rect;
         let Kind::Split {
             axis,
@@ -641,6 +731,11 @@ impl Tree {
         else {
             return false;
         };
+        if vacant.contains(&first) || vacant.contains(&second) {
+            // The other one gets all the room.
+            let changed = self.layout_node(first, rect, min, vacant);
+            return self.layout_node(second, rect, min, vacant) || changed;
+        }
         let (min_first, min_second) = (min[&first], min[&second]);
         let (length, min_first, min_second) = match axis {
             Axis::Vertical => (rect.width, min_first.0, min_second.0),
@@ -657,8 +752,8 @@ impl Tree {
             }
         }
         let (a, b) = divide(rect, axis, fence);
-        changed |= self.layout_node(first, a, min);
-        changed |= self.layout_node(second, b, min);
+        changed |= self.layout_node(first, a, min, vacant);
+        changed |= self.layout_node(second, b, min, vacant);
         changed
     }
 }

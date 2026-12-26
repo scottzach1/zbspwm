@@ -43,7 +43,9 @@ fn describe(state: &State, id: NodeId) -> Value {
             let p = state.placement(id);
             value["window"] = json!(window.identifier.parse::<u32>().unwrap());
             // bspwm's position is the corner of the border.
-            value["tiled"] = json!([
+            value["mode"] = json!(node.shape.mode);
+            value["last"] = json!(node.shape.last);
+            value["frame"] = json!([
                 p.content.x - p.border,
                 p.content.y - p.border,
                 p.content.width,
@@ -79,6 +81,7 @@ fn describe_desktop(state: &State, desktop: &Desktop) -> Value {
     json!({
         "name": desktop.name,
         "gap": desktop.window_gap,
+        "layout": desktop.layout,
         "focused": desktop.focus.map(|id| path(state, id)),
         "root": root.map(|root| describe(state, root)),
     })
@@ -142,10 +145,12 @@ fn matches_bspwm() {
             match step["op"].as_str().unwrap() {
                 "open" => {
                     let identifier = opened.len().to_string();
-                    opened.push(state.add_window(Window {
+                    let id = state.add_window(Window {
                         identifier,
                         ..Window::default()
-                    }));
+                    });
+                    state.set_floating(id, rect(&step["floating"]));
+                    opened.push(id);
                 }
                 "close" => state.remove_window(opened[arg.parse::<usize>().unwrap()]),
                 "find" => {
@@ -180,13 +185,16 @@ fn matches_bspwm() {
                 let expected = step["desktops"].as_array().unwrap();
                 assert_eq!(state.desktops().len(), expected.len(), "{at}");
                 assert_eq!(json!(position(state, state.shown())), step["shown"], "{at}");
+                let stack = state.stack().iter();
+                let stack = stack.map(|id| opened.iter().position(|other| other == id));
+                assert_eq!(stack.collect::<Value>(), step["stack"], "{at}, stack");
                 let report = state.report();
                 let report = report.split_once(':').unwrap().1;
                 assert_eq!(report, step["report"], "{at}");
                 for (desktop, expected) in state.desktops().iter().zip(expected) {
                     let desktop = describe_desktop(state, desktop);
                     compare(&desktop["root"], &expected["root"], &at, "/");
-                    for name in ["name", "gap", "focused"] {
+                    for name in ["name", "gap", "layout", "focused"] {
                         assert_eq!(desktop[name], expected[name], "{at}, {name}");
                     }
                 }

@@ -243,6 +243,53 @@ eventually "the window is not alone on the second desktop" in_place_alone
 keyboard alone
 bspc node -d I --follow
 eventually "the window did not come back" in_place 6
+
+# States. A floating window chooses its size, and is in the middle above others.
+focused_window() { tree | jq -r '.focusedNodeId as $f | .. | select(.client? != null and .id == $f)'; }
+at() { od -An -tx1 -j $((16 + 3 * ($2 * 1280 + $1))) -N 3 "$dir/screen" | tr -d ' '; }
+floats() {
+	local x y w h
+	read -r x y w h <<<"$(focused_window | jq -r '.client.floatingRectangle | "\(.x) \(.y) \(.width) \(.height)"')"
+	[[ $h != null && $((2 * (x - $1) + w + 3)) -ge 1281 && $((2 * (x - $1) + w + 3)) -le 1283 ]] || return 1
+	grim -t ppm "$dir/screen"
+	[[ $(at "$x" "$y") == 00ff00 && $(at $((x + w + 1)) $((y + h + 1))) == 00ff00 ]]
+}
+bspc node -t floating
+eventually "the window does not float in the middle" floats 0
+keyboard floating
+bspc node -v 40 -30
+eventually "the floating window did not move" floats 40
+fullscreen() {
+	grim -t ppm "$dir/screen"
+	local corner
+	for corner in "0 0" "1279 719"; do
+		# shellcheck disable=SC2086
+		[[ $(at $corner) != @(000000|00ff00|ff0000) ]] || return 1
+	done
+}
+not_fullscreen() { ! fullscreen; }
+fullscreen && fail "there is no gap to tell fullscreen by"
+bspc node -t fullscreen
+eventually "the window is not fullscreen" fullscreen
+bspc node -f last
+eventually "the window is still fullscreen without the focus" not_fullscreen
+bspc node -f last
+eventually "the window does not float again" floats 40
+bspc node -t tiled
+eventually "the window is not back in the layout" in_place 6
+foot --fullscreen 2>/dev/null &
+eventually "a window cannot open fullscreen" fullscreen
+[[ $(focused_window | jq -r .client.state) == fullscreen ]] || fail "the tree does not say fullscreen"
+bspc node -c
+eventually "the fullscreen window did not close" in_place 6
+bspc desktop -l monocle
+monocle() {
+	grim -t ppm "$dir/screen"
+	[[ $(at 6 6) == 00ff00 && $(at 1273 713) == 00ff00 && $(at 640 6) == 00ff00 ]]
+}
+eventually "the window does not fill the desktop" monocle
+bspc desktop -l next
+eventually "the windows are not next to each other again" in_place 6
 # This one has to stay hidden through the restart and the crash below.
 bspc desktop -f III
 # Not all bspc commands change it.
@@ -251,6 +298,9 @@ eventually "the bar has the wrong reports" reports "$all"
 wait "$bar" || fail "the bar did not end well"
 foot 2>/dev/null &
 eventually "the window was not added to the third desktop" windows 1
+bspc node -t floating
+eventually "the window on the third desktop does not float" floats 0
+floating=$(focused_window | jq .client)
 bspc desktop -f I
 eventually "the third desktop is still on screen" in_place 6
 
@@ -311,6 +361,8 @@ eventually "the windows below the root did not close" windows 0
 [[ $(tree | jq .root) == null ]] || fail "the tree is not empty"
 bspc desktop -f III
 eventually "the window on the third desktop is gone" windows 1
+eventually "it does not float any more" floats 0
+[[ $(focused_window | jq .client) == "$floating" ]] || fail "the floating window has changed"
 bspc quit
 gone() { ! kill -0 "$river"; }
 eventually "river did not exit" gone

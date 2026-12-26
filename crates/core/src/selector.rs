@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use crate::command::{direction, flag};
 use crate::desktop::parse_id;
 use crate::history::Place;
-use crate::{Axis, DesktopSelector, Direction, NodeId, State};
+use crate::{Axis, DesktopSelector, Direction, Mode, NodeId, State};
 
 /// Picks a node, seen from a reference, which is the focused node by default.
 #[derive(Clone, Debug, PartialEq)]
@@ -61,9 +61,10 @@ enum Property {
     Window,
     /// On the same desktop as the reference.
     Local,
-    /// Holds for every window until there are other states and layers.
-    Tiled,
-    /// Holds for no window until there are other states and layers.
+    Mode(Mode),
+    /// Holds for every window until there are other layers.
+    Normal,
+    /// Holds for no window until there are other layers and urgent ones.
     Special,
     /// Holds for no node until there are hidden and sticky ones.
     Never,
@@ -101,10 +102,12 @@ impl Filter {
                 "leaf" => Property::Leaf,
                 "window" => Property::Window,
                 "local" => Property::Local,
-                "tiled" | "normal" => Property::Tiled,
-                "pseudo_tiled" | "floating" | "fullscreen" | "below" | "above" | "urgent" => {
-                    Property::Special
-                }
+                "tiled" => Property::Mode(Mode::Tiled),
+                "pseudo_tiled" => Property::Mode(Mode::PseudoTiled),
+                "floating" => Property::Mode(Mode::Floating),
+                "fullscreen" => Property::Mode(Mode::Fullscreen),
+                "normal" => Property::Normal,
+                "below" | "above" | "urgent" => Property::Special,
                 "hidden" | "sticky" => Property::Never,
                 "same_class" => Property::SameClass,
                 "descendant_of" => Property::DescendantOf,
@@ -241,7 +244,8 @@ impl State {
                 Property::Split(axis) => tree.axis(id) == Some(axis),
                 // For splits, bspwm accepts these when negated and refuses them
                 // otherwise.
-                Property::Tiled => window.is_some(),
+                Property::Mode(mode) => window.is_some() && node.shape.mode == mode,
+                Property::Normal => window.is_some(),
                 Property::Special => false,
                 Property::SameClass => {
                     let other = from.node.and_then(|from| tree.window(from));
@@ -315,6 +319,7 @@ impl State {
             self.history.recall(older, fits)
         };
         let leaves = || self.everywhere(|state, desktop| state.tree().leaves(desktop));
+        let is_tiled = |place: &Place| place.node.is_some_and(|id| !tree.is_vacant(id));
         let area = |place: &Place| place.node.map_or(0, |id| self.area_of(id));
         match base {
             Base::Direction(dir) => self.neighbor(from.node?, *dir, fits),
@@ -331,8 +336,12 @@ impl State {
                 ancestors.map(|node| Place { node, ..from }).find(fits)
             }
             // The first of several equal ones wins, so search backwards.
-            Base::Biggest => leaves().rev().filter(fits).max_by_key(area),
-            Base::Smallest => leaves().filter(fits).min_by_key(area),
+            Base::Biggest => leaves()
+                .rev()
+                .filter(is_tiled)
+                .filter(fits)
+                .max_by_key(area),
+            Base::Smallest => leaves().filter(is_tiled).filter(fits).min_by_key(area),
             Base::Focused => Some(self.here()).filter(fits),
             Base::Id(id) => self.place_of(*id).filter(fits),
             Base::Path {

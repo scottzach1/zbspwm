@@ -3,13 +3,14 @@
 
 Each run has its own Xvfb display, chosen by Xvfb because it is free, and its own
 bspwm socket, so it cannot touch the session it is started from. Runs go in
-parallel. Needs Xvfb, bspwm, bspc, xterm and xmodmap.
+parallel. Needs Xvfb, bspwm, bspc, xterm, xmodmap and xprop.
 Usage: dev/record-golden.py OUTPUT [FIRST_SEED]
 """
 import json, os, random, re, subprocess, sys, tempfile, time
 from concurrent.futures import ThreadPoolExecutor
 
 RUNS, STEPS, MOST_WINDOWS = 12, 150, 9
+MODES = ["tiled", "pseudo_tiled", "floating", "fullscreen"]
 DIRECTIONS = ["west", "south", "north", "east"]
 NAMES = ["a", "b", "c", "d", "e"]
 
@@ -65,7 +66,8 @@ def selector(rng):
     for _ in range(rng.choice([0, 0, 0, 1, 1, 2])):
         text += "." + rng.choice(["", "", "!"]) + rng.choice([
             "window", "leaf", "marked", "private", "locked", "automatic", "local", "tiled",
-            "focused", "active", "descendant_of", "ancestor_of", "same_class", "floating", "normal"])
+            "focused", "active", "descendant_of", "ancestor_of", "same_class", "floating", "normal",
+            "pseudo_tiled", "fullscreen"])
     return f"{selector(rng)}#{text}" if rng.random() < 0.1 else text
 
 
@@ -83,11 +85,12 @@ def desktop_action(rng):
         ["desktop", *target, "-s", desktop_selector(rng), *follow(rng)],
         ["desktop", *target, "-b", rng.choice(["next", "prev"])],
         ["desktop", *target, "-n", rng.choice(NAMES)],
+        ["desktop", *target, "-l", rng.choice(["next", "prev", "tiled", "monocle"])],
         ["desktop", *target, "-r"],
         ["monitor", "-d", *names],
         ["monitor", "-a", *names[:2]],
         ["monitor", "-o", *names],
-    ], [40, 5, 5, 5, 3, 4, 4, 6, 4])[0]
+    ], [40, 5, 5, 5, 3, 12, 4, 4, 6, 4])[0]
 
 
 def action(rng):
@@ -105,6 +108,9 @@ def action(rng):
         lambda: ["-o", str(round(rng.uniform(0.02, 0.98), 2))],
         lambda: ["-z", pick(["left", "right", "top", "bottom", "top_left", "bottom_right"]),
                  str(pick([-150, -20, 0, 20, 90])), str(pick([-150, -20, 0, 20, 90]))],
+        lambda: ["-t", pick(["", "~"]) + pick(MODES)],
+        lambda: ["-t", pick(["~", *MODES])],
+        lambda: ["-v", str(pick([-150, -20, 0, 30])), str(pick([-150, -20, 0, 30]))],
         lambda: ["-y", pick(["horizontal", "vertical", "next"])],
         lambda: ["-r", pick(["0.3", "0.71", "+0.1", "-0.1", "+30", "-45"])],
         lambda: ["-F", pick(["horizontal", "vertical"])],
@@ -193,8 +199,11 @@ class Session:
         before = set(self.windows)
         process = self.run("xterm", env=self.env, stderr=subprocess.DEVNULL)
         new = wait_for("a window", lambda: set(self.leaves()) - before)
-        self.windows[new.pop()] = (self.opened, process)
+        node = new.pop()
+        self.windows[node] = (self.opened, process)
         self.opened += 1
+        client = json.loads(self.bspc("query", "-T", "-n", str(node))[1])["client"]
+        return rect(client["floatingRectangle"])
 
     def close(self, node):
         """Ends the process. bspwm can miss the event for a while after `node -k`."""
@@ -213,7 +222,10 @@ class Session:
             node["presel"] = [n["presel"]["splitDir"], n["presel"]["splitRatio"]]
         if n["client"]:
             node["window"] = self.windows[n["id"]][0]
-            node["tiled"] = rect(n["client"]["tiledRectangle"])
+            client = n["client"]
+            node["mode"], node["last"] = client["state"], client["lastState"]
+            is_floating = client["state"] == "floating"
+            node["frame"] = rect(client["floatingRectangle" if is_floating else "tiledRectangle"])
         else:
             node["axis"], node["ratio"] = n["splitType"], n["splitRatio"]
             node["first"], node["second"] = self.tidy(n["firstChild"]), self.tidy(n["secondChild"])
@@ -239,7 +251,7 @@ class Session:
         entry = {"op": op}
         before, shown = self.desktops()
         if op == "open":
-            self.open()
+            entry["floating"] = self.open()
         elif op == "close":
             history = self.history()
             entry["arg"] = self.close(rng.choice(sorted(self.windows)))
@@ -292,6 +304,8 @@ class Session:
                     ("split_ratio", str(round(rng.uniform(0.02, 0.98), 3))),
                     ("window_gap", str(rng.choice([-1, 0, 6, 10, 40]))),
                     ("border_width", str(rng.choice([0, 1, 5, 30]))),
+                    ("borderless_monocle", rng.choice(["true", "false"])),
+                    ("gapless_monocle", rng.choice(["true", "false"])),
                 ])]
             entry["arg"] = args
         return self.finish(entry)
@@ -314,11 +328,17 @@ class Session:
         if any(d["root"] and not d["focusedNodeId"] for d in desktops):
             # A focused split was dissolved from outside. zbspwm focuses a window.
             raise Stop
+        stack = subprocess.run(
+            ["xprop", "-root", "_NET_CLIENT_LIST_STACKING"],
+            env=self.env, capture_output=True, text=True, check=True).stdout
+        stack = [int(i, 16) for i in re.findall("0x[0-9a-f]+", stack)]
+        entry["stack"] = [self.windows[i][0] for i in stack if i in self.windows]
         # Without the name of the monitor.
         entry["report"] = self.bspc("subscribe", "-c", "1")[1].partition(":")[2]
         entry["desktops"] = [{
             "name": d["name"],
             "gap": d["windowGap"],
+            "layout": d["layout"],
             "focused": self.path(d["root"], d["focusedNodeId"]),
             "root": self.tidy(d["root"]),
         } for d in desktops]

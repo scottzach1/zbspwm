@@ -81,12 +81,17 @@ week, without missing anything.
 - A held hotkey repeats 40 times a second after 0.4 seconds, whatever the
   keyboard is set to. The end of a chain only repeats if it was made with `:`.
 - Environment settings for X11, such as `wmname`, have no equivalent.
+- A window that starts to float picks its size, and appears in the center. X11
+  windows have a size and place from the start, Wayland windows do not. Until
+  it has picked, `node -v` and `node -z` fail.
+- `node -v` on a fullscreen window counts once it floats again. bspwm also moves
+  it on screen until the next layout.
 - Nothing in a command runs unless all of it can be understood. bspwm runs the
   words before a mistake.
 - Only splits have a ratio and a direction. bspwm also keeps both for windows,
   where nothing uses them.
-- Desktops have no layout yet (`-l`), and there is one monitor, called `MONITOR`.
-  So `bspc desktop -m` and most `bspc monitor` options are unknown.
+- There is one monitor, called `MONITOR`. So `bspc desktop -m` and most
+  `bspc monitor` options are unknown.
 - `bspc subscribe` only knows `report`, without `--fifo`. A report is sent when
   it differs from the last one, and a reader that is slow skips to the newest.
 - `bspc subscribe` ends when zbspwm restarts, so a bar has to run it again.

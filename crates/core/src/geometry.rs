@@ -20,6 +20,26 @@ pub enum Direction {
 }
 
 impl Rect {
+    /// Whether it is within what bspwm allows for a window.
+    pub(crate) fn is_valid_window(self) -> bool {
+        let position = i32::from(i16::MIN)..=i32::from(i16::MAX);
+        let size = 1..=i32::from(i16::MAX);
+        [self.x, self.y].iter().all(|v| position.contains(v))
+            && [self.width, self.height].iter().all(|v| size.contains(v))
+    }
+
+    /// The closest one within what bspwm allows for a window.
+    pub(crate) fn clamp_to_window(self) -> Self {
+        let position = |v: i32| v.clamp(i16::MIN.into(), i16::MAX.into());
+        let size = |v: i32| v.clamp(1, i16::MAX.into());
+        Self {
+            x: position(self.x),
+            y: position(self.y),
+            width: size(self.width),
+            height: size(self.height),
+        }
+    }
+
     pub const fn new(x: i32, y: i32, width: i32, height: i32) -> Self {
         Self {
             x,

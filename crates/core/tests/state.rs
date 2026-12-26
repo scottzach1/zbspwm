@@ -148,6 +148,14 @@ fn rejects_bad_commands() {
         "node -z middle 10 10",
         "node -z left 40000 0",
         "node -g sticky",
+        "node -t",
+        "node -t ~none",
+        "node -t float",
+        "node -v 10",
+        "node -v left 10",
+        "desktop -l",
+        "desktop -l ~tiled",
+        "config gapless_monocle maybe",
         "node -g marked=maybe",
         "node -C up",
         "node -c -f west",
@@ -511,6 +519,72 @@ fn reports_desktops_for_bars() {
 }
 
 #[test]
+fn a_window_chooses_its_floating_size() {
+    let (mut state, ids) = state(2);
+    run(&mut state, "node -t floating").unwrap();
+    assert_eq!(state.report(), "WMMONITOR:ODesktop:LT:TF:G\n");
+    // Nothing can move or grow before the size is known.
+    let size = |state: &State| state.placement(ids[1]).content;
+    assert_eq!((size(&state).width, size(&state).height), (0, 0));
+    assert!(run(&mut state, "node -v 10 10").is_err());
+    assert!(run(&mut state, "node -z right 10 0").is_err());
+    state.set_size(ids[1], 300, 200);
+    assert_eq!(size(&state), Rect::new(450, 250, 300, 200));
+    // Later it changes its size, but not its place.
+    run(&mut state, "node -v 10 20").unwrap();
+    state.set_size(ids[1], 310, 220);
+    assert_eq!(size(&state), Rect::new(460, 270, 310, 220));
+    // The other window has all the room, and is below.
+    assert_eq!(state.placement(ids[0]).content.width, 1000 - 6 * 2 - 2);
+    assert_eq!(state.placements()[0].node, ids[0]);
+    run(&mut state, "node -f west").unwrap();
+    assert_eq!(state.placements()[1].node, ids[1]);
+    // Far away is as far as bspwm goes.
+    for _ in 0..3 {
+        run(&mut state, "node 0x2 -v 32767 -32768 -z right 32767 0").unwrap();
+    }
+    let good = state.to_json().unwrap();
+    assert!(State::from_json(&good).is_some());
+    let bad = good.replace("\"width\":32767", "\"width\":32768");
+    assert_ne!(bad, good);
+    assert!(State::from_json(&bad).is_none());
+    let bad = good.replace("\"width\":32767", "\"width\":0");
+    assert!(State::from_json(&bad).is_none());
+}
+
+#[test]
+fn a_window_makes_itself_fullscreen() {
+    let (mut state, ids) = state(2);
+    run(&mut state, "node -t pseudo_tiled").unwrap();
+    state.set_fullscreen(ids[1], false);
+    assert_eq!(state.report(), "WMMONITOR:ODesktop:LT:TP:G\n");
+    state.set_fullscreen(ids[1], true);
+    state.set_fullscreen(ids[1], true);
+    assert_eq!(state.report(), "WMMONITOR:ODesktop:LT:T=:G\n");
+    let placed = state.placement(ids[1]);
+    assert_eq!(placed.content, Rect::new(100, 50, 1000, 600));
+    assert_eq!(placed.border, 0);
+    state.set_fullscreen(ids[1], false);
+    assert_eq!(state.report(), "WMMONITOR:ODesktop:LT:TP:G\n");
+}
+
+#[test]
+fn repairs_the_stack() {
+    let (mut state, ids) = state(3);
+    run(&mut state, "node 0x1 -t floating").unwrap();
+    let good = state.to_json().unwrap();
+    let stack = "\"stack\":[2,4,1]";
+    assert!(good.contains(stack), "{good}");
+    for (bad, repaired) in [
+        ("\"stack\":[1,9,4,4]", [ids[2], ids[1], ids[0]]),
+        ("\"stack\":[]", [ids[1], ids[2], ids[0]]),
+    ] {
+        let loaded = State::from_json(&good.replace(stack, bad)).unwrap();
+        assert_eq!(loaded.stack(), repaired, "{bad}");
+    }
+}
+
+#[test]
 fn desktops_that_do_not_exist_are_named() {
     let (mut state, _) = state(1);
     for command in [
@@ -563,8 +637,8 @@ fn rejects_desktops_that_do_not_fit() {
         ("\"name\":\"II\"", "\"name\":\"\""),
         ("\"name\":\"II\"", "\"name\":\"a\\nb\""),
         (
-            "\"window_gap\":6,\"focus\":1",
-            "\"window_gap\":99999,\"focus\":1",
+            "\"window_gap\":6,\"layout\"",
+            "\"window_gap\":99999,\"layout\"",
         ),
     ] {
         assert!(good.contains(from), "{from} not in {good}");

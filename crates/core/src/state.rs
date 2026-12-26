@@ -10,8 +10,8 @@ use crate::command::is_desktop_name;
 use crate::desktop::MAX_DESKTOPS;
 use crate::history::{History, Place};
 use crate::{
-    Axis, Command, ConfigKey, ConfigName, Desktop, DesktopId, Direction, Effect, Kind, NodeAction,
-    NodeId, Outcome, Presel, Query, Rect, Target, Tree, Window,
+    Axis, Command, ConfigKey, ConfigName, Desktop, DesktopId, Direction, Effect, Kind, Layout,
+    Mode, NodeAction, NodeId, Outcome, Presel, Query, Rect, Target, Tree, Window,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -48,6 +48,8 @@ pub struct Config {
     pub split_ratio: f64,
     pub normal_border_color: Color,
     pub focused_border_color: Color,
+    pub borderless_monocle: bool,
+    pub gapless_monocle: bool,
 }
 
 impl Default for Config {
@@ -66,7 +68,17 @@ impl Default for Config {
                 g: 0x7f,
                 b: 0x7f,
             },
+            borderless_monocle: false,
+            gapless_monocle: false,
         }
+    }
+}
+
+fn gap_of(config: &Config, desktop: &Desktop) -> i32 {
+    if config.gapless_monocle && desktop.layout == Layout::Monocle {
+        0
+    } else {
+        desktop.window_gap
     }
 }
 
@@ -77,7 +89,9 @@ const MONITOR: &str = "MONITOR";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Placement {
     pub node: NodeId,
-    /// The window's content. Borders go around it.
+    pub mode: Mode,
+    /// The window's content. Borders go around it. Without a width and height,
+    /// the window has to choose them, see `State::set_size`.
     pub content: Rect,
     pub border: i32,
     pub color: Color,
@@ -98,6 +112,11 @@ pub struct State {
     /// The desktop on screen, which has the keyboard.
     shown: DesktopId,
     pub(crate) history: History,
+    /// Every window, from the bottom to the top.
+    stack: Vec<NodeId>,
+    /// See `lose_focus`. Only during a command.
+    #[serde(skip)]
+    lost_focus: bool,
 }
 
 impl Default for State {
@@ -107,6 +126,7 @@ impl Default for State {
             id: DesktopId(1),
             name: "Desktop".into(),
             window_gap: config.window_gap,
+            layout: Layout::default(),
             focus: None,
         };
         Self {
@@ -117,6 +137,8 @@ impl Default for State {
             last_desktop: 1,
             shown: DesktopId(1),
             history: History::default(),
+            stack: Vec::new(),
+            lost_focus: false,
         }
     }
 }
@@ -148,12 +170,23 @@ impl State {
             let is_here = |id: &NodeId| state.tree.desktop_of(*id) == Some(desktop.id);
             desktop.focus = desktop.focus.filter(is_here);
         }
+        state.repair_stack();
         for id in state.tree.desktops().collect::<Vec<_>>() {
             if state.desktop(id).focus.is_none() {
                 state.refocus(id, None);
             }
         }
         Some(state)
+    }
+
+    /// Makes sure that every window is in the stack once, and in its layer.
+    fn repair_stack(&mut self) {
+        let mut missing: BTreeSet<_> = self.tree.windows().map(|(id, _)| id).collect();
+        self.stack.retain(|id| missing.remove(id));
+        self.stack.extend(missing);
+        let mut stack = std::mem::take(&mut self.stack);
+        stack.sort_by_key(|&id| self.layer(id));
+        self.stack = stack;
     }
 
     fn has_valid_desktops(&self) -> bool {
@@ -207,6 +240,9 @@ impl State {
     /// Focuses a node, and shows its desktop.
     pub fn focus(&mut self, id: NodeId) {
         if let Some(desktop) = self.tree.desktop_of(id) {
+            if self.tree.window(id).is_none() {
+                self.lose_focus(self.focused());
+            }
             self.show(desktop, Some(id));
         }
     }
@@ -227,9 +263,130 @@ impl State {
             .or(self.desktop(desktop).focus)
             .or_else(recent)
             .or_else(|| self.tree.leaves(desktop).first().copied());
+        if let Some(node) = node
+            && self.desktop(desktop).focus.is_some_and(|old| old != node)
+        {
+            self.uncover(desktop, node);
+        }
         self.desktop_mut(desktop).focus = node;
         let is_shown = desktop == self.shown;
         self.history.record(Place { desktop, node }, is_shown);
+        if let Some(node) = node {
+            self.restack(node, true);
+        }
+    }
+
+    /// When the window with the focus moves, disappears or leaves it to a split,
+    /// the X server gives the focus to the root window. bspwm hears of that after
+    /// the command, and focuses its own choice again. That makes it the most
+    /// recent and raises it. A split never had the X server's focus.
+    fn lose_focus(&mut self, old: Option<NodeId>) {
+        self.lost_focus |= old.is_some_and(|old| self.tree.window(old).is_some());
+    }
+
+    /// Fullscreen windows are above floating ones, and those above the rest.
+    fn layer(&self, id: NodeId) -> u8 {
+        match self.tree.get(id).map(|node| node.shape.mode) {
+            Some(Mode::Floating) => 1,
+            Some(Mode::Fullscreen) => 2,
+            _ => 0,
+        }
+    }
+
+    /// Puts the windows below a node at the top or bottom of their layer.
+    fn restack(&mut self, top: NodeId, raise: bool) {
+        for id in self.tree.leaves_below(top) {
+            let layer = self.layer(id);
+            self.stack.retain(|&other| other != id);
+            let mut layers = self.stack.iter().map(|&other| self.layer(other));
+            let at = if raise {
+                layers.position(|other| other > layer)
+            } else {
+                Some(
+                    layers
+                        .rposition(|other| other < layer)
+                        .map_or(0, |at| at + 1),
+                )
+            };
+            self.stack.insert(at.unwrap_or(self.stack.len()), id);
+        }
+    }
+
+    /// Ends the fullscreen of windows that would cover some below `top`.
+    fn uncover(&mut self, desktop: DesktopId, top: NodeId) {
+        let leaves = self.tree.leaves_below(top);
+        let mut changed = false;
+        for id in self.tree.leaves(desktop) {
+            let is_covered = |&other: &NodeId| other != id && self.layer(other) < 2;
+            if self.layer(id) == 2 && leaves.iter().any(is_covered) {
+                let last = self.tree.get(id).map(|node| node.shape.last);
+                changed |= self.set_mode(id, last.unwrap_or_default());
+            }
+        }
+        if changed {
+            self.arrange();
+        }
+    }
+
+    /// Returns false if nothing changes. The layout has to be worked out after it.
+    fn set_mode(&mut self, id: NodeId, mode: Mode) -> bool {
+        let Some(desktop) = self.tree.desktop_of(id) else {
+            return false;
+        };
+        if self.tree.window(id).is_none() {
+            return false;
+        }
+        let Some(node) = self.tree.get_mut(id).filter(|n| n.shape.mode != mode) else {
+            return false;
+        };
+        let was_tiled = node.shape.is_tiled();
+        node.shape.last = node.shape.mode;
+        node.shape.mode = mode;
+        let is_tiled = node.shape.is_tiled();
+        if was_tiled && is_tiled {
+            return true;
+        }
+        node.presel = None;
+        let has_focus = self.desktop(desktop).focus == Some(id);
+        if !was_tiled && has_focus {
+            self.uncover(desktop, id);
+        }
+        self.restack(id, has_focus);
+        true
+    }
+
+    /// Makes a window fullscreen or not, when it asks for it itself.
+    pub fn set_fullscreen(&mut self, id: NodeId, value: bool) {
+        let shape = self.tree.get(id).map(|node| node.shape).unwrap_or_default();
+        let mode = if value { Mode::Fullscreen } else { shape.last };
+        if value != (shape.mode == Mode::Fullscreen) && self.set_mode(id, mode) {
+            self.arrange();
+        }
+    }
+
+    /// Where a window goes when it floats, from the corner of its border.
+    pub fn set_floating(&mut self, id: NodeId, rect: Rect) {
+        if let Some(node) = self.tree.get_mut(id) {
+            node.shape.floating = Some(rect.clamp_to_window());
+        }
+    }
+
+    /// Notes the size that a window chose for floating. It appears in the center.
+    pub fn set_size(&mut self, id: NodeId, width: i32, height: i32) {
+        let Some(shape) = self.tree.get(id).map(|node| node.shape) else {
+            return;
+        };
+        let (area, border) = (self.area, self.config.border_width);
+        let middle =
+            |start: i32, length: i32, size: i32| start + (length - size).max(0) / 2 - border;
+        let (x, y) = shape.floating.map_or_else(
+            || {
+                let x = middle(area.x, area.width, width);
+                (x, middle(area.y, area.height, height))
+            },
+            |old| (old.x, old.y),
+        );
+        self.set_floating(id, Rect::new(x, y, width, height));
     }
 
     pub fn set_area(&mut self, area: Rect) {
@@ -255,6 +412,7 @@ impl State {
         }
         self.detach(desktop, id);
         self.forget(id);
+        self.stack.retain(|&other| other != id);
         self.tree.drop_leaf(id);
         if self.desktop(desktop).focus.is_none() {
             self.refocus(desktop, None);
@@ -302,7 +460,7 @@ impl State {
         let biggest = |fits: &dyn Fn(NodeId) -> bool| {
             let leaves = self.tree.leaves(desktop).into_iter().rev();
             leaves
-                .filter(|&id| fits(id) && self.area_of(id) > 0)
+                .filter(|&id| fits(id) && !self.tree.is_vacant(id) && self.area_of(id) > 0)
                 .max_by_key(|&id| self.area_of(id))
         };
         let at = biggest(&|id| !chosen(id) && !near_private(id))
@@ -357,6 +515,7 @@ impl State {
         for id in self.tree.below(id) {
             self.forget(id);
         }
+        self.restack(id, false);
         // A focused split may be gone too.
         let lost_focus = self.desktop(from).focus.is_none();
         let was_shown = from == self.shown;
@@ -365,20 +524,20 @@ impl State {
                 self.refocus(from, if held_focus { focus } else { Some(id) });
             }
         } else {
-            let followed = held_focus && follow && was_shown;
             let was_empty = self.desktop(to.desktop).focus.is_none();
-            if followed {
+            if held_focus && follow && was_shown {
                 self.show(to.desktop, focus);
-            } else if was_empty {
-                self.refocus(to.desktop, if held_focus { focus } else { Some(id) });
-            }
-            if lost_focus {
                 self.refocus(from, None);
+            } else {
+                if lost_focus {
+                    self.refocus(from, None);
+                }
+                if was_empty {
+                    self.refocus(to.desktop, if held_focus { focus } else { Some(id) });
+                }
             }
-            // An empty desktop may just have become the most recent. bspwm notes
-            // the focus again too, when the X server reports it.
-            if self.shown == to.desktop && (followed || was_empty) {
-                self.refocus(to.desktop, None);
+            if held_focus && was_shown {
+                self.lose_focus(focus);
             }
         }
         self.arrange();
@@ -423,12 +582,16 @@ impl State {
                 }
             }
         }
+        let mut ends = [(on_a, focus_a), (on_b, focus_b)].into_iter();
+        let end = ends.find(|(on, _)| *on == shown);
+        self.lose_focus(end.and_then(|(_, focus)| focus));
         true
     }
 
     /// Moves every window below a node to the next place, but not the focus.
     fn circulate(&mut self, top: NodeId, forward: bool) {
         let mut leaves = self.tree.leaves_below(top);
+        leaves.retain(|&id| !self.tree.is_vacant(id));
         if leaves.len() < 2 {
             return;
         }
@@ -465,7 +628,7 @@ impl State {
             .map(|(id, _)| id)
     }
 
-    fn arrange(&mut self) {
+    pub(crate) fn arrange(&mut self) {
         let Rect {
             x,
             y,
@@ -473,9 +636,10 @@ impl State {
             height,
         } = self.area;
         for desktop in &self.desktops {
-            let gap = desktop.window_gap;
+            let gap = gap_of(&self.config, desktop);
             let rect = Rect::new(x + gap, y + gap, width - gap, height - gap);
-            self.tree.layout(desktop.id, rect);
+            let is_monocle = desktop.layout == Layout::Monocle;
+            self.tree.layout(desktop.id, rect, is_monocle);
         }
     }
 
@@ -483,16 +647,49 @@ impl State {
     /// with the size of the content. That decides between nodes that are nearly
     /// level or equal.
     fn frame(&self, id: NodeId) -> Rect {
-        let cell = self.tree.get(id).map_or(Rect::default(), |node| node.rect);
-        let desktop = self.tree.desktop_of(id);
-        let gap = desktop.map_or(0, |id| self.desktop(id).window_gap);
-        let (bleed, least) = if self.tree.window(id).is_some() {
-            (gap + 2 * self.config.border_width, 1)
-        } else {
-            (gap, 0)
+        let Some(node) = self.tree.get(id) else {
+            return Rect::default();
         };
-        let (width, height) = (cell.width - bleed, cell.height - bleed);
-        Rect::new(cell.x, cell.y, width.max(least), height.max(least))
+        let desktop = self.tree.desktop_of(id);
+        let gap = desktop.map_or(0, |id| gap_of(&self.config, self.desktop(id)));
+        let cell = node.rect;
+        if self.tree.window(id).is_none() {
+            let (width, height) = (cell.width - gap, cell.height - gap);
+            return Rect::new(cell.x, cell.y, width.max(0), height.max(0));
+        }
+        let unknown = Rect::new(
+            self.area.x + self.area.width / 2,
+            self.area.y + self.area.height / 2,
+            0,
+            0,
+        );
+        let floating = node.shape.floating.unwrap_or(unknown);
+        let border = self.border(id);
+        let bleed = gap + 2 * border;
+        let (width, height) = ((cell.width - bleed).max(1), (cell.height - bleed).max(1));
+        match node.shape.mode {
+            Mode::Tiled => Rect::new(cell.x, cell.y, width, height),
+            Mode::PseudoTiled => {
+                let (width, height) = (width.min(floating.width), height.min(floating.height));
+                let x = cell.x - border + (cell.width - gap - width) / 2;
+                let y = cell.y - border + (cell.height - gap - height) / 2;
+                Rect::new(x, y, width, height)
+            }
+            Mode::Floating => floating,
+            Mode::Fullscreen => self.area,
+        }
+    }
+
+    fn border(&self, id: NodeId) -> i32 {
+        let shape = self.tree.get(id).map(|node| node.shape).unwrap_or_default();
+        let desktop = self.tree.desktop_of(id).map(|id| self.desktop(id));
+        let is_monocle = desktop.is_some_and(|desktop| desktop.layout == Layout::Monocle);
+        let is_borderless = self.config.borderless_monocle && is_monocle && shape.is_tiled();
+        if is_borderless || shape.mode == Mode::Fullscreen {
+            0
+        } else {
+            self.config.border_width
+        }
     }
 
     pub(crate) fn area_of(&self, id: NodeId) -> i64 {
@@ -500,21 +697,29 @@ impl State {
         i64::from(frame.width) * i64::from(frame.height)
     }
 
-    /// Where the windows on screen go.
+    /// Where the windows on screen go, from the bottom to the top.
     pub fn placements(&self) -> Vec<Placement> {
-        let leaves = self.tree.leaves(self.shown).into_iter();
-        leaves.map(|id| self.placement(id)).collect()
+        let shown: BTreeSet<_> = self.tree.leaves(self.shown).into_iter().collect();
+        let stack = self.stack.iter().filter(|id| shown.contains(id));
+        stack.map(|&id| self.placement(id)).collect()
+    }
+
+    /// Every window, from the bottom to the top.
+    pub fn stack(&self) -> &[NodeId] {
+        &self.stack
     }
 
     /// Where a window goes when its desktop is on screen.
     pub fn placement(&self, node: NodeId) -> Placement {
-        let border = self.config.border_width;
+        let border = self.border(node);
         let frame = self.frame(node);
+        let shape = self.tree.get(node).map(|node| node.shape);
         let desktop = self.tree.desktop_of(node);
         let focus = desktop.and_then(|desktop| self.desktop(desktop).focus);
         let focused = focus.is_some_and(|focus| self.tree.contains(focus, node));
         Placement {
             node,
+            mode: shape.unwrap_or_default().mode,
             content: Rect {
                 x: frame.x + border,
                 y: frame.y + border,
@@ -595,6 +800,28 @@ impl State {
                 let node = self.desktop(desktop).focus;
                 let done = self.move_to(id, Place { desktop, node }, follow);
                 return done.then_some(false).ok_or_else(String::new);
+            }
+            NodeAction::Move { dx, dy } => {
+                let shape = self.tree.get(id).map(|node| node.shape).unwrap_or_default();
+                let floating = shape.floating.filter(|_| !shape.is_tiled());
+                let rect = floating.ok_or_else(String::new)?;
+                let (x, y) = (rect.x + dx, rect.y + dy);
+                self.set_floating(id, Rect { x, y, ..rect });
+                return Ok(false);
+            }
+            NodeAction::SetMode { mode, toggle } => {
+                self.tree.window(id).ok_or_else(String::new)?;
+                let shape = self.tree.get(id).map(|node| node.shape).unwrap_or_default();
+                let mode = mode.filter(|&mode| !toggle || shape.mode != mode);
+                let done = self.set_mode(id, mode.unwrap_or(shape.last));
+                return done.then_some(true).ok_or_else(String::new);
+            }
+            NodeAction::Preselect { .. }
+            | NodeAction::PreselectRatio(_)
+            | NodeAction::CancelPreselect
+                if self.tree.is_vacant(id) =>
+            {
+                return Err(String::new());
             }
             NodeAction::Preselect { dir, toggle } => {
                 let presel = self.tree.get(id).and_then(|node| node.presel);
@@ -686,6 +913,14 @@ impl State {
         if self.tree.window(id).is_none() {
             return false;
         }
+        let shape = self.tree.get(id).map(|node| node.shape).unwrap_or_default();
+        match shape.mode {
+            Mode::Tiled => {}
+            Mode::PseudoTiled | Mode::Floating => {
+                return shape.floating.is_some() && self.resize_floating(id, sides);
+            }
+            Mode::Fullscreen => return false,
+        }
         let fences = sides.map(|(side, distance)| {
             let fence = side.and_then(|side| self.tree.fence(id, side));
             fence.map(|fence| (fence, distance))
@@ -704,6 +939,29 @@ impl State {
             }
         }
         fences != [None, None]
+    }
+
+    fn resize_floating(&mut self, id: NodeId, sides: [(Option<Direction>, i32); 2]) -> bool {
+        let mut rect = self.frame(id);
+        for (side, distance) in sides {
+            match side {
+                Some(Direction::East) => rect.width = (rect.width + distance).max(1),
+                Some(Direction::South) => rect.height = (rect.height + distance).max(1),
+                Some(Direction::West) => {
+                    let width = (rect.width - distance).max(1);
+                    rect.x += rect.width - width;
+                    rect.width = width;
+                }
+                Some(Direction::North) => {
+                    let height = (rect.height - distance).max(1);
+                    rect.y += rect.height - height;
+                    rect.height = height;
+                }
+                None => {}
+            }
+        }
+        self.set_floating(id, rect);
+        true
     }
 
     /// The desktops that a query is about, and the node if it is about one.
@@ -758,10 +1016,20 @@ impl State {
             ConfigName::SplitRatio => format!("{:.6}", config.split_ratio),
             ConfigName::NormalBorderColor => config.normal_border_color.to_string(),
             ConfigName::FocusedBorderColor => config.focused_border_color.to_string(),
+            ConfigName::BorderlessMonocle => config.borderless_monocle.to_string(),
+            ConfigName::GaplessMonocle => config.gapless_monocle.to_string(),
         }
     }
 
     pub fn apply(&mut self, command: Command) -> Result<Outcome, String> {
+        let result = self.run(command);
+        if std::mem::take(&mut self.lost_focus) && self.focused().is_some() {
+            self.refocus(self.shown, None);
+        }
+        result
+    }
+
+    fn run(&mut self, command: Command) -> Result<Outcome, String> {
         let mut outcome = Outcome::default();
         match command {
             Command::Node { target, actions } => {
@@ -854,6 +1122,8 @@ impl State {
                     ConfigKey::SplitRatio(v) => self.config.split_ratio = v,
                     ConfigKey::NormalBorderColor(v) => self.config.normal_border_color = v,
                     ConfigKey::FocusedBorderColor(v) => self.config.focused_border_color = v,
+                    ConfigKey::BorderlessMonocle(v) => self.config.borderless_monocle = v,
+                    ConfigKey::GaplessMonocle(v) => self.config.gapless_monocle = v,
                 }
                 self.arrange();
             }
@@ -877,10 +1147,18 @@ impl State {
             };
             report += &format!(":{status}{}", desktop.name);
         }
-        report += ":LT";
+        report += match self.desktop(self.shown).layout {
+            Layout::Tiled => ":LT",
+            Layout::Monocle => ":LM",
+        };
         if let Some(node) = self.focused().and_then(|id| self.tree.get(id)) {
-            let is_window = matches!(node.kind, Kind::Leaf(_));
-            report += if is_window { ":TT:G" } else { ":T@:G" };
+            report += match (&node.kind, node.shape.mode) {
+                (Kind::Split { .. }, _) => ":T@:G",
+                (_, Mode::Tiled) => ":TT:G",
+                (_, Mode::PseudoTiled) => ":TP:G",
+                (_, Mode::Floating) => ":TF:G",
+                (_, Mode::Fullscreen) => ":T=:G",
+            };
             let flags = [
                 (node.flags.private, 'P'),
                 (node.flags.locked, 'L'),
@@ -915,6 +1193,7 @@ impl State {
             "marked": node.flags.marked,
             "locked": node.flags.locked,
             "private": node.flags.private,
+            "vacant": self.tree.is_vacant(id),
             "presel": node.presel.map(|presel| json!({
                 "splitDir": presel.dir,
                 "splitRatio": presel.ratio,
@@ -930,6 +1209,9 @@ impl State {
                     "instanceName": window.app_id,
                     "title": window.title,
                     "identifier": window.identifier,
+                    "state": node.shape.mode,
+                    "lastState": node.shape.last,
+                    "floatingRectangle": node.shape.floating,
                 });
             }
             Kind::Split {

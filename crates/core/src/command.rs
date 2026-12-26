@@ -5,9 +5,9 @@
 
 use std::str::FromStr;
 
-use crate::desktop::{DesktopAction, DesktopFilter, DesktopSelector, MonitorAction};
+use crate::desktop::{DesktopAction, DesktopFilter, DesktopSelector, Layout, MonitorAction};
 use crate::selector::{Filter, Selector};
-use crate::{Axis, Color, Direction, NodeId};
+use crate::{Axis, Color, Direction, Mode, NodeId};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
@@ -86,6 +86,16 @@ pub enum NodeAction {
         dx: i32,
         dy: i32,
     },
+    /// Moves a floating window.
+    Move {
+        dx: i32,
+        dy: i32,
+    },
+    /// Without a mode, the one before. With `toggle`, also if it has this one.
+    SetMode {
+        mode: Option<Mode>,
+        toggle: bool,
+    },
     /// Changes the direction of a split, to the other one if there is none.
     Split(Option<Axis>),
     Ratio(f64),
@@ -118,6 +128,8 @@ pub enum ConfigKey {
     SplitRatio(f64),
     NormalBorderColor(Color),
     FocusedBorderColor(Color),
+    BorderlessMonocle(bool),
+    GaplessMonocle(bool),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -127,6 +139,8 @@ pub enum ConfigName {
     SplitRatio,
     NormalBorderColor,
     FocusedBorderColor,
+    BorderlessMonocle,
+    GaplessMonocle,
 }
 
 /// Work the caller has to do, because it reaches outside the core.
@@ -334,6 +348,23 @@ fn node(rest: &[&str]) -> Result<Command, String> {
                     dy,
                 }
             }
+            "-v" | "--move" => {
+                let dx = words.value(|word| word.parse::<i16>().ok())?.into();
+                let dy = words.value(|word| word.parse::<i16>().ok())?.into();
+                NodeAction::Move { dx, dy }
+            }
+            "-t" | "--state" => words.value(|word| {
+                let (word, toggle) = word.strip_prefix('~').map_or((word, false), |w| (w, true));
+                let mode = match word {
+                    "tiled" => Some(Mode::Tiled),
+                    "pseudo_tiled" => Some(Mode::PseudoTiled),
+                    "floating" => Some(Mode::Floating),
+                    "fullscreen" => Some(Mode::Fullscreen),
+                    "" if toggle => None,
+                    _ => return None,
+                };
+                Some(NodeAction::SetMode { mode, toggle })
+            })?,
             "-y" | "--type" => NodeAction::Split(words.value(|word| match word {
                 "next" | "prev" => Some(None),
                 word => axis(word).map(Some),
@@ -404,6 +435,12 @@ fn desktop(rest: &[&str]) -> Result<Command, String> {
             "-b" | "--bubble" => words.value(|word| match word {
                 "next" => Some(DesktopAction::Bubble { forward: true }),
                 "prev" => Some(DesktopAction::Bubble { forward: false }),
+                _ => None,
+            })?,
+            "-l" | "--layout" => words.value(|word| match word {
+                "next" | "prev" => Some(DesktopAction::SetLayout(None)),
+                "tiled" => Some(DesktopAction::SetLayout(Some(Layout::Tiled))),
+                "monocle" => Some(DesktopAction::SetLayout(Some(Layout::Monocle))),
                 _ => None,
             })?,
             "-n" | "--rename" => DesktopAction::Rename(words.value(name)?),
@@ -564,6 +601,8 @@ fn config(rest: &[&str]) -> Result<Command, String> {
         "split_ratio" => ConfigName::SplitRatio,
         "normal_border_color" => ConfigName::NormalBorderColor,
         "focused_border_color" => ConfigName::FocusedBorderColor,
+        "borderless_monocle" => ConfigName::BorderlessMonocle,
+        "gapless_monocle" => ConfigName::GaplessMonocle,
         _ => return Err(format!("config: Unknown setting: '{key}'.\n")),
     };
     let Some(value) = value else {
@@ -581,6 +620,8 @@ fn config(rest: &[&str]) -> Result<Command, String> {
         ConfigName::SplitRatio => fraction(value).map(ConfigKey::SplitRatio),
         ConfigName::NormalBorderColor => Color::parse(value).map(ConfigKey::NormalBorderColor),
         ConfigName::FocusedBorderColor => Color::parse(value).map(ConfigKey::FocusedBorderColor),
+        ConfigName::BorderlessMonocle => boolean(value).map(ConfigKey::BorderlessMonocle),
+        ConfigName::GaplessMonocle => boolean(value).map(ConfigKey::GaplessMonocle),
     };
     let error = || format!("config: {key}: Invalid value: '{value}'.\n");
     let key = parsed.ok_or_else(error)?;

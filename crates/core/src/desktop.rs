@@ -15,9 +15,20 @@ pub struct Desktop {
     pub id: DesktopId,
     pub name: String,
     pub window_gap: i32,
+    #[serde(default)]
+    pub layout: Layout,
     /// A window, or a split with everything below it. A desktop with windows
     /// always has one.
     pub focus: Option<NodeId>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Layout {
+    #[default]
+    Tiled,
+    /// Every tiled window takes the whole desktop, one above the other.
+    Monocle,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -29,6 +40,8 @@ pub enum DesktopAction {
     Bubble {
         forward: bool,
     },
+    /// Without a layout, the other one.
+    SetLayout(Option<Layout>),
     Rename(String),
     /// Leaves its windows to another desktop.
     Remove,
@@ -74,9 +87,10 @@ enum Property {
     Occupied,
     /// The desktop on screen. bspwm calls it active on other monitors.
     Shown,
-    /// Holds for every desktop while there is one monitor and no monocle layout.
+    Layout(Layout),
+    /// Holds for every desktop while there is one monitor.
     Always,
-    /// Holds for no desktop until there are urgent windows and monocle layouts.
+    /// Holds for no desktop until there are urgent windows.
     Never,
 }
 
@@ -95,8 +109,11 @@ impl DesktopFilter {
             Some(match name {
                 "occupied" => Property::Occupied,
                 "focused" | "active" => Property::Shown,
-                "local" | "tiled" | "user_tiled" => Property::Always,
-                "urgent" | "monocle" | "user_monocle" => Property::Never,
+                // Nothing but the user changes the layout.
+                "tiled" | "user_tiled" => Property::Layout(Layout::Tiled),
+                "monocle" | "user_monocle" => Property::Layout(Layout::Monocle),
+                "local" => Property::Always,
+                "urgent" => Property::Never,
                 _ => return None,
             })
         };
@@ -187,6 +204,7 @@ impl State {
             let holds = match property {
                 Property::Occupied => self.tree().root(id).is_some(),
                 Property::Shown => id == self.shown(),
+                Property::Layout(layout) => self.desktop(id).layout == layout,
                 Property::Always => true,
                 Property::Never => false,
             };
@@ -267,6 +285,7 @@ impl State {
             id: DesktopId(self.last_desktop),
             name,
             window_gap: self.config.window_gap,
+            layout: Layout::default(),
             focus: None,
         });
     }
@@ -328,6 +347,18 @@ impl State {
                 (0..last).for_each(|i| self.swap_desktops(i, i + 1));
             }
             DesktopAction::Bubble { forward: false } => self.swap_desktops(at, at - 1),
+            DesktopAction::SetLayout(layout) => {
+                let old = self.desktops[at].layout;
+                let new = layout.unwrap_or(match old {
+                    Layout::Tiled => Layout::Monocle,
+                    Layout::Monocle => Layout::Tiled,
+                });
+                if new == old {
+                    return Err(String::new());
+                }
+                self.desktops[at].layout = new;
+                self.arrange();
+            }
             DesktopAction::Rename(name) => self.desktops[at].name = name,
             DesktopAction::Remove if last == 0 => return Err(String::new()),
             DesktopAction::Remove => {
@@ -385,8 +416,8 @@ impl State {
         json!({
             "name": desktop.name,
             "id": desktop.id,
-            "layout": "tiled",
-            "userLayout": "tiled",
+            "layout": desktop.layout,
+            "userLayout": desktop.layout,
             "windowGap": desktop.window_gap,
             "borderWidth": self.config.border_width,
             "focusedNodeId": desktop.focus.map_or(0, |id| id.0),
