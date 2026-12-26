@@ -837,6 +837,15 @@ test_restarts() {
 	eventually "zbspwm did not load a layout" replaced
 	eventually "the layout from a file is another one" same_tree
 	still_floating
+
+	# Without any hotkeys, one opens the first terminal that there is.
+	printf '#!/bin/sh\nexec "%s" --app-id terminal\n' "$window" >"$dir/bin/xdg-terminal-exec"
+	chmod +x "$dir/bin/xdg-terminal-exec"
+	PATH=$dir/bin:$PATH TERMINAL='' crash --sxhkdrc "$dir/missing"
+	mouse 640,360 +left -left
+	wtype -M alt -k Return -m alt
+	eventually "no terminal opens without hotkeys" windows 2
+	[[ $(class) == terminal ]] || fail "$(class) opened instead of a terminal"
 }
 
 # Too many windows, stuck programs, events and several monitors.

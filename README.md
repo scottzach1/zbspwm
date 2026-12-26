@@ -41,8 +41,8 @@ dev/nested.sh
 `dev/nested.sh` opens river in a window on your current desktop with zbspwm
 running inside it (it also runs `cargo build` itself). It copies your `sxhkdrc`
 with `super` moved to `alt` so it doesn't fight your desktop's bindings, or
-falls back to `Alt+Return` for `$TERMINAL` (default `foot`) if you don't have
-one. Inside the nested session, `bspc` talks to zbspwm instead of your host
+falls back to `Alt+Return` for `$TERMINAL`, or any terminal it finds, if you
+don't have one. Inside the nested session, `bspc` talks to zbspwm instead of your host
 window manager.
 
 Once running, zbspwm runs `~/.config/zbspwm/bspwmrc`, if there is one and it's

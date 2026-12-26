@@ -54,6 +54,11 @@ struct Files {
     sxhkdrc: Option<PathBuf>,
 }
 
+/// Opens the first terminal that is installed. The user's shell may not be like `sh`.
+const ANY_TERMINAL: &str = "sh -c 'for name in xdg-terminal-exec foot ghostty kitty alacritty \
+    konsole gnome-terminal; do command -v $name >/dev/null && exec $name; done; \
+    echo zbspwm: there is no terminal >&2'";
+
 const MISSING: &str = "zbspwm: a file is missing";
 
 /// The files given as arguments, or nothing for the usual ones.
@@ -122,7 +127,7 @@ fn hotkeys(file: Option<&Path>) -> Hotkeys {
     if hotkeys.is_empty() {
         eprintln!("zbspwm: there are no hotkeys, so Alt+Return opens a terminal");
         let terminal = std::env::var("TERMINAL").ok().filter(|t| !t.is_empty());
-        let terminal = terminal.unwrap_or_else(|| "foot".into());
+        let terminal = terminal.unwrap_or_else(|| ANY_TERMINAL.into());
         hotkeys = zbspwm_hotkeys::parse(&format!("alt + Return\n\t{terminal}\n")).0;
     }
     Hotkeys::new(hotkeys)

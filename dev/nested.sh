@@ -31,8 +31,7 @@ sed '/^[^#[:space:]]/ {
 	s/super + alt/ctrl + alt/g
 	s/super + ctrl/ctrl + shift/g
 	s/super/alt/g
-}' "${XDG_CONFIG_HOME:-$HOME/.config}/sxhkd/sxhkdrc" >"$ZBSPWM_HOTKEYS" 2>/dev/null ||
-	printf 'alt + Return\n\t%s\n' "${TERMINAL:-foot}" >"$ZBSPWM_HOTKEYS"
+}' "${XDG_CONFIG_HOME:-$HOME/.config}/sxhkd/sxhkdrc" >"$ZBSPWM_HOTKEYS" 2>/dev/null || true
 # The shell that river starts expands these.
 # shellcheck disable=SC2016
 river -c 'exec "$ZBSPWM" --sxhkdrc "$ZBSPWM_HOTKEYS"'
