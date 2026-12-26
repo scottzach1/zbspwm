@@ -635,7 +635,8 @@ impl State {
         let was_shown = from == self.shown;
         if from == to.desktop {
             if lost_focus {
-                self.refocus(from, if held_focus { focus } else { Some(id) });
+                let moved = Some(id).filter(|&id| !self.tree.is_hidden(id));
+                self.refocus(from, if held_focus { focus } else { moved });
             }
         } else {
             if held_focus && follow && was_shown {

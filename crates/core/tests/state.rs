@@ -830,3 +830,12 @@ fn a_saved_focus_on_a_hidden_window_moves() {
     let loaded = State::from_json(&damaged).unwrap();
     assert_eq!(loaded.focused(), Some(ids[1]));
 }
+
+#[test]
+fn moving_a_hidden_window_never_takes_the_focus_away() {
+    let (mut state, ids) = state(3);
+    run(&mut state, "node @/1 -g hidden").unwrap();
+    // The focused split disappears when its hidden window moves.
+    run(&mut state, "node @/1 -f @/ -n @/2/1").unwrap();
+    assert!(ids[1..].contains(&state.focused().unwrap()));
+}

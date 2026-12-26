@@ -220,7 +220,6 @@ fn random_commands_keep_the_state_whole() {
                 _ => {
                     let text = command(&mut random);
                     at = format!("seed {seed}, step {step}: {text}");
-                    eprintln!("{at}");
                     let words: Vec<_> = text.split(' ').collect();
                     let command = Command::parse(&words).unwrap_or_else(|e| panic!("{at}: {e}"));
                     let outcome = state.apply(command).unwrap_or_default();
