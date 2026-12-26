@@ -108,6 +108,15 @@ week, without missing anything.
   width in monocle and fullscreen. The layout ignores the limit, so
   `query -T` has the whole width as the `rectangle`, while a `node_geometry` event
   has what is on screen. The default is 0, for no limit.
+- `bspc query --placements` is not in bspwm. It lists the windows on screen as JSON,
+  from the bottom to the top, so that a program can find the one at a position. Each has
+  `id`, `identifier`, `className`, `borderWidth`, and `rectangle` for its content, which
+  the border goes around. Positions count from the same corner as in `query -T`.
+  - Hidden windows, tabs behind others and windows that have not chosen their size are
+    left out, and so are bars and menus, which are not windows. What a fullscreen window
+    covers is in the list, below it
+  - A window that only takes sizes such as whole lines can be some pixels smaller than
+    its `rectangle`
 - Rules survive a restart of zbspwm, unless there is a `bspwmrc` to add them
   again. There can be 500, with 500 bytes each, and a longer one is an
   error. bspwm cuts it.

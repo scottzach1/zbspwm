@@ -176,6 +176,8 @@ fn rejects_bad_commands() {
         "query -N -T",
         "query -T",
         "query -T -n .window",
+        "query --placements -d",
+        "query -N --placements",
         "query -N -n .nonsense",
         "config -d a:b window_gap",
         "subscribe -c",
@@ -2537,4 +2539,80 @@ fn others_can_be_activated() {
     for command in ["desktop -a b", "desktop -a d", "node -a"] {
         assert_eq!(run(&mut state, command), Err(String::new()), "{command}");
     }
+}
+
+#[test]
+fn placements_tell_what_covers_what() {
+    let mut state = State::default();
+    state.set_area(Rect::new(0, 0, 1000, 600));
+    assert_eq!(run(&mut state, "query --placements").unwrap(), "[]\n");
+    let mut open = |name: &str| {
+        state.add_window(Window {
+            app_id: name.into(),
+            identifier: format!("id-{name}"),
+            ..Window::default()
+        })
+    };
+    let ids = ["tiled", "above", "hidden", "tab", "new"].map(&mut open);
+    let names = |state: &mut State| {
+        let placed = run(state, "query --placements").unwrap();
+        let placed: Vec<serde_json::Value> = serde_json::from_str(&placed).unwrap();
+        let names = placed.iter().map(|p| p["className"].as_str().unwrap());
+        (names.collect::<Vec<_>>().join(" "), placed)
+    };
+    run(&mut state, &format!("node {} -g hidden", ids[2].0)).unwrap();
+    // This one has not chosen its size yet.
+    run(&mut state, &format!("node {} -t floating", ids[4].0)).unwrap();
+    run(&mut state, &format!("node {} -t floating", ids[1].0)).unwrap();
+    state.set_size(ids[1], 300, 200);
+    run(&mut state, "config border_width 2").unwrap();
+    let (order, placed) = names(&mut state);
+    assert_eq!(order, "tiled tab above");
+    let above = placed.last().unwrap();
+    let expected = serde_json::json!({
+        "id": ids[1].0,
+        "identifier": "id-above",
+        "className": "above",
+        "rectangle": state.placement(ids[1]).content,
+        "borderWidth": 2,
+    });
+    assert_eq!(*above, expected);
+    assert_eq!(above["rectangle"]["width"], 300);
+    // Fullscreen covers all but a window in a higher layer, and has no border.
+    run(&mut state, &format!("node {} -l above", ids[1].0)).unwrap();
+    run(&mut state, &format!("node {} -t fullscreen", ids[0].0)).unwrap();
+    let (order, placed) = names(&mut state);
+    assert!(order.ends_with("tiled above"), "{order}");
+    let whole = serde_json::json!({ "x": 0, "y": 0, "width": 1000, "height": 600 });
+    let fullscreen = &placed[placed.len() - 2];
+    assert_eq!(fullscreen["rectangle"], whole);
+    assert_eq!(fullscreen["borderWidth"], 0);
+    run(&mut state, &format!("node {} -t tiled", ids[0].0)).unwrap();
+    // Only one tab is on screen, and nothing of another desktop.
+    run(&mut state, &format!("node {} -f", ids[0].0)).unwrap();
+    run(&mut state, "node @/ -g tabbed=on").unwrap();
+    assert_eq!(names(&mut state).0, "tiled above");
+    run(&mut state, "monitor -a other").unwrap();
+    run(&mut state, "desktop -f other").unwrap();
+    assert_eq!(names(&mut state).0, "");
+}
+
+#[test]
+fn placements_are_on_every_monitor() {
+    let mut state = State::default();
+    state.set_screens(&[screen("left", 0), screen("right", 1000)]);
+    run(&mut state, "config border_width 1").unwrap();
+    run(&mut state, "config window_gap 0").unwrap();
+    for monitor in ["left", "right"] {
+        run(&mut state, &format!("monitor -f {monitor}")).unwrap();
+        state.add_window(Window::default());
+    }
+    let placed = run(&mut state, "query --placements").unwrap();
+    let placed: Vec<serde_json::Value> = serde_json::from_str(&placed).unwrap();
+    let mut left: Vec<_> = placed
+        .iter()
+        .map(|p| p["rectangle"]["x"].as_i64())
+        .collect();
+    left.sort_unstable();
+    assert_eq!(left, [Some(1), Some(1001)]);
 }
