@@ -34,6 +34,8 @@ pub enum Command {
     Scratchpad(Pattern),
     QueryTree(Target),
     QueryNodes(Query),
+    /// The windows on screen, from the bottom to the top.
+    QueryPlacements,
     QueryDesktops {
         query: Query,
         names: bool,
@@ -744,6 +746,7 @@ fn query(rest: &[&str]) -> Result<Command, String> {
     };
     let (mut trees, mut monitors, mut desktops, mut nodes) = (0, 0, 0, 0);
     let mut names = false;
+    let mut has_placements = false;
     let mut from = Target::Everything;
     let mut target = None;
     let (mut monitor_filter, mut desktop_filter, mut node_filter) = (None, None, None);
@@ -775,6 +778,7 @@ fn query(rest: &[&str]) -> Result<Command, String> {
                 }
             }
             "--names" => names = true,
+            "--placements" => has_placements = true,
             "-m" | "--monitor" => match words.next_value() {
                 None => target = Some(Target::Monitor(None)),
                 Some(word) if word.starts_with('.') => {
@@ -814,6 +818,12 @@ fn query(rest: &[&str]) -> Result<Command, String> {
                 ));
             }
         }
+    }
+    if has_placements {
+        return match rest {
+            [_] => Ok(Command::QueryPlacements),
+            _ => Err("query --placements: No other options are possible.\n".into()),
+        };
     }
     if names && monitors + desktops == 0 {
         return Err("query: --names only applies to -M and -D.\n".into());

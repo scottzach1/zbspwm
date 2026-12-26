@@ -186,6 +186,7 @@ floats() {
 	local x y w h
 	read -r x y w h <<<"$(focused_window | jq -r '.client.floatingRectangle | "\(.x) \(.y) \(.width) \(.height)"')"
 	[[ $h != null && $((2 * (x - $1) + w + 3)) -ge 1281 && $((2 * (x - $1) + w + 3)) -le 1283 ]] || return 1
+	[[ $(bspc query --placements | jq -r '.[-1].rectangle | "\(.x) \(.y) \(.width) \(.height)"') == "$((x + 1)) $((y + 1)) $w $h" ]] || return 1
 	grim -t ppm "$dir/screen"
 	[[ $(at "$x" "$y") == 00ff00 && $(at $((x + w + 1)) $((y + h + 1))) == 00ff00 ]]
 }

@@ -2025,6 +2025,9 @@ impl State {
                 };
                 outcome.reply = format!("{tree}\n");
             }
+            Command::QueryPlacements => {
+                outcome.reply = format!("{}\n", self.describe_placements());
+            }
             Command::QueryNodes(query) => {
                 let ids = self.query_nodes(&query)?;
                 if ids.is_empty() {
@@ -2180,6 +2183,26 @@ impl State {
             },
             "desktops": desktops.map(|d| self.describe_desktop(d)).collect::<Value>(),
         })
+    }
+
+    /// Every window on screen that has a size, from the bottom to the top.
+    fn describe_placements(&self) -> Value {
+        let mut placements = self.placements();
+        placements.retain(|placement| placement.content.width > 0 && placement.content.height > 0);
+        let describe = |placement: Placement| {
+            let window = match self.tree.get(placement.node).map(|node| &node.kind) {
+                Some(Kind::Leaf(window)) => window,
+                _ => return None,
+            };
+            Some(json!({
+                "id": placement.node.0,
+                "identifier": window.identifier,
+                "className": window.app_id,
+                "rectangle": placement.content,
+                "borderWidth": placement.border,
+            }))
+        };
+        placements.into_iter().filter_map(describe).collect()
     }
 
     /// A node in the shape of `bspc query -T -n`.

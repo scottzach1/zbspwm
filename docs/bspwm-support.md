@@ -146,6 +146,7 @@ zbspwm reads it itself, so `sxhkd` doesn't run.
 
 - Tabs: `node --tab`, `node --untab`, the flag `tabbed` and the setting `tab_height`
 - `node --emphasis 2`, which balances with one window counting for two
+- `query --placements`, which tells where the windows on screen are, and which is above
 - `scratchpad NAME`, to show and hide a window
 - `lone_window_max_width`, so that one window doesn't fill a very wide monitor
 - The layout survives when zbspwm crashes

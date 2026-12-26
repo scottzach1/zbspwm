@@ -401,6 +401,7 @@ impl River {
             command,
             Command::QueryTree(_)
                 | Command::QueryNodes(_)
+                | Command::QueryPlacements
                 | Command::QueryDesktops { .. }
                 | Command::QueryMonitors { .. }
                 | Command::GetReport

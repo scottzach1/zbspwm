@@ -220,6 +220,7 @@ const OTHERS: &[&str] = &[
     "config removal_adjustment false",
     "config directional_focus_tightness low",
     "query -T -m",
+    "query --placements",
     "query -N -n NODE",
     "query -D -d DESKTOP",
 ];
