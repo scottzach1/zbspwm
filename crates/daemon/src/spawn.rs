@@ -11,7 +11,7 @@ use rustix::process::{WaitOptions, wait};
 pub fn start(program: &str, socket: &Path) {
     let child = Command::new(program)
         .env("BSPWM_SOCKET", socket)
-        .env_remove(UNLOCKED)
+        .env_remove(LOCKED)
         .stdin(Stdio::null())
         .spawn();
     if let Err(error) = child {
@@ -19,24 +19,22 @@ pub fn start(program: &str, socket: &Path) {
     }
 }
 
-/// Set for the next zwm if the session was not locked during a restart.
-const UNLOCKED: &str = "ZWM_UNLOCKED";
+/// Tells the next zwm about the lock screen during a restart.
+const LOCKED: &str = "ZWM_LOCKED";
 
-/// Whether the zwm that this one replaced knew that the session was unlocked.
-pub fn was_unlocked() -> bool {
-    std::env::var_os(UNLOCKED).is_some()
+/// Whether the session may have been locked when this zwm replaced another one, or
+/// nothing if it did not.
+pub fn was_locked() -> Option<bool> {
+    std::env::var_os(LOCKED).map(|value| value != "0")
 }
 
 /// Replaces this process with a new zwm. Only returns if that fails.
-pub fn restart(unlocked: bool) -> io::Error {
+pub fn restart(locked: bool) -> io::Error {
     // By name, so that a newly installed zwm is used.
     let mut args = std::env::args_os();
     let mut command = Command::new(args.next().unwrap_or_else(|| "zwm".into()));
-    command.args(args).env_remove(UNLOCKED);
-    if unlocked {
-        command.env(UNLOCKED, "1");
-    }
-    command.exec()
+    let locked = if locked { "1" } else { "0" };
+    command.args(args).env(LOCKED, locked).exec()
 }
 
 /// Lets go of programs that have ended, including those started before a restart.

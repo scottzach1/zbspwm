@@ -30,15 +30,25 @@ fn would_block<T>(result: Result<T, WaylandError>) -> Result<bool, WaylandError>
     }
 }
 
-/// Returns when a new zwm should replace this one, and whether the session is
-/// certainly unlocked.
+/// Saves the layout if it may have changed.
+fn save(river: &mut River, saved: &mut Saved) {
+    if let Some(state) = river.take_unsaved()
+        && let Err(error) = state.and_then(|s| saved.save(s).map_err(|e| e.to_string()))
+    {
+        // Losing the layout later is better than losing the session now.
+        eprintln!("zwm: cannot save the layout: {error}");
+    }
+}
+
+/// Returns when a new zwm should replace this one, and whether the session may be
+/// locked.
 fn run() -> Result<bool, Box<dyn Error>> {
     let variable = |name| std::env::var_os(name);
     let display = variable("WAYLAND_DISPLAY").unwrap_or_default();
     let path = socket::path(variable("XDG_RUNTIME_DIR").as_deref(), Some(&display))?;
     let mut saved = Saved::new(path.with_extension("json"), &path.with_file_name(&display))?;
     let earlier = saved.load();
-    let maybe_locked = earlier.is_some() && !spawn::was_unlocked();
+    let maybe_locked = spawn::was_locked().unwrap_or(earlier.is_some());
     let connection = Connection::connect_to_env()?;
     let mut queue = connection.new_event_queue();
     let mut river = River::new(
@@ -59,17 +69,17 @@ fn run() -> Result<bool, Box<dyn Error>> {
         match river.status() {
             Status::Waiting => {}
             Status::Refused => return Err("another window manager is already running".into()),
-            Status::Finished => return Ok(!river.is_locked()),
+            Status::Finished => {
+                save(&mut river, &mut saved);
+                return Ok(river.is_locked());
+            }
             Status::Running if socket.is_none() => socket = Some(Socket::bind(path.clone())?),
             Status::Running => {}
         }
         if river.is_quitting() {
             saved.delete();
-        } else if let Some(state) = river.take_unsaved() {
-            // Losing the layout later is better than losing the session now.
-            if let Err(error) = state.and_then(|s| saved.save(s).map_err(|e| e.to_string())) {
-                eprintln!("zwm: cannot save the layout: {error}");
-            }
+        } else {
+            save(&mut river, &mut saved);
         }
         spawn::reap();
         // River may be too busy to take everything at once.
@@ -108,14 +118,17 @@ fn run() -> Result<bool, Box<dyn Error>> {
             drop(events);
         }
         queue.dispatch_pending(&mut river)?;
-        if let Some(socket) = &mut socket {
+        // Once river has let go, a command would be lost.
+        if let Some(socket) = &mut socket
+            && river.status() == Status::Running
+        {
             socket.serve(|args| river.command(args));
         }
     }
 }
 
 fn main() -> ExitCode {
-    let error = run().map_or_else(|error| error, |unlocked| spawn::restart(unlocked).into());
+    let error = run().map_or_else(|error| error, |locked| spawn::restart(locked).into());
     eprintln!("zwm: {error}");
     ExitCode::FAILURE
 }
