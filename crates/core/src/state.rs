@@ -38,6 +38,7 @@ impl fmt::Display for Color {
 
 /// Defaults are bspwm's.
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Config {
     pub border_width: i32,
     pub window_gap: i32,
@@ -76,7 +77,9 @@ pub struct Placement {
     pub color: Color,
 }
 
+/// An older zwm may have saved it, so what is missing gets its default.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct State {
     tree: Tree,
     config: Config,
@@ -112,13 +115,15 @@ impl State {
         }
         let exists = |id: &NodeId| state.tree.get(*id).is_some();
         state.focus = state.focus.filter(exists);
-        state.needle.set(state.needle.get().filter(exists));
         let mut history: Vec<_> = state.history.iter().copied().filter(exists).collect();
         let mut seen = std::collections::BTreeSet::new();
         history.reverse();
         history.retain(|&id| seen.insert(id));
         history.reverse();
         state.history = history;
+        let needle = state.needle.get();
+        let needle = needle.filter(|id| state.history.contains(id));
+        state.needle.set(needle);
         state.focus_something();
         Some(state)
     }

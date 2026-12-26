@@ -10,8 +10,8 @@ use crate::{Direction, Flag, Rect};
 /// The smallest cell bspwm gives a window.
 const MIN_CELL: i32 = 32;
 
-/// The most nodes accepted from a file, for over 500 windows.
-const MAX_LOADED: usize = 1024;
+/// The most nodes accepted from a file, for over 4000 windows.
+const MAX_LOADED: usize = 8192;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct NodeId(pub u32);
@@ -51,6 +51,7 @@ pub struct Presel {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Flags {
     /// Only there to be selected.
     pub marked: bool,
@@ -82,6 +83,7 @@ impl Flags {
 pub struct Node {
     pub parent: Option<NodeId>,
     pub presel: Option<Presel>,
+    #[serde(default)]
     pub flags: Flags,
     /// Not saved. The next layout works it out again.
     #[serde(skip)]

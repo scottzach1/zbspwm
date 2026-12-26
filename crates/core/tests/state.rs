@@ -366,8 +366,7 @@ fn rejects_damaged_saved_state() {
     }
     assert!(State::from_json(&good[..good.len() / 2]).is_none());
 
-    assert!(State::from_json(&self::state(500).0.to_json().unwrap()).is_some());
-    assert!(State::from_json(&self::state(600).0.to_json().unwrap()).is_none());
+    assert!(State::from_json(&self::state(600).0.to_json().unwrap()).is_some());
 
     // The same single window as node 1, which is fine, and as node 0.
     let mut state = State::default();
@@ -379,6 +378,23 @@ fn rejects_damaged_saved_state() {
     assert_eq!(zero.matches(":0,").count(), good.matches(":0,").count() + 1);
     assert!(zero.contains("{\"0\":"), "{zero}");
     assert!(State::from_json(&zero).is_none());
+}
+
+#[test]
+fn loads_the_state_of_an_older_zwm() {
+    let (state, ids) = state(2);
+    let mut old: serde_json::Value = serde_json::from_str(&state.to_json().unwrap()).unwrap();
+    for name in ["focus", "history_paused", "needle"] {
+        old.as_object_mut().unwrap().remove(name).unwrap();
+    }
+    old["config"].as_object_mut().unwrap().remove("window_gap");
+    for node in old["tree"]["nodes"].as_object_mut().unwrap().values_mut() {
+        node.as_object_mut().unwrap().remove("flags").unwrap();
+        node.as_object_mut().unwrap().remove("presel").unwrap();
+    }
+    let loaded = State::from_json(&old.to_string()).unwrap();
+    assert_eq!(loaded.to_json().unwrap(), state.to_json().unwrap());
+    assert_eq!(loaded.focused(), Some(ids[1]));
 }
 
 #[test]
@@ -395,4 +411,11 @@ fn repairs_a_stale_focus_history() {
     let empty = lost.replace("\"history\":[1,2]", "\"history\":[]");
     assert_ne!(empty, lost);
     assert_eq!(State::from_json(&empty).unwrap().focused(), Some(ids[0]));
+    // A walk through the history cannot be at a node that is not in it.
+    let astray = text
+        .replace("\"history\":[1,2]", "\"history\":[2]")
+        .replace("\"needle\":null", "\"needle\":1");
+    assert!(astray.contains("\"needle\":1"));
+    let loaded = State::from_json(&astray).unwrap().to_json().unwrap();
+    assert!(loaded.contains("\"needle\":null"), "{loaded}");
 }
