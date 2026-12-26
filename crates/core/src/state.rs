@@ -16,7 +16,7 @@ use crate::{
     Target, Tree, Window,
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Color {
     pub r: u8,
     pub g: u8,
@@ -52,6 +52,9 @@ pub struct Config {
     pub focused_border_color: Color,
     pub borderless_monocle: bool,
     pub gapless_monocle: bool,
+    /// Whether to colour the place that a preselection keeps for the next window.
+    pub presel_feedback: bool,
+    pub presel_feedback_color: Color,
     pub focus_follows_pointer: bool,
     /// What has to be held for the actions of the mouse buttons.
     pub pointer_modifier: Modifier,
@@ -77,6 +80,12 @@ impl Default for Config {
             },
             borderless_monocle: false,
             gapless_monocle: false,
+            presel_feedback: true,
+            presel_feedback_color: Color {
+                r: 0xf4,
+                g: 0xd7,
+                b: 0x75,
+            },
             focus_follows_pointer: false,
             pointer_modifier: Modifier::Mod4,
             pointer_actions: [
@@ -924,6 +933,39 @@ impl State {
         stack.map(|&id| self.placement(id)).collect()
     }
 
+    /// The places on screen that preselections keep for the next window, and their
+    /// colour. They go above the tiled windows and below the others.
+    pub fn preselected(&self) -> (Vec<Rect>, Color) {
+        let desktop = self.desktop(self.shown);
+        let color = self.config.presel_feedback_color;
+        if desktop.layout == Layout::Monocle || !self.config.presel_feedback {
+            return (Vec::new(), color);
+        }
+        let gap = gap_of(&self.config, desktop);
+        let place = |id: NodeId| {
+            let node = self.tree.get(id)?;
+            let Presel { dir, ratio } = node.presel?;
+            let Rect { x, y, .. } = node.rect;
+            let (width, height) = (node.rect.width - gap, node.rect.height - gap);
+            let part = |share: f64, length: i32| (share * f64::from(length)) as i32;
+            let rect = match dir {
+                Direction::North => Rect::new(x, y, width, part(ratio, height)),
+                Direction::West => Rect::new(x, y, part(ratio, width), height),
+                Direction::South => {
+                    let size = part(1.0 - ratio, height);
+                    Rect::new(x, y + height - size, width, size)
+                }
+                Direction::East => {
+                    let size = part(1.0 - ratio, width);
+                    Rect::new(x + width - size, y, size, height)
+                }
+            };
+            Some(rect).filter(|rect| rect.width > 0 && rect.height > 0)
+        };
+        let nodes = self.tree.on_desktop(self.shown).into_iter();
+        (nodes.filter_map(place).collect(), color)
+    }
+
     /// Every window, from the bottom to the top.
     pub fn stack(&self) -> &[NodeId] {
         &self.stack
@@ -1256,6 +1298,8 @@ impl State {
             ConfigName::FocusedBorderColor => config.focused_border_color.to_string(),
             ConfigName::BorderlessMonocle => config.borderless_monocle.to_string(),
             ConfigName::GaplessMonocle => config.gapless_monocle.to_string(),
+            ConfigName::PreselFeedback => config.presel_feedback.to_string(),
+            ConfigName::PreselFeedbackColor => config.presel_feedback_color.to_string(),
             ConfigName::FocusFollowsPointer => config.focus_follows_pointer.to_string(),
             ConfigName::PointerModifier => config.pointer_modifier.name().into(),
             ConfigName::PointerAction(button) => config.pointer_actions[button].name().into(),
@@ -1377,6 +1421,8 @@ impl State {
                     ConfigKey::FocusedBorderColor(v) => self.config.focused_border_color = v,
                     ConfigKey::BorderlessMonocle(v) => self.config.borderless_monocle = v,
                     ConfigKey::GaplessMonocle(v) => self.config.gapless_monocle = v,
+                    ConfigKey::PreselFeedback(v) => self.config.presel_feedback = v,
+                    ConfigKey::PreselFeedbackColor(v) => self.config.presel_feedback_color = v,
                     ConfigKey::FocusFollowsPointer(v) => self.config.focus_follows_pointer = v,
                     ConfigKey::PointerModifier(v) => self.config.pointer_modifier = v,
                     ConfigKey::PointerAction(button, v) => self.config.pointer_actions[button] = v,

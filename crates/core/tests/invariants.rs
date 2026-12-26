@@ -149,6 +149,7 @@ const OTHERS: &[&str] = &[
     "wm -h on",
     "config window_gap 30",
     "config focus_follows_pointer true",
+    "config presel_feedback false",
     "config -d DESKTOP window_gap 0",
     "query -T -m",
     "query -N -n NODE",

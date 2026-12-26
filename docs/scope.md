@@ -132,6 +132,8 @@ week, without missing anything.
   focus this way also takes the keyboard from a bar or launcher that shares it.
 - Resizing a floating window respects its smallest and largest size, but not the
   steps or aspect ratio that X11 programs can ask for, which river does not tell.
+- A click on the colour of a preselection reaches the window below it. In bspwm the
+  colour is a window of its own, which only takes the focus to that node.
 - Any button on a window focuses it, as with bspwm's `click_to_focus any`, and the
   window sees the click. That setting, `swallow_first_click`,
   `pointer_motion_interval` and `pointer_follows_focus` do not exist.

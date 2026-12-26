@@ -31,6 +31,9 @@ pub fn check(state: &State, windows: usize, at: &str) {
         let is_shown = tree.desktop_of(id) == Some(state.shown());
         assert!(!is_sticky || is_shown, "{at}: {id:?} is sticky");
     }
+    let (places, _) = state.preselected();
+    let is_small = |place: &zbspwm_core::Rect| place.width < 1 || place.height < 1;
+    assert!(!places.iter().any(is_small), "{at}: place without a size");
     let stack: BTreeSet<_> = state.stack().iter().copied().collect();
     assert_eq!(stack, seen, "{at}: windows in the stack");
     assert_eq!(state.stack().len(), windows, "{at}: size of the stack");

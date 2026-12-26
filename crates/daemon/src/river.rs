@@ -5,16 +5,24 @@ use std::os::fd::AsFd;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+use wayland_client::protocol::wl_buffer::WlBuffer;
+use wayland_client::protocol::wl_compositor::WlCompositor;
+use wayland_client::protocol::wl_region::WlRegion;
 use wayland_client::protocol::wl_registry::{self, WlRegistry};
+use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_client::{
     Connection, Dispatch, Proxy, QueueHandle, delegate_noop, event_created_child,
 };
+use wayland_protocols::wp::single_pixel_buffer::v1::client::wp_single_pixel_buffer_manager_v1::WpSinglePixelBufferManagerV1;
+use wayland_protocols::wp::viewporter::client::wp_viewport::WpViewport;
+use wayland_protocols::wp::viewporter::client::wp_viewporter::WpViewporter;
 use zbspwm_core::{
     Color, Command, Drag, Effect, Mode, NodeId, Placement, PointerAction, Rect, RuleAction, State,
     Window, Wishes,
 };
 use zbspwm_hotkeys::{Hotkeys, Key};
 
+use crate::paint::Painter;
 use crate::process::{self, Process};
 use crate::protocol::layer_shell::river_layer_shell_output_v1::{self, RiverLayerShellOutputV1};
 use crate::protocol::layer_shell::river_layer_shell_seat_v1::{self, RiverLayerShellSeatV1};
@@ -23,6 +31,7 @@ use crate::protocol::window_management::river_node_v1::RiverNodeV1;
 use crate::protocol::window_management::river_output_v1::{self, RiverOutputV1};
 use crate::protocol::window_management::river_pointer_binding_v1::{self, RiverPointerBindingV1};
 use crate::protocol::window_management::river_seat_v1::{self, Modifiers, RiverSeatV1};
+use crate::protocol::window_management::river_shell_surface_v1::RiverShellSurfaceV1;
 use crate::protocol::window_management::river_window_manager_v1::{self, RiverWindowManagerV1};
 use crate::protocol::window_management::river_window_v1::{
     self, Capabilities, Edges, RiverWindowV1,
@@ -225,8 +234,12 @@ pub struct River {
     /// What the last manage sequence decided. Render sequences use this, because
     /// a command may have changed the state since, while windows have not.
     shown: Vec<Placement>,
-    /// The windows as river stacks them, from the bottom to the top.
-    stacked: Vec<NodeId>,
+    /// The coloured places that belong to it.
+    preselected: (Vec<Rect>, Color),
+    painter: Painter,
+    /// The windows as river stacks them, from the bottom to the top. The coloured
+    /// places are where there is none.
+    stacked: Vec<Option<NodeId>>,
     /// The state may have changed since `take_unsaved`.
     unsaved: bool,
     /// The state is from an earlier zbspwm, whose windows are not matched yet.
@@ -265,6 +278,8 @@ impl River {
             chain_ends: None,
             repeats: None,
             shown: Vec::new(),
+            preselected: Default::default(),
+            painter: Painter::default(),
             stacked: Vec::new(),
             closing: Vec::new(),
             socket,
@@ -415,6 +430,7 @@ impl River {
         }
         if !self.is_waiting() {
             self.shown = self.state.placements();
+            self.preselected = self.state.preselected();
         }
         if let Some(output) = self.outputs.first().filter(|output| output.is_ready()) {
             for placement in &self.shown {
@@ -776,10 +792,20 @@ impl River {
             manager.render_finish();
             return;
         }
-        let stacked: Vec<_> = self.shown.iter().map(|p| p.node).collect();
+        self.painter.paint(&self.preselected, manager, &self.queue);
+        let nodes = |shown: &[Placement]| shown.iter().map(|p| Some(p.node)).collect();
+        let is_tiled = |p: &Placement| matches!(p.mode, Mode::Tiled | Mode::PseudoTiled);
+        let tiled = self.shown.partition_point(is_tiled);
+        let mut stacked: Vec<_> = nodes(&self.shown[..tiled]);
+        // One for each, so that a new one counts as a change.
+        stacked.extend(self.preselected.0.iter().map(|_| None));
+        stacked.extend(nodes(&self.shown[tiled..]));
         if stacked != self.stacked {
+            let mut places = self.painter.nodes();
             for node in &stacked {
-                if let Some(window) = self.windows.iter().find(|w| w.node == Some(*node)) {
+                if node.is_none() {
+                    places.next().into_iter().for_each(RiverNodeV1::place_top);
+                } else if let Some(window) = self.windows.iter().find(|w| w.node == *node) {
                     window.render.place_top();
                 }
             }
@@ -853,6 +879,12 @@ impl Dispatch<WlRegistry, ()> for River {
         } else if interface == RiverLayerShellV1::interface().name && version >= LAYER_SHELL_VERSION
         {
             river.layer_shell = Some(registry.bind(name, LAYER_SHELL_VERSION, queue, ()));
+        } else if interface == WlCompositor::interface().name && version >= 4 {
+            river.painter.compositor = Some(registry.bind(name, 4, queue, ()));
+        } else if interface == WpSinglePixelBufferManagerV1::interface().name {
+            river.painter.pixels = Some(registry.bind(name, 1, queue, ()));
+        } else if interface == WpViewporter::interface().name {
+            river.painter.viewporter = Some(registry.bind(name, 1, queue, ()));
         }
     }
 }
@@ -1168,5 +1200,14 @@ impl Dispatch<RiverXkbBindingsSeatV1, ()> for River {
 }
 
 delegate_noop!(River: RiverNodeV1);
+delegate_noop!(River: RiverShellSurfaceV1);
+delegate_noop!(River: WlCompositor);
+delegate_noop!(River: WlRegion);
+delegate_noop!(River: WpSinglePixelBufferManagerV1);
+delegate_noop!(River: WpViewporter);
+delegate_noop!(River: WpViewport);
+// Nothing depends on when river lets go of a pixel, or on the outputs it is on.
+delegate_noop!(River: ignore WlBuffer);
+delegate_noop!(River: ignore WlSurface);
 delegate_noop!(River: RiverXkbBindingsV1);
 delegate_noop!(River: RiverLayerShellV1);

@@ -1345,3 +1345,56 @@ fn only_some_commands_choose_the_focus() {
         assert_eq!(chooses(command), expected, "{command}");
     }
 }
+
+#[test]
+fn a_preselection_colours_the_place_of_the_next_window() {
+    let (mut state, ids) = state(1);
+    run(&mut state, "config window_gap 10").unwrap();
+    run(&mut state, "config presel_feedback_color #ff0000").unwrap();
+    assert!(state.preselected().0.is_empty());
+    // The window has the frame 980x580 at 110,60.
+    for (command, expected) in [
+        ("node -p west -o 0.25", Rect::new(110, 60, 245, 580)),
+        ("node -p north", Rect::new(110, 60, 980, 145)),
+        ("node -p south", Rect::new(110, 205, 980, 435)),
+        ("node -p east", Rect::new(355, 60, 735, 580)),
+    ] {
+        run(&mut state, command).unwrap();
+        let (places, color) = state.preselected();
+        assert_eq!(places, [expected], "{command}");
+        assert_eq!(color, Color::parse("#ff0000").unwrap());
+    }
+    run(&mut state, "monitor -d a b").unwrap();
+    for (off, on) in [
+        ("desktop -f b", "desktop -f a"),
+        ("desktop -l monocle", "desktop -l tiled"),
+        (
+            "config presel_feedback false",
+            "config presel_feedback true",
+        ),
+    ] {
+        run(&mut state, off).unwrap();
+        assert!(state.preselected().0.is_empty(), "{off}");
+        run(&mut state, on).unwrap();
+        assert_eq!(state.preselected().0.len(), 1, "{on}");
+    }
+    run(&mut state, &format!("node 0x{:X} -p cancel", ids[0].0)).unwrap();
+    assert!(state.preselected().0.is_empty());
+}
+
+#[test]
+fn every_preselection_on_the_desktop_has_a_place() {
+    let (mut state, _) = state(2);
+    run(&mut state, "config window_gap 100").unwrap();
+    run(&mut state, "monitor -d a b").unwrap();
+    // Only the gap of the desktop counts. The windows are 485 wide, side by side.
+    run(&mut state, "config -d a window_gap 10").unwrap();
+    run(&mut state, "node @/ -p north -o 0.25").unwrap();
+    run(&mut state, "node @/2 -p west -o 0.4").unwrap();
+    let split = Rect::new(110, 60, 980, 145);
+    let window = Rect::new(605, 60, 194, 580);
+    assert_eq!(state.preselected().0, [split, window]);
+    // None for a node without any room.
+    run(&mut state, "config -d a window_gap 400").unwrap();
+    assert!(state.preselected().0.is_empty());
+}

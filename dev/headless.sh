@@ -359,6 +359,47 @@ bspc node last -f
 eventually "the hidden window did not come back" in_place 6
 windows "$count" || fail "hiding a window closed one"
 
+# A preselection colours the place of the next window, below floating ones and
+# without catching clicks.
+read -r node other <<<"$(tree | jq -r '.focusedNodeId as $f
+	| "\($f) \(first(.. | select(.client? != null and .id != $f)).id)"')"
+bspc config presel_feedback_color '#0000ff'
+bspc node "$node" -p east -o 0.75
+read -r x y <<<"$(focused_window | jq -r '.rectangle | "\(.x + .width - 30) \(.y + 30)"')"
+looks() { grim -t ppm "$dir/screen" && [[ $(at "$x" "$y") == "$1" ]]; }
+looks_not() { ! looks "$1"; }
+eventually "the preselection has no colour" looks 0000ff
+bspc node "$other" -f
+mouse "$x,$y" +left -left
+focused() { [[ $(tree | jq .focusedNodeId) == "$1" ]]; }
+eventually "a click did not get through the preselection" focused "$node"
+bspc node "$node" -p west
+eventually "the preselection did not move" looks_not 0000ff
+# The layout changes with the other window, which covers the place as soon as it
+# does not have one there itself.
+to_place() {
+	read -r x y <<<"$(tree | jq -r --argjson id "$node" '.. | select(.id? == $id).rectangle | "\(.x + 30) \(.y + 30)"')"
+}
+to_place
+eventually "the moved preselection has no colour" looks 0000ff
+bspc node "$other" -t fullscreen -f
+to_place
+sleep 0.3
+eventually "the preselection is above a fullscreen window" looks_not 0000ff
+bspc node "$other" -t floating
+eventually "the preselection is not back" looks 0000ff
+read -r left top <<<"$(tree | jq -r --argjson id "$other" '.. | select(.id? == $id and .client?).client.floatingRectangle | "\(.x) \(.y)"')"
+bspc node "$other" -v $((x - left - 20)) $((y - top - 20))
+eventually "the preselection is above a floating window" looks_not 0000ff
+bspc node "$other" -t tiled
+to_place
+eventually "the preselection is not back in the layout" looks 0000ff
+bspc node "$node" -f
+bspc wm -r
+eventually "the preselection did not survive a restart" looks 0000ff
+bspc node "$node" -p cancel
+eventually "a cancelled preselection is still there" looks_not 0000ff
+
 # Rules, with a hidden window that is on whichever desktop is shown. The windows
 # that follow have wishes instead.
 bspc rule -a dropdown sticky=on state=floating hidden=on
@@ -519,8 +560,9 @@ eventually "the third desktop is still on screen" in_place 6
 
 # The start script learns what kind of start it is, and its rules are not doubled.
 levels() { [[ $(tr '\n' ' ' <"$dir/levels") == "$1" && $(bspc rule -l) == "from-bspwmrc:*:* => state=floating" ]]; }
-# The tests above restarted it four times.
-levels "0 3 3 3 3 " || fail "bspwmrc did not run at each start"
+# The tests above restarted it five times.
+levels "0 3 3 3 3 3 " || fail "bspwmrc did not run at each start"
+: >"$dir/levels"
 # A new zbspwm has to find the same tree, focus and settings.
 same_tree() { [[ $(tree) == "$before" ]]; }
 bspc config window_gap 20
@@ -541,7 +583,7 @@ wait "$restart" || fail "the restart was refused"
 if wait "$late"; then fail "a command was accepted and lost by the restart"; fi
 eventually "zbspwm did not restart" replaced
 eventually "the layout did not survive a restart" same_tree
-eventually "bspwmrc did not run after a restart" levels "0 3 3 3 3 3 "
+eventually "bspwmrc did not run after a restart" levels "3 "
 wtype -M alt -k Return -m alt
 eventually "the hotkey did not survive a restart" windows 6
 bspc node -c
@@ -558,21 +600,21 @@ WAYLAND_DEBUG=client crash
 first() { grep -anm 1 "$1" "$dir/log" | cut -d: -f1; }
 eventually "the layout did not survive a crash" same_tree
 [[ $(first non_exclusive_area) -lt $(first propose_dimensions) ]] || fail "the layout did not wait for the free area"
-eventually "bspwmrc did not run after a crash" levels "0 3 3 3 3 3 1 "
+eventually "bspwmrc did not run after a crash" levels "3 1 "
 eventually "the restored windows are not where the tree says" in_place 20
 
 # A start script that cannot run leaves the saved rules alone.
 chmod -x "$dir/config/zbspwm/bspwmrc"
 crash
 grep -q "cannot run '$dir/config/zbspwm/bspwmrc'" "$dir/log" || fail "nothing says that bspwmrc cannot run"
-levels "0 3 3 3 3 3 1 " || fail "the rules are gone without bspwmrc"
+levels "3 1 " || fail "the rules are gone without bspwmrc"
 # Without a home directory, there is no usual one, not even in the working directory.
 mkdir -p "$dir/.config/zbspwm" "$dir/.config/sxhkd"
 printf '#!/bin/sh\necho wrong >>"%s/levels"\n' "$dir" >"$dir/.config/zbspwm/bspwmrc"
 chmod +x "$dir/.config/zbspwm/bspwmrc"
 echo not_a_key_either >"$dir/.config/sxhkd/sxhkdrc"
 HOME='' XDG_CONFIG_HOME=.config crash
-levels "0 3 3 3 3 3 1 " || fail "a bspwmrc in the working directory ran"
+levels "3 1 " || fail "a bspwmrc in the working directory ran"
 ! grep -q not_a_key_either "$dir/log" || fail "a sxhkdrc in the working directory was read"
 # Another script is found from the working directory, and not in PATH.
 mkdir "$dir/bin"
@@ -580,7 +622,7 @@ printf '#!/bin/sh\necho wrong >>"%s/levels"\n' "$dir" >"$dir/bin/other"
 sed 's/^echo "/&other /' "$dir/config/zbspwm/bspwmrc" >"$dir/other"
 chmod +x "$dir/bin/other" "$dir/other"
 PATH=$dir/bin:$PATH crash -c other
-eventually "zbspwm did not run the script after -c" levels "0 3 3 3 3 3 1 other 1 "
+eventually "zbspwm did not run the script after -c" levels "3 1 other 1 "
 
 # River does not say whether it locked meanwhile, so hotkeys wait for a click.
 count=$(tree | jq '[.. | select(.client? != null)] | length')
@@ -591,8 +633,7 @@ target=$(tree | jq -r '.focusedNodeId as $f | first(.. | select(.client? != null
 	| "\(.id) \(.rectangle.x + 40) \(.rectangle.y + 40)"')
 read -r node x y <<<"$target"
 mouse "$x,$y" +left -left
-focused() { [[ $(tree | jq .focusedNodeId) == "$node" ]]; }
-eventually "a click did not focus the window" focused
+eventually "a click did not focus the window" focused "$node"
 wtype -M alt -k Return -m alt
 eventually "the hotkey did not come back after a click" windows $((count + 1))
 
