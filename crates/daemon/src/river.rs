@@ -1,6 +1,6 @@
 //! Connects the core to river: its events go in, and the layout comes out.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -540,7 +540,7 @@ impl River {
         };
         // River leaves bindings active on the lock screen, so turn them off.
         let wanted = if self.locked {
-            BTreeSet::new()
+            self.hotkeys.wanted_on_lock_screen()
         } else {
             self.hotkeys.wanted()
         };
@@ -668,7 +668,7 @@ impl River {
     /// is held.
     fn key(&mut self, key: Key, released: bool) -> bool {
         // It may have been on its way when the session locked.
-        if self.locked {
+        if self.locked && !self.hotkeys.wanted_on_lock_screen().contains(&key) {
             return false;
         }
         if self.chain_ends.is_some_and(|end| end <= Instant::now()) {

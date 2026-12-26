@@ -67,3 +67,27 @@ fn a_longer_chain_does_not_listen_after_a_shorter_one() {
     assert_eq!(ran(&mut hotkeys, letter('a', SUPER)).unwrap(), "short");
     assert!(!hotkeys.wanted().contains(&letter('b', 0)));
 }
+
+#[test]
+fn only_harmless_keys_work_on_the_lock_screen() {
+    let mut hotkeys = read(
+        "XF86AudioMute\n\tmute\nsuper + b ; XF86AudioPrev\n\tprev\nsuper + XF86AudioPlay\n\tplay\nXF86AudioNext ; a\n\tchain\n\
+         XF86AudioNext\n\tnext\nXF86PowerOff\n\toff\nsuper + a\n\ta\nReturn\n\tb\n",
+    );
+    let wanted: Vec<_> = hotkeys.wanted_on_lock_screen().into_iter().collect();
+    let mute = Key {
+        keysym: 0x1008_ff12,
+        modifiers: 0,
+    };
+    assert_eq!(wanted, [mute]);
+    assert_eq!(hotkeys.wanted().len(), 7);
+    ran(&mut hotkeys, letter('b', SUPER));
+    assert!(hotkeys.in_chain());
+    assert_eq!(
+        hotkeys
+            .wanted_on_lock_screen()
+            .into_iter()
+            .collect::<Vec<_>>(),
+        [mute]
+    );
+}

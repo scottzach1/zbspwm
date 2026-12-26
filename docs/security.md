@@ -7,7 +7,7 @@ River handles rendering, input devices and the lock screen.
 
 | Threat | Response | Issue |
 |---|---|---|
-| Someone at a locked screen using hotkeys | Turn off every key and pointer binding while locked, except a short list such as volume and media keys | #24 |
+| Someone at a locked screen using hotkeys | Turn off every key and pointer binding while locked, except the keys for brightness, volume and media | #24 |
 | Another user or a sandboxed app controlling zbspwm | Socket and saved state live in `$XDG_RUNTIME_DIR`, with access for the owner only | #3, #4 |
 | A window title or app id that contains shell code | Never build shell code from them. Pass them as arguments or environment variables, and escape them in output | #10, #13 |
 | `bspc node -k` hitting the wrong process, as river only gives an unreliable process id | Refuse ids below 2 and zbspwm's own. An XWayland window may take other X11 windows with it, so test what river reports for those | #28 |
@@ -34,7 +34,9 @@ manager's key and pointer bindings active. It leaves that to zbspwm, which must:
 - cancel a half-finished chord, or river swallows the next key typed into the
   lock screen
 
-This is required before zbspwm is used as a real daily session.
+The keys for brightness, volume and media are the exception, if they are hotkeys
+on their own, without a modifier or a chain. Their commands come from `sxhkdrc`,
+so keep them to things that anyone may do at your screen.
 
 ## What we do not defend against
 

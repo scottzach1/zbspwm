@@ -75,6 +75,8 @@ super + n
 	printf n >>$dir/held
 super + @c
 	printf released >>$dir/ran
+XF86AudioMute
+	printf muted >>$dir/ran
 super + not_a_key
 	printf wrong >>$dir/ran
 SXHKDRC
@@ -109,6 +111,10 @@ lock
 wtype -M alt -k Return -m alt
 sleep 0.5
 windows 4 || fail "the hotkey works on the lock screen"
+# This one may.
+muted() { [[ $(cat "$dir/ran") == "$1" ]]; }
+wtype -s 100 -k XF86AudioMute
+eventually "a media key does not work on the lock screen" muted muted
 # Even when the layout could not be saved. The windows come back in another order.
 rm "${BSPWM_SOCKET%.sock}.json"
 old=$(socket_id)
@@ -118,6 +124,9 @@ eventually "windows were lost on the lock screen" windows 4
 wtype -M alt -k Return -m alt
 sleep 0.5
 windows 4 || fail "the hotkey works on the lock screen after a restart"
+wtype -s 100 -k XF86AudioMute
+eventually "a media key does not work on the lock screen after a restart" muted mutedmuted
+rm "$dir/ran"
 unlock
 wtype -M alt -k Return -m alt
 eventually "the hotkey did not come back after unlocking" windows 5

@@ -9,6 +9,25 @@ const ESCAPE: Key = Key {
     modifiers: 0,
 };
 
+/// The keys for brightness, volume and media, by keysym.
+const HARMLESS: [u32; 15] = [
+    0x1008_ff02, // XF86MonBrightnessUp
+    0x1008_ff03, // XF86MonBrightnessDown
+    0x1008_ff04, // XF86KbdLightOnOff
+    0x1008_ff05, // XF86KbdBrightnessUp
+    0x1008_ff06, // XF86KbdBrightnessDown
+    0x1008_ff11, // XF86AudioLowerVolume
+    0x1008_ff12, // XF86AudioMute
+    0x1008_ff13, // XF86AudioRaiseVolume
+    0x1008_ff14, // XF86AudioPlay
+    0x1008_ff15, // XF86AudioStop
+    0x1008_ff16, // XF86AudioPrev
+    0x1008_ff17, // XF86AudioNext
+    0x1008_ff31, // XF86AudioPause
+    0x1008_ff97, // XF86AudioForward
+    0x1008_ffb2, // XF86AudioMicMute
+];
+
 struct Entry {
     hotkey: Hotkey,
     /// The chord that it waits for.
@@ -69,6 +88,20 @@ impl Hotkeys {
             });
             keys.extend(begun.map(|e| e.waits_for().key));
             keys.insert(ESCAPE);
+        }
+        keys
+    }
+
+    /// The keys that also work on the lock screen: a few that anyone may press, on
+    /// their own. None of them starts a chain, which would swallow another key.
+    pub fn wanted_on_lock_screen(&self) -> BTreeSet<Key> {
+        // Not the next keys of a chain, which ends when the session locks.
+        let mut keys: BTreeSet<_> = self.entries.iter().map(|e| e.hotkey.chain[0].key).collect();
+        keys.retain(|key| key.modifiers == 0 && HARMLESS.contains(&key.keysym));
+        for entry in &self.entries {
+            if entry.hotkey.chain.len() > 1 {
+                keys.remove(&entry.hotkey.chain[0].key);
+            }
         }
         keys
     }
