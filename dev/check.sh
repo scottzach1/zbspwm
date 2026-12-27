@@ -27,6 +27,15 @@ dependencies() {
 		cargo-deny --config deny.toml --manifest-path fuzz/Cargo.toml --locked check
 }
 scripts() { shellcheck dev/*.sh dev/demo/*.sh packaging/*.sh dev/hooks/*; }
+# Or a release would get no package.
+versions() {
+	local version
+	version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml)
+	grep -qx "pkgver=$version" packaging/PKGBUILD || {
+		echo "Cargo.toml has version $version, but packaging/PKGBUILD another one"
+		return 1
+	}
+}
 workflows() { actionlint && zizmor --offline --quiet .github; }
 # GitHub runs this in a container instead, see dev/headless.Dockerfile.
 session() {
@@ -45,7 +54,7 @@ commits() {
 	done
 }
 
-all=(code tests format rules dependencies scripts workflows session leaks live_secrets commits)
+all=(code tests format rules dependencies scripts versions workflows session leaks live_secrets commits)
 checks=("${@:2}")
 ((${#checks[@]})) || checks=("${all[@]}")
 for check in "${checks[@]}"; do

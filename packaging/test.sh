@@ -3,7 +3,9 @@
 # without a screen. Usage: packaging/test.sh PACKAGE
 set -euo pipefail
 
-pacman -Syu --noconfirm
+# The image may be older than the keys of the packages.
+pacman -Sy --noconfirm archlinux-keyring
+pacman -Su --noconfirm
 pacman -U --noconfirm "$1"
 pacman -Qkk zbspwm
 ! pacman -Qq rust cargo 2>/dev/null || {

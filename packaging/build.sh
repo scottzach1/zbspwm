@@ -7,7 +7,9 @@ set -euo pipefail
 cd "$(dirname "$0")"
 out=$(realpath "$1")
 
-pacman -Syu --noconfirm --needed base-devel
+# The image may be older than the keys of the packages.
+pacman -Sy --noconfirm archlinux-keyring
+pacman -Su --noconfirm --needed base-devel
 source ./PKGBUILD
 pacman -S --noconfirm --needed --asdeps "${depends[@]}" "${makedepends[@]}"
 # makepkg refuses to run as root.

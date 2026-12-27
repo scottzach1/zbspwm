@@ -48,11 +48,17 @@ package() {
 	install -Dm644 -t "$pkgdir/usr/share/licenses/$pkgname" LICENSE NOTICE protocol/*.xml
 
 	# Those of the libraries inside the programs.
-	local name version file
-	cargo tree --frozen --edges normal --prefix none --format '{p}' | sort -u |
-		while read -r name version _; do
-			for file in "${CARGO_HOME:-$HOME/.cargo}"/registry/src/*/"$name-${version#v}"/{LICENSE,COPYING}*; do
-				[[ ! -f $file ]] || install -Dm644 -t "$pkgdir/usr/share/licenses/$pkgname/$name" "$file"
-			done
+	local crates name version from file licences="$pkgdir/usr/share/licenses/$pkgname"
+	crates=$(cargo tree --frozen --edges normal --prefix none --format '{p}')
+	while read -r name version from; do
+		# The path of one that is part of zbspwm.
+		[[ $from != "(/"* ]] || continue
+		for file in "${CARGO_HOME:-$HOME/.cargo}"/registry/src/*/"$name-${version#v}"/{LICENSE,COPYING}*; do
+			[[ ! -f $file ]] || install -Dm644 -t "$licences/$name" "$file"
 		done
+		[[ -d $licences/$name ]] || {
+			echo "There is no licence of $name." >&2
+			return 1
+		}
+	done < <(sort -u <<<"$crates")
 }

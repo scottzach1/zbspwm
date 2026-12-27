@@ -31,5 +31,5 @@ jobs:
       # The rest is in tests.yml. Commit messages are only compared with main, so there
       # are none to check on main itself.
       - run: >-
-          dev/check.sh origin/main code format rules dependencies scripts workflows
-          leaks live_secrets commits
+          dev/check.sh origin/main code format rules dependencies scripts versions
+          workflows leaks live_secrets commits
