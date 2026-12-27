@@ -184,7 +184,6 @@ name = "zbspwm-fuzz"
 version = "0.0.0"
 dependencies = [
  "libfuzzer-sys",
- "serde_json",
  "zbspwm-core",
  "zbspwm-hotkeys",
 ]

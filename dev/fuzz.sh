@@ -26,11 +26,11 @@ trap 'rm -r "$logs"' EXIT
 {
 	grep -ohE '"[][A-Za-z0-9_@/^.~=:*+-]+"' crates/{core,hotkeys}/src/*.rs
 	grep -ohE '"[a-z]+"' fuzz/fuzz_targets/session/mod.rs | sed 's/^"/"! /'
-	grep -oE 'XF86\w+' crates/hotkeys/src/chain.rs | sed 's/.*/"&"/'
+	grep -oE '^XF86\w+' crates/hotkeys/src/keysyms.txt | sed 's/.*/"&"/'
 } | sort -u >"$logs/words"
 # Whole commands from the tests to start with, since words alone rarely make one.
 mkdir "$logs/seeds"
-grep -ohE '"(node|desktop|monitor|config|rule|query|wm|scratchpad) [^"{}]+"' crates/core/tests/*.rs |
+grep -rohE '"(node|desktop|monitor|config|rule|query|wm|scratchpad) [^"{}]+"' crates/core/tests |
 	tr -d '"' | sort -u | split -l 1 - "$logs/seeds/"
 
 pids=()
