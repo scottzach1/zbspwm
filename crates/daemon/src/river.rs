@@ -220,6 +220,9 @@ struct Pointer {
     /// own if the pointer has not moved.
     entered: bool,
     moved: bool,
+    /// The window that gets the focus if it is still below the pointer once it has
+    /// arrived.
+    awaited: Option<NodeId>,
     pressed: Option<usize>,
     /// What a held button does.
     dragged: Option<Dragged>,
@@ -561,7 +564,8 @@ impl River {
         self.update_windows();
         self.update_seats();
         // Before the button is released, which can still move something.
-        let is_dragging = self.seats.iter().any(|s| s.pointer.dragged.is_some());
+        let mut dragged = self.seats.iter().filter_map(|s| s.pointer.dragged.as_ref());
+        let is_dragging = dragged.any(|d| self.state.follows_pointer(d.node, d.drag));
         self.update_pointers();
         for node in std::mem::take(&mut self.closing) {
             if let Some(window) = self.windows.iter().find(|w| w.node == Some(node)) {
@@ -905,6 +909,7 @@ impl River {
             }
             let entered = std::mem::take(&mut pointer.entered);
             let moved = std::mem::take(&mut pointer.moved);
+            let awaited = pointer.awaited.take();
             let pressed = pointer.pressed.take();
             let at = pointer.position.unwrap_or_default();
             if let Some(dragged) = &mut pointer.dragged {
@@ -954,8 +959,15 @@ impl River {
                         released: false,
                     });
                 }
-            } else if entered && moved {
-                self.state.focus_with_pointer(node);
+            } else if (entered && moved) || awaited == Some(node) {
+                let place = window.and_then(|window| window.place);
+                if place.is_some_and(|place| place.is_moving()) {
+                    // It may only pass below the pointer. There is another sequence
+                    // when it arrives.
+                    pointer.awaited = Some(node);
+                } else {
+                    self.state.focus_with_pointer(node);
+                }
             }
         }
     }

@@ -152,6 +152,13 @@ impl State {
         })
     }
 
+    /// Whether the window stays with the pointer on the way. A tiled one that moves
+    /// changes places with others instead.
+    pub fn follows_pointer(&self, id: NodeId, drag: Drag) -> bool {
+        let is_tiled = self.tree.get(id).is_some_and(|node| node.shape.is_tiled());
+        drag != Drag::Move || !is_tiled
+    }
+
     /// Goes on with it after the pointer has moved by a distance to a position. Does
     /// nothing if the window has left the screen in the meantime.
     pub fn drag(&mut self, id: NodeId, drag: Drag, (dx, dy): (i32, i32), at: (i32, i32)) {

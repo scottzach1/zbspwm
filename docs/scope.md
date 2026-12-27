@@ -107,7 +107,9 @@ week, without missing anything.
   - A new tiled window opens from the side of its place away from its brother
   - River cannot stretch what a window draws, so it is cut off on the way. One that
     gets smaller only draws less once it is there
-  - What the mouse drags, fullscreen, tabs, and going to another desktop do not wait
+  - What stays with the mouse, fullscreen, tabs, and going to another desktop do not
+    wait. Tiled windows that the mouse swaps do
+  - The focus follows the pointer only onto a window that has arrived
   - `query` and events have the new place from the start
 - `bspc config lone_window_max_width 2000` is not in bspwm. The only tiled window
   on a desktop then gets no wider than that, with its borders, and stays in the

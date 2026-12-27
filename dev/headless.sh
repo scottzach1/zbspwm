@@ -281,6 +281,24 @@ hold() {
 	mouse "$@"
 	wait "$holding"
 }
+# Whether the mouse sends two windows on their way. It then goes to the gap at the top
+# and back, onto the one that is about to leave.
+swaps() {
+	local before holding between=0 x y
+	before=$(corner_right "$w1")
+	IFS=, read -r x y <<<"$(corner_of "$w3" 40)"
+	hold "$(corner_of "$w1" 40)" +left "$x,$y" -left "$x,2" "$x,$y" &
+	holding=$!
+	for _ in {1..40}; do
+		[[ $(corner_right "$w1") == "$before" ]] || break
+		sleep 0.05
+	done
+	# They start slowly.
+	sleep 0.4
+	between "$before" "$(corner_right "$w1")" || between=1
+	wait "$holding"
+	return "$between"
+}
 clicked() { [[ $(cat "$dir/clicks") == "$1" ]]; }
 places() { tree | jq -c "[.. | select(.client? != null and (.id == $w1 or .id == $w2)).id]"; }
 swapped() { [[ $(places) != "$old" ]]; }
@@ -741,6 +759,16 @@ test_windows() {
 	bspc node "$w1" -f
 	eventually "no window is on its way" moves "$w1"
 	eventually "the windows did not arrive" in_place 6
+	bspc config focus_follows_pointer true
+	# Not for five seconds, since each takes two.
+	for try in {1..5}; do
+		! swaps || break
+		((try < 5)) || fail "no window that the mouse swaps is on its way"
+		eventually "the swapped windows did not arrive" in_place 6
+	done
+	eventually "the swapped windows did not arrive" in_place 6
+	on_window "$w1" || fail "a window that passed below the pointer took the focus"
+	bspc config focus_follows_pointer false
 	# Without a duration they are there in the next picture.
 	bspc config animation_duration 0
 	bspc node @/ -r 0.5
