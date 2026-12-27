@@ -1,8 +1,10 @@
 [package]
 name = "zbspwm-hotkeys"
+description = "Reads sxhkdrc for zbspwm"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true

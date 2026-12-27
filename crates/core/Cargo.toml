@@ -1,8 +1,10 @@
 [package]
 name = "zbspwm-core"
+description = "The tree, layout and commands of zbspwm, without Wayland"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 
 [dependencies]
 serde.workspace = true

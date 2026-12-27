@@ -1,8 +1,10 @@
 [package]
 name = "zbspwm-client"
+description = "The bspc command of zbspwm"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 
 [[bin]]
 name = "bspc"
