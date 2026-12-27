@@ -2,8 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::state::State;
-use crate::{Direction, Mode, MonitorId, NodeId, Rect};
+use crate::names::Named;
+use crate::{Direction, Mode, MonitorId, NodeId, Rect, State};
 
 /// What a mouse button does together with the modifier.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -18,22 +18,14 @@ pub enum PointerAction {
     ResizeCorner,
 }
 
-impl PointerAction {
-    const NAMES: [(&str, Self); 5] = [
+impl Named for PointerAction {
+    const NAMES: &'static [(&'static str, Self)] = &[
         ("none", Self::None),
         ("focus", Self::Focus),
         ("move", Self::Move),
         ("resize_side", Self::ResizeSide),
         ("resize_corner", Self::ResizeCorner),
     ];
-
-    pub(crate) fn parse(text: &str) -> Option<Self> {
-        find(&Self::NAMES, text)
-    }
-
-    pub(crate) fn name(self) -> &'static str {
-        name(&Self::NAMES, self)
-    }
 }
 
 /// The value is the one that X11 and river use.
@@ -49,8 +41,8 @@ pub enum Modifier {
     Mod5 = 128,
 }
 
-impl Modifier {
-    const NAMES: [(&str, Self); 6] = [
+impl Named for Modifier {
+    const NAMES: &'static [(&'static str, Self)] = &[
         ("shift", Self::Shift),
         ("control", Self::Control),
         ("mod1", Self::Mod1),
@@ -58,28 +50,6 @@ impl Modifier {
         ("mod4", Self::Mod4),
         ("mod5", Self::Mod5),
     ];
-
-    pub(crate) fn parse(text: &str) -> Option<Self> {
-        find(&Self::NAMES, text)
-    }
-
-    pub(crate) fn name(self) -> &'static str {
-        name(&Self::NAMES, self)
-    }
-}
-
-pub(crate) fn find<T: Copy>(names: &[(&str, T)], text: &str) -> Option<T> {
-    names
-        .iter()
-        .find(|(name, _)| *name == text)
-        .map(|&(_, value)| value)
-}
-
-pub(crate) fn name<T: PartialEq>(names: &[(&'static str, T)], value: T) -> &'static str {
-    names
-        .iter()
-        .find(|(_, other)| *other == value)
-        .map_or("", |(name, _)| name)
 }
 
 /// What happens to a window until the mouse button is released.
@@ -165,7 +135,7 @@ impl State {
         if !self.is_on_screen(id) {
             return;
         }
-        let shape = self.tree.get(id).map(|node| node.shape).unwrap_or_default();
+        let shape = self.tree.shape(id);
         match drag {
             Drag::Move if shape.is_tiled() => {
                 let is_tiled = |id: &NodeId| {

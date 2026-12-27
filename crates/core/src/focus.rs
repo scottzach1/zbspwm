@@ -26,6 +26,12 @@ impl State {
         }
     }
 
+    /// Next to what has the focus on a desktop, if there is anything.
+    pub(crate) fn place_at(&self, desktop: DesktopId) -> Place {
+        let node = self.desktop(desktop).focus;
+        Place { desktop, node }
+    }
+
     pub(crate) fn place_of(&self, id: NodeId) -> Option<Place> {
         let desktop = self.tree.desktop_of(id)?;
         let node = Some(id);
@@ -60,8 +66,7 @@ impl State {
             let kept = self.desktop(old).focus.filter(is_sticky);
             chosen = kept.filter(|_| node.is_none()).or(chosen);
             for id in self.sticky_nodes(old) {
-                let node = self.desktop(desktop).focus;
-                self.transfer(id, Place { desktop, node }, false);
+                self.transfer(id, self.place_at(desktop), false);
             }
             chosen = chosen.or(self.desktop(desktop).focus);
             self.monitor_mut(monitor).shown = desktop;

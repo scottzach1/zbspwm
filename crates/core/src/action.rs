@@ -128,7 +128,7 @@ impl State {
 
     /// Makes a window fullscreen or not, when it asks for it itself.
     pub fn set_fullscreen(&mut self, id: NodeId, value: bool) {
-        let shape = self.tree.get(id).map(|node| node.shape).unwrap_or_default();
+        let shape = self.tree.shape(id);
         let mode = if value { Mode::Fullscreen } else { shape.last };
         if value != (shape.mode == Mode::Fullscreen) && self.set_mode(id, mode) {
             self.arrange();
@@ -229,7 +229,7 @@ impl State {
         // An earlier action may have dissolved the split.
         let id = id.filter(|&id| self.tree.get(id).is_some());
         let id = id.ok_or_else(String::new)?;
-        let shape = self.tree.get(id).map(|node| node.shape).unwrap_or_default();
+        let shape = self.tree.shape(id);
         match *action {
             // Handled above, if there is a selector.
             NodeAction::Focus(_) => require(self.focus(id))?,
@@ -254,8 +254,7 @@ impl State {
                 follow,
             } => {
                 let desktop = self.find_desktop(desktop, from.desktop)?;
-                let node = self.desktop(desktop).focus;
-                require(self.move_to(id, Place { desktop, node }, follow))?;
+                require(self.move_to(id, self.place_at(desktop), follow))?;
             }
             NodeAction::SendToMonitor {
                 ref monitor,
@@ -362,7 +361,7 @@ impl State {
         if self.tree.window(id).is_none() {
             return false;
         }
-        let shape = self.tree.get(id).map(|node| node.shape).unwrap_or_default();
+        let shape = self.tree.shape(id);
         match shape.mode {
             Mode::Tiled => {}
             Mode::PseudoTiled | Mode::Floating => {

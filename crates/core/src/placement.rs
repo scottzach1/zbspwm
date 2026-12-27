@@ -155,7 +155,7 @@ impl State {
     }
 
     fn border(&self, id: NodeId) -> i32 {
-        let shape = self.tree.get(id).map(|node| node.shape).unwrap_or_default();
+        let shape = self.tree.shape(id);
         let desktop = self.tree.desktop_of(id).map(|id| self.desktop(id));
         let is_monocle = desktop.is_some_and(|desktop| desktop.layout == Layout::Monocle);
         let is_borderless = self.config.borderless_monocle && is_monocle && shape.is_tiled();

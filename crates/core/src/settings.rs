@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::Rect;
-use crate::pointer::{find, name};
+use crate::names::Named;
 
 /// Where a new window goes without a preselection.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -18,20 +18,12 @@ pub enum Scheme {
     Spiral,
 }
 
-impl Scheme {
-    const NAMES: [(&str, Self); 3] = [
+impl Named for Scheme {
+    const NAMES: &'static [(&'static str, Self)] = &[
         ("longest_side", Self::LongestSide),
         ("alternate", Self::Alternate),
         ("spiral", Self::Spiral),
     ];
-
-    pub(crate) fn parse(text: &str) -> Option<Self> {
-        find(&Self::NAMES, text)
-    }
-
-    pub(crate) fn name(self) -> &'static str {
-        name(&Self::NAMES, self)
-    }
 }
 
 /// A side of a monitor or desktop.
@@ -43,17 +35,13 @@ pub enum Side {
     Left,
 }
 
-impl Side {
-    const NAMES: [(&str, Self); 4] = [
+impl Named for Side {
+    const NAMES: &'static [(&'static str, Self)] = &[
         ("top", Self::Top),
         ("right", Self::Right),
         ("bottom", Self::Bottom),
         ("left", Self::Left),
     ];
-
-    pub(crate) fn parse(text: &str) -> Option<Self> {
-        find(&Self::NAMES, text)
-    }
 }
 
 /// Room that stays empty at the sides, or is added to them if it is negative.

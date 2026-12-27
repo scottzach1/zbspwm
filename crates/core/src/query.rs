@@ -3,8 +3,8 @@
 use serde_json::{Value, json};
 
 use crate::{
-    DesktopId, Flag, Kind, Layout, Mode, Monitor, MonitorId, NodeId, Place, Placement, Query,
-    State, Target,
+    Desktop, DesktopId, Flag, Kind, Layout, Mode, Monitor, MonitorId, NodeId, Place, Placement,
+    Query, State, Target,
 };
 
 impl State {
@@ -171,6 +171,22 @@ impl State {
                 "left": free.x - area.x,
             },
             "desktops": desktops.map(|d| self.describe_desktop(d)).collect::<Value>(),
+        })
+    }
+
+    /// A desktop in the shape of `bspc query -T -d`.
+    pub(crate) fn describe_desktop(&self, desktop: &Desktop) -> Value {
+        let root = self.tree().root(desktop.id);
+        json!({
+            "name": desktop.name,
+            "id": desktop.id,
+            "layout": desktop.layout,
+            "userLayout": desktop.chosen_layout(),
+            "windowGap": desktop.window_gap,
+            "borderWidth": desktop.border_width.unwrap_or(self.config.border_width),
+            "padding": desktop.padding,
+            "focusedNodeId": desktop.focus.map_or(0, |id| id.0),
+            "root": root.map(|id| self.describe(id)),
         })
     }
 

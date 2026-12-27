@@ -12,7 +12,7 @@ use std::time::Instant;
 use wayland_client::QueueHandle;
 use wayland_client::protocol::wl_output::WlOutput;
 use zbspwm_core::{
-    Color, Command, DesktopId, Effect, Event, NodeId, Placement, Rect, RuleAction, Screen, State,
+    Color, Command, DesktopId, Effect, Event, NodeId, Placement, Rect, Screen, State,
 };
 use zbspwm_hotkeys::{Hotkeys, Key};
 
@@ -211,19 +211,7 @@ impl River {
             return Err("zbspwm is quitting or restarting.\n".into());
         }
         let command = Command::parse(args)?;
-        let changes = !matches!(
-            command,
-            Command::QueryTree(_)
-                | Command::QueryNodes(_)
-                | Command::QueryPlacements
-                | Command::QueryDesktops { .. }
-                | Command::QueryMonitors { .. }
-                | Command::GetReport
-                | Command::Dump
-                | Command::GetConfig(..)
-                | Command::Subscribe { .. }
-                | Command::Rule(RuleAction::List)
-        );
+        let changes = command.changes_state();
         let result = self.state.apply(command);
         // Before another command can undo it.
         self.gather_events();

@@ -11,6 +11,7 @@ mod focus;
 mod geometry;
 mod history;
 mod monitor;
+mod names;
 mod placement;
 mod pointer;
 mod query;
@@ -26,11 +27,11 @@ pub use command::{
     Command, ConfigKey, ConfigName, Effect, Flag, NodeAction, Outcome, Query, Scope, Target,
 };
 pub use config::{Color, Config};
-pub use desktop::{Desktop, DesktopAction, DesktopFilter, DesktopSelector, Layout, MonitorAction};
+pub use desktop::{Desktop, DesktopAction, DesktopFilter, DesktopSelector, Layout};
 pub use event::{Event, Topics};
 pub use geometry::{Direction, Rect};
 pub use history::Place;
-pub use monitor::{Monitor, MonitorFilter, MonitorId, MonitorSelector, Screen};
+pub use monitor::{Monitor, MonitorAction, MonitorFilter, MonitorId, MonitorSelector, Screen};
 pub use placement::Placement;
 pub use pointer::{Drag, Modifier, PointerAction};
 pub use rule::{Rule, RuleAction, Wishes};

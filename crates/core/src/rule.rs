@@ -2,11 +2,11 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::command::{boolean, direction, fraction, layer, mode};
-use crate::state::State;
+use crate::command::{boolean, direction, fraction};
+use crate::names::Named;
 use crate::{
-    Command, DesktopSelector, Direction, Layer, Mode, MonitorSelector, NodeId, Place, Rect,
-    Selector, Window,
+    Command, DesktopSelector, Direction, Layer, Mode, MonitorSelector, NodeId, Rect, Selector,
+    State, Window,
 };
 
 const ANY: &str = "*";
@@ -200,8 +200,8 @@ impl Effects {
             "monitor" => return self.monitor = Some(value.into()),
             "split_dir" => return self.split_dir = direction(value).ok().or(self.split_dir),
             "split_ratio" => return self.split_ratio = fraction(value).or(self.split_ratio),
-            "state" => return self.mode = mode(value).or(self.mode),
-            "layer" => return self.layer = layer(value).or(self.layer),
+            "state" => return self.mode = Mode::parse(value).or(self.mode),
+            "layer" => return self.layer = Layer::parse(value).or(self.layer),
             "border" => &mut self.border,
             "rectangle" => return self.rect = rectangle(value),
             "center" => &mut self.center,
@@ -273,7 +273,7 @@ impl State {
     }
 
     /// Later rules win. One that only works once is the last to count.
-    fn effects(&mut self, window: &Window, wishes: Wishes) -> Effects {
+    fn take_effects(&mut self, window: &Window, wishes: Wishes) -> Effects {
         let mode = match wishes {
             Wishes {
                 fullscreen: true, ..
@@ -324,7 +324,7 @@ impl State {
     /// Adds a window as the rules say: normally next to the focused one, with the
     /// focus. Only call this if the state is not full.
     pub fn open_window(&mut self, window: Window, wishes: Wishes) -> NodeId {
-        let effects = self.effects(&window, wishes);
+        let effects = self.take_effects(&window, wishes);
         let here = self.here();
         let mut place = here;
         if effects.sticky {
@@ -337,10 +337,7 @@ impl State {
         } else if let Some(text) = &effects.desktop {
             let selector = DesktopSelector::parse("rule", text).ok();
             let found = selector.and_then(|s| self.find_desktop(&s, here.desktop).ok());
-            if let Some(desktop) = found {
-                let node = self.desktop(desktop).focus;
-                place = Place { desktop, node };
-            }
+            place = found.map_or(here, |desktop| self.place_at(desktop));
         } else if let Some(text) = &effects.monitor {
             let selector = MonitorSelector::parse("rule", text).ok();
             let found = selector.and_then(|s| self.find_monitor(&s, self.focused_monitor()).ok());

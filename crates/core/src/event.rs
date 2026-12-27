@@ -7,10 +7,9 @@
 use std::collections::BTreeMap;
 use std::fmt::{self, Display, Formatter};
 
-use crate::command::Flag;
-use crate::tree::Kind;
+use crate::names::Named;
 use crate::{
-    Desktop, DesktopId, Direction, Flags, Layer, Layout, Mode, Monitor, MonitorId, NodeId, Place,
+    Desktop, DesktopId, Flag, Flags, Kind, Layer, Mode, Monitor, MonitorId, NodeId, Place,
     PointerAction, Presel, Rect, State,
 };
 
@@ -150,15 +149,6 @@ struct Seen {
     presel: Option<Presel>,
     /// The size without borders, and where they start. Only of windows.
     geometry: Rect,
-}
-
-fn state_name(mode: Mode) -> &'static str {
-    match mode {
-        Mode::Tiled => "tiled",
-        Mode::PseudoTiled => "pseudo_tiled",
-        Mode::Floating => "floating",
-        Mode::Fullscreen => "fullscreen",
-    }
 }
 
 impl State {
@@ -375,11 +365,7 @@ fn changed_places(old: &Glance, new: &Glance) -> Vec<String> {
             ));
         }
         if desktop.layout != old.layout {
-            let layout = match desktop.layout {
-                Layout::Tiled => "tiled",
-                Layout::Monocle => "monocle",
-            };
-            lines.push(format!("desktop_layout {path} {layout}"));
+            lines.push(format!("desktop_layout {path} {}", desktop.layout.name()));
         }
     }
     lines
@@ -401,42 +387,31 @@ fn changed_nodes(old: &Glance, new: &Glance, usual_ratio: f64) -> Vec<String> {
             ..*seen
         });
         if seen.mode != was.mode {
-            lines.push(format!("node_state {path} {} off", state_name(was.mode)));
-            lines.push(format!("node_state {path} {} on", state_name(seen.mode)));
+            lines.push(format!("node_state {path} {} off", was.mode.name()));
+            lines.push(format!("node_state {path} {} on", seen.mode.name()));
         }
         if seen.layer != was.layer {
-            let layer = match seen.layer {
-                Layer::Below => "below",
-                Layer::Normal => "normal",
-                Layer::Above => "above",
-            };
-            lines.push(format!("node_layer {path} {layer}"));
+            lines.push(format!("node_layer {path} {}", seen.layer.name()));
         }
-        for (flag, name) in [
-            (Flag::Hidden, "hidden"),
-            (Flag::Sticky, "sticky"),
-            (Flag::Private, "private"),
-            (Flag::Locked, "locked"),
-            (Flag::Marked, "marked"),
-            (Flag::Tabbed, "tabbed"),
+        for flag in [
+            Flag::Hidden,
+            Flag::Sticky,
+            Flag::Private,
+            Flag::Locked,
+            Flag::Marked,
+            Flag::Tabbed,
         ] {
             let value = seen.flags.has(flag);
             if value != was.flags.has(flag) {
                 let value = if value { "on" } else { "off" };
-                lines.push(format!("node_flag {path} {name} {value}"));
+                lines.push(format!("node_flag {path} {} {value}", flag.name()));
             }
         }
         match (was.presel, seen.presel) {
             (Some(_), None) => lines.push(format!("node_presel {path} cancel")),
             (was, Some(presel)) => {
                 if was.is_none_or(|was| was.dir != presel.dir) {
-                    let dir = match presel.dir {
-                        Direction::West => "west",
-                        Direction::South => "south",
-                        Direction::North => "north",
-                        Direction::East => "east",
-                    };
-                    lines.push(format!("node_presel {path} dir {dir}"));
+                    lines.push(format!("node_presel {path} dir {}", presel.dir.name()));
                 }
                 if was.map_or(usual_ratio, |was| was.ratio) != presel.ratio {
                     lines.push(format!("node_presel {path} ratio {:.6}", presel.ratio));

@@ -6,12 +6,13 @@
 use std::str::FromStr;
 
 use crate::config::MAX_ANIMATION;
-use crate::desktop::{DesktopAction, DesktopFilter, DesktopSelector, Layout, MonitorAction};
-use crate::event::Topics;
-use crate::monitor::{MonitorFilter, MonitorSelector};
-use crate::rule::{self, Pattern, RuleAction};
-use crate::selector::{Filter, Selector};
-use crate::{Axis, Color, Direction, Layer, Mode, Modifier, NodeId, PointerAction, Scheme, Side};
+use crate::names::{Named, is_name};
+use crate::rule::{self, Pattern};
+use crate::{
+    Axis, Color, DesktopAction, DesktopFilter, DesktopSelector, Direction, Filter, Layer, Layout,
+    Mode, Modifier, MonitorAction, MonitorFilter, MonitorSelector, NodeId, PointerAction,
+    RuleAction, Scheme, Selector, Side, Topics,
+};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
@@ -193,6 +194,17 @@ pub enum Flag {
     Tabbed,
 }
 
+impl Named for Flag {
+    const NAMES: &'static [(&'static str, Self)] = &[
+        ("marked", Self::Marked),
+        ("locked", Self::Locked),
+        ("private", Self::Private),
+        ("hidden", Self::Hidden),
+        ("sticky", Self::Sticky),
+        ("tabbed", Self::Tabbed),
+    ];
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum ConfigKey {
     BorderWidth(i32),
@@ -326,49 +338,14 @@ pub struct Outcome {
 }
 
 pub(crate) fn direction(word: &str) -> Result<Direction, String> {
-    Ok(match word {
-        "west" => Direction::West,
-        "south" => Direction::South,
-        "north" => Direction::North,
-        "east" => Direction::East,
-        _ => return Err(format!("Invalid direction: '{word}'.\n")),
-    })
-}
-
-pub(crate) fn flag(word: &str) -> Option<Flag> {
-    Some(match word {
-        "marked" => Flag::Marked,
-        "locked" => Flag::Locked,
-        "private" => Flag::Private,
-        "hidden" => Flag::Hidden,
-        "sticky" => Flag::Sticky,
-        "tabbed" => Flag::Tabbed,
-        _ => return None,
-    })
-}
-
-fn axis(word: &str) -> Option<Axis> {
-    Some(match word {
-        "horizontal" => Axis::Horizontal,
-        "vertical" => Axis::Vertical,
-        _ => return None,
-    })
+    let error = || format!("Invalid direction: '{word}'.\n");
+    Direction::parse(word).ok_or_else(error)
 }
 
 pub(crate) fn boolean(word: &str) -> Option<bool> {
     Some(match word {
         "true" | "on" => true,
         "false" | "off" => false,
-        _ => return None,
-    })
-}
-
-pub(crate) fn mode(word: &str) -> Option<Mode> {
-    Some(match word {
-        "tiled" => Mode::Tiled,
-        "pseudo_tiled" => Mode::PseudoTiled,
-        "floating" => Mode::Floating,
-        "fullscreen" => Mode::Fullscreen,
         _ => return None,
     })
 }
@@ -399,15 +376,6 @@ fn handle(word: &str) -> Option<(Option<Direction>, Option<Direction>)> {
         "top_right" => (Some(East), Some(North)),
         "bottom_right" => (Some(East), Some(South)),
         "bottom_left" => (Some(West), Some(South)),
-        _ => return None,
-    })
-}
-
-pub(crate) fn layer(word: &str) -> Option<Layer> {
-    Some(match word {
-        "below" => Layer::Below,
-        "normal" => Layer::Normal,
-        "above" => Layer::Above,
         _ => return None,
     })
 }
@@ -537,7 +505,7 @@ fn node(rest: &[&str]) -> Result<Command, String> {
                 let selector = selector.map(|word| Selector::parse(&words.context(), word));
                 NodeAction::Activate(selector.transpose()?)
             }
-            "-l" | "--layer" => NodeAction::SetLayer(words.value(layer)?),
+            "-l" | "--layer" => NodeAction::SetLayer(words.value(Layer::parse)?),
             "-i" | "--insert-receptacle" => NodeAction::InsertReceptacle,
             "-s" | "--swap" | "-n" | "--to-node" => {
                 let selector = words.selector()?;
@@ -587,13 +555,13 @@ fn node(rest: &[&str]) -> Result<Command, String> {
             }
             "-t" | "--state" => words.value(|word| {
                 let (word, toggle) = word.strip_prefix('~').map_or((word, false), |w| (w, true));
-                let mode = mode(word);
+                let mode = Mode::parse(word);
                 let is_known = mode.is_some() || (toggle && word.is_empty());
                 is_known.then_some(NodeAction::SetMode { mode, toggle })
             })?,
             "-y" | "--type" => NodeAction::Split(words.value(|word| match word {
                 "next" | "prev" => Some(None),
-                word => axis(word).map(Some),
+                word => Axis::parse(word).map(Some),
             })?),
             "-r" | "--ratio" => words.value(|word| {
                 if word.starts_with(['+', '-']) {
@@ -603,7 +571,7 @@ fn node(rest: &[&str]) -> Result<Command, String> {
                     fraction(word).map(NodeAction::Ratio)
                 }
             })?,
-            "-F" | "--flip" => NodeAction::Flip(words.value(axis)?),
+            "-F" | "--flip" => NodeAction::Flip(words.value(Axis::parse)?),
             "-R" | "--rotate" => NodeAction::Rotate(words.value(|word| {
                 let degrees = word.parse::<i32>().ok()?.rem_euclid(360);
                 (degrees % 90 == 0).then_some((degrees / 90) as u8)
@@ -626,7 +594,7 @@ fn node(rest: &[&str]) -> Result<Command, String> {
                     Some((name, value)) => (name, Some(boolean(value)?)),
                     None => (word, None),
                 };
-                Some(NodeAction::SetFlag(flag(name)?, value))
+                Some(NodeAction::SetFlag(Flag::parse(name)?, value))
             })?,
             "-c" | "--close" if words.rest.is_empty() => NodeAction::Close,
             "-k" | "--kill" if words.rest.is_empty() => NodeAction::Kill,
@@ -681,9 +649,7 @@ fn desktop(rest: &[&str]) -> Result<Command, String> {
             })?,
             "-l" | "--layout" => words.value(|word| match word {
                 "next" | "prev" => Some(DesktopAction::SetLayout(None)),
-                "tiled" => Some(DesktopAction::SetLayout(Some(Layout::Tiled))),
-                "monocle" => Some(DesktopAction::SetLayout(Some(Layout::Monocle))),
-                _ => None,
+                word => Layout::parse(word).map(|layout| DesktopAction::SetLayout(Some(layout))),
             })?,
             "-n" | "--rename" => DesktopAction::Rename(words.value(name)?),
             "-r" | "--remove" if words.rest.is_empty() => DesktopAction::Remove,
@@ -696,14 +662,8 @@ fn desktop(rest: &[&str]) -> Result<Command, String> {
     Ok(Command::Desktop { target, actions })
 }
 
-/// The name of a desktop or monitor. A line break would split a line of the report for bars, and
-/// a thousand very long names would not fit in the saved state.
-pub(crate) fn is_desktop_name(word: &str) -> bool {
-    (1..=255).contains(&word.len()) && !word.contains(char::is_control)
-}
-
 fn name(word: &str) -> Option<String> {
-    is_desktop_name(word).then(|| word.into())
+    is_name(word).then(|| word.into())
 }
 
 fn monitor(rest: &[&str]) -> Result<Command, String> {
@@ -991,6 +951,23 @@ impl Command {
             }
             _ => false,
         }
+    }
+
+    /// Whether the state can be another one afterwards.
+    pub fn changes_state(&self) -> bool {
+        !matches!(
+            self,
+            Self::QueryTree(_)
+                | Self::QueryNodes(_)
+                | Self::QueryPlacements
+                | Self::QueryDesktops { .. }
+                | Self::QueryMonitors { .. }
+                | Self::GetReport
+                | Self::Dump
+                | Self::GetConfig(..)
+                | Self::Subscribe { .. }
+                | Self::Rule(RuleAction::List)
+        )
     }
 
     /// Parses the arguments that follow `bspc`.

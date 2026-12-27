@@ -5,11 +5,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
 
-use crate::command::is_desktop_name;
 use crate::config::is_border;
 use crate::desktop::MAX_DESKTOPS;
 use crate::event::{Id, Watch};
 use crate::history::History;
+use crate::names::is_name;
 use crate::rule;
 use crate::{
     Command, Config, Desktop, DesktopId, Direction, Effect, Monitor, MonitorId, NodeId, Outcome,
@@ -137,7 +137,7 @@ impl State {
             && self.last_desktop <= u32::MAX / 2
             && self.desktops.iter().all(is_valid)
             && self.desktops.len() <= MAX_DESKTOPS
-            && self.desktops.iter().all(|d| is_desktop_name(&d.name))
+            && self.desktops.iter().all(|d| is_name(&d.name))
     }
 
     pub fn to_json(&self) -> Result<String, String> {

@@ -23,7 +23,7 @@ impl State {
     /// That is within a layer, except that all tabs are in the normal one, since only
     /// one of them is on screen.
     pub(crate) fn level(&self, id: NodeId) -> (Layer, u8) {
-        let shape = self.tree.get(id).map(|node| node.shape).unwrap_or_default();
+        let shape = self.tree.shape(id);
         let is_tab = || !self.tree.is_vacant(id) && self.tree.group_of(id).is_some();
         // Few have another one, and looking for tabs takes longer.
         let layer = if shape.layer != Layer::Normal && is_tab() {
@@ -153,7 +153,7 @@ impl State {
         let leaves = self.tree.leaves_below(top);
         let mut changed = false;
         for id in self.tree.leaves(desktop) {
-            let shape = self.tree.get(id).map(|node| node.shape).unwrap_or_default();
+            let shape = self.tree.shape(id);
             let is_covered = |&other: &NodeId| other != id && self.level(other) < self.level(id);
             if shape.mode == Mode::Fullscreen && leaves.iter().any(is_covered) {
                 changed |= self.set_mode(id, shape.last);

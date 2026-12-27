@@ -5,6 +5,7 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 use crate::command::is_prefix;
+use crate::names::Named;
 use crate::{ConfigKey, ConfigName, Modifier, Padding, PointerAction, Scheme, Scope, Side, State};
 
 #[derive(Default, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

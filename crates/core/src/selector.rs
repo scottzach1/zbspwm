@@ -2,10 +2,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::command::{direction, flag};
+use crate::command::direction;
 use crate::desktop::parse_id;
-use crate::history::Place;
-use crate::{Axis, DesktopSelector, Direction, Layer, Mode, NodeId, State};
+use crate::names::Named;
+use crate::{Axis, DesktopSelector, Direction, Flag, Layer, Mode, NodeId, Place, State};
 
 /// Picks a node, seen from a reference, which is the focused node by default.
 #[derive(Clone, Debug, PartialEq)]
@@ -102,21 +102,18 @@ impl Filter {
                 "leaf" => Property::Leaf,
                 "window" => Property::Window,
                 "local" => Property::Local,
-                "tiled" => Property::Mode(Mode::Tiled),
-                "pseudo_tiled" => Property::Mode(Mode::PseudoTiled),
-                "floating" => Property::Mode(Mode::Floating),
-                "fullscreen" => Property::Mode(Mode::Fullscreen),
-                "below" => Property::Layer(Layer::Below),
-                "normal" => Property::Layer(Layer::Normal),
-                "above" => Property::Layer(Layer::Above),
                 "urgent" => Property::Urgent,
                 "same_class" => Property::SameClass,
                 "same_tabs" => Property::SameTabs,
                 "descendant_of" => Property::DescendantOf,
                 "ancestor_of" => Property::AncestorOf,
-                "horizontal" => Property::Split(Axis::Horizontal),
-                "vertical" => Property::Split(Axis::Vertical),
-                name => Property::Flag(flag(name)?),
+                name => {
+                    let mode = Mode::parse(name).map(Property::Mode);
+                    let layer = || Layer::parse(name).map(Property::Layer);
+                    let split = || Axis::parse(name).map(Property::Split);
+                    let flag = || Flag::parse(name).map(Property::Flag);
+                    return mode.or_else(layer).or_else(split).or_else(flag);
+                }
             })
         };
         modifiers(text, property).map(Self)

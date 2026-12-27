@@ -2,6 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::names::Named;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Rect {
     pub x: i32,
@@ -17,6 +19,15 @@ pub enum Direction {
     South,
     North,
     East,
+}
+
+impl Named for Direction {
+    const NAMES: &'static [(&'static str, Self)] = &[
+        ("west", Self::West),
+        ("south", Self::South),
+        ("north", Self::North),
+        ("east", Self::East),
+    ];
 }
 
 impl Rect {
@@ -59,7 +70,7 @@ impl Rect {
 
     /// Whether `other` lies towards `dir` and shares some of the facing edge.
     /// Loosely, it does not have to reach further than this one there.
-    pub fn has_on_side(self, other: Rect, dir: Direction, loosely: bool) -> bool {
+    pub(crate) fn has_on_side(self, other: Rect, dir: Direction, loosely: bool) -> bool {
         let beyond = match dir {
             Direction::North if loosely => other.y <= self.max_y(),
             Direction::West if loosely => other.x <= self.max_x(),
@@ -108,7 +119,7 @@ impl Rect {
     }
 
     /// Distance between the facing edges of two rectangles.
-    pub fn boundary_distance(self, other: Rect, dir: Direction) -> u32 {
+    pub(crate) fn boundary_distance(self, other: Rect, dir: Direction) -> u32 {
         match dir {
             Direction::North => other.max_y().abs_diff(self.y),
             Direction::West => other.max_x().abs_diff(self.x),

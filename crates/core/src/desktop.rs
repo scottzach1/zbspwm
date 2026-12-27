@@ -1,12 +1,10 @@
 //! Desktops, and selectors for them such as `^3`, `next.occupied` or `last`.
 
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
 
-use crate::history::Place;
-use crate::monitor::Monitor;
+use crate::names::Named;
 use crate::selector::modifiers;
-use crate::{DesktopId, MonitorId, MonitorSelector, NodeId, Padding, State};
+use crate::{DesktopId, Monitor, MonitorId, MonitorSelector, NodeId, Padding, Place, State};
 
 /// Far more than anyone needs, and few enough for the saved state.
 pub(crate) const MAX_DESKTOPS: usize = 1000;
@@ -74,6 +72,11 @@ pub enum Layout {
     Monocle,
 }
 
+impl Named for Layout {
+    const NAMES: &'static [(&'static str, Self)] =
+        &[("tiled", Self::Tiled), ("monocle", Self::Monocle)];
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum DesktopAction {
     /// The target itself, if there is no selector.
@@ -97,18 +100,6 @@ pub enum DesktopAction {
     Rename(String),
     /// Leaves its windows to another desktop.
     Remove,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub enum MonitorAction {
-    /// Names every desktop, and adds or removes some to match.
-    SetDesktops(Vec<String>),
-    AddDesktops(Vec<String>),
-    OrderDesktops(Vec<String>),
-    /// The target itself, if there is no selector.
-    Focus(Option<MonitorSelector>),
-    Swap(MonitorSelector),
-    Rename(String),
 }
 
 /// Picks a desktop, seen from a reference, which is the shown one by default.
@@ -172,13 +163,12 @@ impl DesktopFilter {
                 "occupied" => Property::Occupied,
                 "focused" => Property::Focused,
                 "active" => Property::Active,
-                "tiled" => Property::Layout(Layout::Tiled),
-                "monocle" => Property::Layout(Layout::Monocle),
-                "user_tiled" => Property::UserLayout(Layout::Tiled),
-                "user_monocle" => Property::UserLayout(Layout::Monocle),
                 "local" => Property::Local,
                 "urgent" => Property::Never,
-                _ => return None,
+                name => match name.strip_prefix("user_") {
+                    Some(name) => Property::UserLayout(Layout::parse(name)?),
+                    None => Property::Layout(Layout::parse(name)?),
+                },
             })
         };
         modifiers(text, property).map(Self)
@@ -418,7 +408,7 @@ impl State {
         Some(next)
     }
 
-    fn remove_desktop(&mut self, id: DesktopId, heir: DesktopId) -> Result<(), String> {
+    pub(crate) fn remove_desktop(&mut self, id: DesktopId, heir: DesktopId) -> Result<(), String> {
         let is_active = self.is_active(id);
         let is_shown = self.shown() == id;
         let monitor = self.desktop(id).monitor;
@@ -430,13 +420,8 @@ impl State {
         // The focus stays on a sticky node, as when another desktop is shown.
         let focus = self.desktop(id).focus.filter(|id| sticky.contains(id));
         if let Some(root) = self.tree().root(id) {
-            let node = self.desktop(heir).focus;
-            let to = Place {
-                desktop: heir,
-                node,
-            };
             // Without the desktop its windows would be lost.
-            if !self.transfer(root, to, false) {
+            if !self.transfer(root, self.place_at(heir), false) {
                 return Err(String::new());
             }
         }
@@ -446,9 +431,7 @@ impl State {
             self.monitor_mut(monitor).shown = id;
             for id in sticky {
                 if self.tree().desktop_of(id) != Some(next) {
-                    let node = self.desktop(next).focus;
-                    let desktop = next;
-                    self.transfer(id, Place { desktop, node }, false);
+                    self.transfer(id, self.place_at(next), false);
                 }
             }
             if is_shown {
@@ -515,10 +498,7 @@ impl State {
         self.adapt_desktop(id, from, to);
         let place = next.unwrap_or(self.monitor(to).shown);
         for node in sticky.into_iter().filter(|_| place != id) {
-            let to = Place {
-                desktop: place,
-                node: self.desktop(place).focus,
-            };
+            let to = self.place_at(place);
             self.transfer(node, to, false);
         }
         if was_shown && follow {
@@ -535,7 +515,7 @@ impl State {
         }
     }
 
-    fn swap_desktops(&mut self, a: usize, b: usize, follow: bool) {
+    pub(crate) fn swap_desktops(&mut self, a: usize, b: usize, follow: bool) {
         let ids = [self.desktops[a].id, self.desktops[b].id];
         let monitors = [self.desktops[a].monitor, self.desktops[b].monitor];
         self.note_desktop(ids[0], monitors[1], Some(ids[1]));
@@ -572,16 +552,7 @@ impl State {
         self.arrange();
         for (i, nodes) in sticky.into_iter().enumerate() {
             for node in nodes {
-                let desktop = ids[1 - i];
-                let node_there = self.desktop(desktop).focus;
-                self.transfer(
-                    node,
-                    Place {
-                        desktop,
-                        node: node_there,
-                    },
-                    false,
-                );
+                self.transfer(node, self.place_at(ids[1 - i]), false);
             }
         }
         for i in [0, 1] {
@@ -619,8 +590,7 @@ impl State {
                     return Err(String::new());
                 }
                 for id in self.sticky_nodes(self.monitor(monitor).shown) {
-                    let node = self.desktop(to).focus;
-                    self.transfer(id, Place { desktop: to, node }, false);
+                    self.transfer(id, self.place_at(to), false);
                 }
                 self.monitor_mut(monitor).shown = to;
                 self.activate(to);
@@ -675,97 +645,5 @@ impl State {
             }
         }
         Ok(())
-    }
-
-    pub(crate) fn act_on_monitor(
-        &mut self,
-        id: MonitorId,
-        from: MonitorId,
-        action: MonitorAction,
-    ) -> Result<(), String> {
-        let mut there = self.desktops_on(id);
-        if matches!(action, MonitorAction::SetDesktops(_)) {
-            // Not those that wait for their own monitor, unless there are no others.
-            let is_own = |id: &DesktopId| self.desktop(*id).home.is_none();
-            let own: Vec<_> = there.iter().copied().filter(is_own).collect();
-            there = if own.is_empty() { there } else { own };
-        }
-        let added = match &action {
-            MonitorAction::SetDesktops(names) => names.len().saturating_sub(there.len()),
-            MonitorAction::AddDesktops(names) => names.len(),
-            _ => 0,
-        };
-        if self.desktops.len() + added > MAX_DESKTOPS {
-            return Err(format!("There can be {MAX_DESKTOPS} desktops at most.\n"));
-        }
-        match action {
-            MonitorAction::SetDesktops(names) => {
-                let count = names.len();
-                for (at, name) in names.into_iter().enumerate() {
-                    match there.get(at) {
-                        Some(&desktop) => self.desktop_mut(desktop).name = name,
-                        None => _ = self.add_desktop(id, name),
-                    }
-                }
-                for &desktop in there.iter().skip(count) {
-                    if desktop == self.shown() {
-                        self.show(there[count - 1], None);
-                    }
-                    self.remove_desktop(desktop, self.shown())?;
-                }
-            }
-            MonitorAction::AddDesktops(names) => {
-                for name in names {
-                    self.add_desktop(id, name);
-                }
-            }
-            MonitorAction::OrderDesktops(names) => {
-                let first = self.desktops.iter().position(|d| d.monitor == id);
-                let first = first.unwrap_or_default();
-                for (at, name) in names.iter().enumerate().take(there.len()) {
-                    // The first of that name, on any monitor.
-                    if let Some(from) = self.desktops.iter().position(|d| d.name == *name)
-                        && self.desktops[from].monitor == id
-                        && from != first + at
-                    {
-                        self.swap_desktops(first + at, from, false);
-                    }
-                }
-            }
-            MonitorAction::Focus(selector) => {
-                let to = selector.map_or(Ok(id), |s| self.find_monitor(&s, from))?;
-                self.show(self.monitor(to).shown, None);
-            }
-            MonitorAction::Swap(selector) => {
-                let other = self.find_monitor(&selector, from)?;
-                if other == id {
-                    return Err(String::new());
-                }
-                let at = |id| self.monitors.iter().position(|m| m.id == id);
-                if let Some((a, b)) = at(id).zip(at(other)) {
-                    self.monitors.swap(a, b);
-                    self.sort_desktops();
-                    self.note_monitors("monitor_swap", [id, other]);
-                }
-            }
-            MonitorAction::Rename(name) => self.monitor_mut(id).name = name,
-        }
-        Ok(())
-    }
-
-    /// A desktop in the shape of `bspc query -T -d`.
-    pub(crate) fn describe_desktop(&self, desktop: &Desktop) -> Value {
-        let root = self.tree().root(desktop.id);
-        json!({
-            "name": desktop.name,
-            "id": desktop.id,
-            "layout": desktop.layout,
-            "userLayout": desktop.chosen_layout(),
-            "windowGap": desktop.window_gap,
-            "borderWidth": desktop.border_width.unwrap_or(self.config.border_width),
-            "padding": desktop.padding,
-            "focusedNodeId": desktop.focus.map_or(0, |id| id.0),
-            "root": root.map(|id| self.describe(id)),
-        })
     }
 }

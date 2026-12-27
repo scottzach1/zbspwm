@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use crate::config::is_border;
+use crate::names::Named;
 use crate::{Direction, Flag, Rect, Scheme};
 
 /// The smallest cell bspwm gives a window.
@@ -29,6 +30,22 @@ pub struct DesktopId(pub u32);
 pub enum Axis {
     Vertical,
     Horizontal,
+}
+
+impl Axis {
+    fn other(self) -> Self {
+        match self {
+            Self::Vertical => Self::Horizontal,
+            Self::Horizontal => Self::Vertical,
+        }
+    }
+}
+
+impl Named for Axis {
+    const NAMES: &'static [(&'static str, Self)] = &[
+        ("horizontal", Self::Horizontal),
+        ("vertical", Self::Vertical),
+    ];
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -58,6 +75,15 @@ pub enum Mode {
     Fullscreen,
 }
 
+impl Named for Mode {
+    const NAMES: &'static [(&'static str, Self)] = &[
+        ("tiled", Self::Tiled),
+        ("pseudo_tiled", Self::PseudoTiled),
+        ("floating", Self::Floating),
+        ("fullscreen", Self::Fullscreen),
+    ];
+}
+
 /// Windows in a higher one are above all others.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -66,6 +92,14 @@ pub enum Layer {
     #[default]
     Normal,
     Above,
+}
+
+impl Named for Layer {
+    const NAMES: &'static [(&'static str, Self)] = &[
+        ("below", Self::Below),
+        ("normal", Self::Normal),
+        ("above", Self::Above),
+    ];
 }
 
 /// How a window is shown. bspwm calls it a state.
@@ -281,7 +315,12 @@ impl Tree {
         }
     }
 
-    pub fn axis(&self, id: NodeId) -> Option<Axis> {
+    /// How a window is shown, or the default for what is none.
+    pub(crate) fn shape(&self, id: NodeId) -> Shape {
+        self.get(id).map(|node| node.shape).unwrap_or_default()
+    }
+
+    pub(crate) fn axis(&self, id: NodeId) -> Option<Axis> {
         match self.get(id)?.kind {
             Kind::Leaf(_) | Kind::Receptacle => None,
             Kind::Split { axis, .. } => Some(axis),
@@ -301,7 +340,7 @@ impl Tree {
     }
 
     /// The nodes above one, from its parent to the root.
-    pub fn ancestors(&self, id: NodeId) -> impl Iterator<Item = NodeId> {
+    pub(crate) fn ancestors(&self, id: NodeId) -> impl Iterator<Item = NodeId> {
         let parent = |id| self.get(id).and_then(|node| node.parent);
         std::iter::successors(parent(id), move |&id| parent(id))
     }
@@ -724,10 +763,8 @@ impl Tree {
             children.is_some_and(|(a, b)| has_room(a) && has_room(b))
         };
         let split = self.ancestors(id).find(divides);
-        match self.axis(split.unwrap_or(parent)) {
-            Some(Axis::Horizontal) => Axis::Vertical,
-            _ => Axis::Horizontal,
-        }
+        let axis = self.axis(split.unwrap_or(parent));
+        axis.map_or(Axis::Horizontal, Axis::other)
     }
 
     /// Puts `new` in the place of `at`, whose parent moves to the other side of a new
@@ -781,10 +818,7 @@ impl Tree {
             (None, _) => {}
             (Some(Scheme::Spiral), _) => self.rotate(brother, if was_first { 3 } else { 1 }),
             (Some(Scheme::Alternate), Some(above)) => {
-                let axis = match self.axis(above) {
-                    Some(Axis::Horizontal) => Axis::Vertical,
-                    _ => Axis::Horizontal,
-                };
+                let axis = self.axis(above).map_or(Axis::Horizontal, Axis::other);
                 self.set_axis(brother, Some(axis));
             }
             _ => self.set_axis(brother, Some(longest_side(old.rect))),
@@ -879,10 +913,7 @@ impl Tree {
     /// Changes the direction of a split, to the other one without `to`.
     pub(crate) fn set_axis(&mut self, id: NodeId, to: Option<Axis>) {
         if let Kind::Split { axis, .. } = &mut self.node_mut(id).kind {
-            *axis = to.unwrap_or(match axis {
-                Axis::Vertical => Axis::Horizontal,
-                Axis::Horizontal => Axis::Vertical,
-            });
+            *axis = to.unwrap_or(axis.other());
         }
     }
 
@@ -1005,7 +1036,7 @@ impl Tree {
 
     /// Gives every node of a desktop its rectangle. In a monocle layout that is
     /// the same one for all. Tabs start below a strip of that height.
-    pub fn layout(&mut self, desktop: DesktopId, rect: Rect, is_monocle: bool, strip: i32) {
+    pub(crate) fn layout(&mut self, desktop: DesktopId, rect: Rect, is_monocle: bool, strip: i32) {
         if let Some(root) = self.root(desktop) {
             let (width, height) = (rect.width.max(0), rect.height.max(0));
             let rect = Rect::new(rect.x, rect.y, width, height);

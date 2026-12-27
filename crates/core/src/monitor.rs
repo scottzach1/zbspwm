@@ -5,12 +5,11 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 
 use crate::command::direction;
-use crate::command::is_desktop_name;
 use crate::config::is_border;
 use crate::desktop::{Home, MAX_DESKTOPS, parse_id};
-use crate::history::Place;
+use crate::names::is_name;
 use crate::selector::modifiers;
-use crate::{Config, DesktopId, Direction, NodeId, Padding, Rect, State};
+use crate::{Config, DesktopId, Direction, NodeId, Padding, Place, Rect, State};
 
 #[derive(
     Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
@@ -71,6 +70,18 @@ pub struct Screen {
     pub area: Rect,
     /// The part of it that bars leave free.
     pub free_area: Rect,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum MonitorAction {
+    /// Names every desktop, and adds or removes some to match.
+    SetDesktops(Vec<String>),
+    AddDesktops(Vec<String>),
+    OrderDesktops(Vec<String>),
+    /// The target itself, if there is no selector.
+    Focus(Option<MonitorSelector>),
+    Swap(MonitorSelector),
+    Rename(String),
 }
 
 /// Picks a monitor, seen from a reference, which is the focused one by default.
@@ -450,9 +461,7 @@ impl State {
 
     /// Next to what has the focus on the desktop that a monitor shows.
     pub(crate) fn place_on(&self, id: MonitorId) -> Place {
-        let desktop = self.monitor(id).shown;
-        let node = self.desktop(desktop).focus;
-        Place { desktop, node }
+        self.place_at(self.monitor(id).shown)
     }
 
     fn add_monitor(&mut self, screen: &Screen) -> MonitorId {
@@ -548,7 +557,7 @@ impl State {
         let desktops = |id| self.desktops.iter().filter(move |d| d.monitor == id);
         let is_valid = |monitor: &Monitor| {
             (1..=self.last_monitor).contains(&monitor.id.0)
-                && is_desktop_name(&monitor.name)
+                && is_name(&monitor.name)
                 && monitor.screen.len() <= 255
                 && i16::try_from(monitor.window_gap).is_ok()
                 && monitor.border_width.is_none_or(is_border)
@@ -567,5 +576,81 @@ impl State {
             && ids().all(is_single)
             && is_known(self.focused_monitor)
             && self.desktops.iter().all(|d| is_known(d.monitor))
+    }
+
+    pub(crate) fn act_on_monitor(
+        &mut self,
+        id: MonitorId,
+        from: MonitorId,
+        action: MonitorAction,
+    ) -> Result<(), String> {
+        let mut there = self.desktops_on(id);
+        if matches!(action, MonitorAction::SetDesktops(_)) {
+            // Not those that wait for their own monitor, unless there are no others.
+            let is_own = |id: &DesktopId| self.desktop(*id).home.is_none();
+            let own: Vec<_> = there.iter().copied().filter(is_own).collect();
+            there = if own.is_empty() { there } else { own };
+        }
+        let added = match &action {
+            MonitorAction::SetDesktops(names) => names.len().saturating_sub(there.len()),
+            MonitorAction::AddDesktops(names) => names.len(),
+            _ => 0,
+        };
+        if self.desktops.len() + added > MAX_DESKTOPS {
+            return Err(format!("There can be {MAX_DESKTOPS} desktops at most.\n"));
+        }
+        match action {
+            MonitorAction::SetDesktops(names) => {
+                let count = names.len();
+                for (at, name) in names.into_iter().enumerate() {
+                    match there.get(at) {
+                        Some(&desktop) => self.desktop_mut(desktop).name = name,
+                        None => _ = self.add_desktop(id, name),
+                    }
+                }
+                for &desktop in there.iter().skip(count) {
+                    if desktop == self.shown() {
+                        self.show(there[count - 1], None);
+                    }
+                    self.remove_desktop(desktop, self.shown())?;
+                }
+            }
+            MonitorAction::AddDesktops(names) => {
+                for name in names {
+                    self.add_desktop(id, name);
+                }
+            }
+            MonitorAction::OrderDesktops(names) => {
+                let first = self.desktops.iter().position(|d| d.monitor == id);
+                let first = first.unwrap_or_default();
+                for (at, name) in names.iter().enumerate().take(there.len()) {
+                    // The first of that name, on any monitor.
+                    if let Some(from) = self.desktops.iter().position(|d| d.name == *name)
+                        && self.desktops[from].monitor == id
+                        && from != first + at
+                    {
+                        self.swap_desktops(first + at, from, false);
+                    }
+                }
+            }
+            MonitorAction::Focus(selector) => {
+                let to = selector.map_or(Ok(id), |s| self.find_monitor(&s, from))?;
+                self.show(self.monitor(to).shown, None);
+            }
+            MonitorAction::Swap(selector) => {
+                let other = self.find_monitor(&selector, from)?;
+                if other == id {
+                    return Err(String::new());
+                }
+                let at = |id| self.monitors.iter().position(|m| m.id == id);
+                if let Some((a, b)) = at(id).zip(at(other)) {
+                    self.monitors.swap(a, b);
+                    self.sort_desktops();
+                    self.note_monitors("monitor_swap", [id, other]);
+                }
+            }
+            MonitorAction::Rename(name) => self.monitor_mut(id).name = name,
+        }
+        Ok(())
     }
 }
