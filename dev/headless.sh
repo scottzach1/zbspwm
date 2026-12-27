@@ -119,6 +119,7 @@ export XDG_RUNTIME_DIR=$dir WAYLAND_DISPLAY
 WAYLAND_DISPLAY=$(cat "$dir/display")
 [[ $WAYLAND_DISPLAY == wayland-1 ]] || fail "the saved layout has the wrong name"
 export BSPWM_SOCKET=$dir/zbspwm-$WAYLAND_DISPLAY.sock
+state=${BSPWM_SOCKET%.sock}.json
 eventually "zbspwm did not open its socket" test -S "$BSPWM_SOCKET"
 [[ $(stat -c %a "$BSPWM_SOCKET") == 600 ]] || fail "others can reach the socket"
 
@@ -235,7 +236,7 @@ test_keys() {
 	wtype -s 100 -k XF86AudioMute
 	eventually "a media key does not work on the lock screen" ran muted
 	# Even when the layout could not be saved. The windows come back in another order.
-	rm "${BSPWM_SOCKET%.sock}.json"
+	rm "$state"
 	old=$(socket_id)
 	bspc wm -r
 	eventually "zbspwm did not restart" replaced
@@ -446,6 +447,8 @@ clicked() { [[ $(cat "$dir/clicks") == "$1" ]]; }
 places() { tree | jq -c "[.. | select(.client? != null and (.id == $w1 or .id == $w2)).id]"; }
 swapped() { [[ $(places) != "$old" ]]; }
 place() { tree | jq -c --argjson id "$w3" '.. | select(.id? == $id and .client?).client.floatingRectangle'; }
+dragged() { [[ $(place) != "$old" ]]; }
+saved_again() { [[ $(<"$state") != "$saved" ]]; }
 # Also on screen, where the focused border is green. River drops fractions of a
 # pixel, so the movement can be one less.
 moved() {
@@ -685,8 +688,16 @@ test_windows() {
 	bspc node "$w3" -t floating -f -v 60 60 -z right -100 0 -z bottom 0 -50
 	IFS=, read -r x y <<<"$(jq -r '"\(.x + 50),\(.y + 50)"' <<<"$(place)")"
 	goal=$(place | jq -c '.x += 30 | .y -= 20')
-	hold "$x,$y" +left "$((x + 10)),$((y - 5))" "$((x + 30)),$((y - 20))" -left "$((x + 90)),$y"
+	old=$(place)
+	saved=$(<"$state")
+	end=$((x + 30)),$((y - 20))
+	hold "$x,$y" +left "$((x + 10)),$((y - 5))" "$end" "$end" "$end" "$end" "$end" "$end" "$end" "$end" -left "$((x + 90)),$y" &
+	holding=$!
+	eventually "the mouse does not move a floating window" dragged
+	[[ $(<"$state") == "$saved" ]] || fail "the state is saved during a drag"
+	wait "$holding"
 	eventually "the mouse did not move a floating window" moved "$goal"
+	eventually "the state is not saved after a drag" saved_again
 	goal=$(place | jq -c '.x += 15 | .width -= 15 | .y += 25 | .height -= 25')
 	hold "$((x + 30)),$((y - 20))" +right "$((x + 45)),$((y + 5))" -right
 	eventually "the mouse did not resize a floating window" moved "$goal"
@@ -842,7 +853,6 @@ test_restarts() {
 
 	# On the lock screen that does not depend on the saved state, which is gone, too
 	# long or not from this river.
-	state=${BSPWM_SOCKET%.sock}.json
 	before=$(tree)
 	count=$(all)
 	cp "$state" "$dir/kept"

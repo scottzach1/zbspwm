@@ -174,11 +174,18 @@ impl River {
         self.locked
     }
 
-    /// The state as JSON, if it may have changed since the last call.
+    /// The state as JSON, if it may have changed since the last call. A drag and an
+    /// animation bring many changes, which wait for its end.
     pub fn take_unsaved(&mut self) -> Option<Result<String, String>> {
         // It may be asked again before river lets go, and must not save the old one then.
         if let Some(loaded) = &self.loaded {
             return Some(Ok(loaded.clone()));
+        }
+        let is_dragging = self.seats.iter().any(|s| s.pointer.dragged.is_some());
+        let is_busy = is_dragging || self.next_frame.is_some();
+        // Nothing comes after a stop, so it cannot wait then.
+        if self.status == Status::Running && is_busy {
+            return None;
         }
         std::mem::take(&mut self.unsaved).then(|| self.state.to_json())
     }

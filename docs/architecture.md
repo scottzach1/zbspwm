@@ -76,7 +76,8 @@ until one does, a bar reads `bspc subscribe report` through a small script.
 
 zbspwm saves its state as JSON in `$XDG_RUNTIME_DIR`, in a file named after
 `$WAYLAND_DISPLAY`. It writes a temporary file and renames it, so a crash cannot
-leave half a file. Changes close together are saved once, and not during a drag.
+leave half a file. Changes close together are saved once, and those of a drag or an animation
+at its end.
 A clean quit deletes the file.
 
 On start zbspwm loads the file and matches windows by river's window identifier.
