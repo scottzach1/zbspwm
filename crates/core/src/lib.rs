@@ -1,6 +1,7 @@
 //! Window management logic, with no Wayland, sockets or clocks.
 
 #![forbid(unsafe_code)]
+#![warn(unreachable_pub)]
 
 mod action;
 mod command;

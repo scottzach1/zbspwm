@@ -321,13 +321,13 @@ impl State {
     pub fn placement(&self, node: NodeId) -> Placement {
         let border = self.border(node);
         let frame = self.frame(node);
-        let shape = self.tree.get(node).map(|node| node.shape);
+        let shape = self.tree.shape(node);
         let desktop = self.tree.desktop_of(node);
         let focus = desktop.and_then(|desktop| self.desktop(desktop).focus);
         let focused = focus.is_some_and(|focus| self.tree.contains(focus, node));
         Placement {
             node,
-            mode: shape.unwrap_or_default().mode,
+            mode: shape.mode,
             content: Rect {
                 x: frame.x + border,
                 y: frame.y + border,

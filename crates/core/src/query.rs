@@ -152,7 +152,7 @@ impl State {
     }
 
     /// A monitor in the shape of `bspc query -T -m`.
-    pub(crate) fn describe_monitor(&self, monitor: &Monitor) -> Value {
+    fn describe_monitor(&self, monitor: &Monitor) -> Value {
         let area = monitor.area;
         // As in bspwm, that of bars counts too.
         let free = monitor.padding.inside(monitor.free_area);
@@ -175,7 +175,7 @@ impl State {
     }
 
     /// A desktop in the shape of `bspc query -T -d`.
-    pub(crate) fn describe_desktop(&self, desktop: &Desktop) -> Value {
+    fn describe_desktop(&self, desktop: &Desktop) -> Value {
         let root = self.tree().root(desktop.id);
         json!({
             "name": desktop.name,
@@ -211,7 +211,7 @@ impl State {
     }
 
     /// A node in the shape of `bspc query -T -n`.
-    pub(crate) fn describe(&self, id: NodeId) -> Value {
+    fn describe(&self, id: NodeId) -> Value {
         let Some(node) = self.tree.get(id) else {
             return Value::Null;
         };

@@ -240,7 +240,7 @@ pub enum ConfigKey {
 }
 
 /// A new one also needs its words in `ConfigName::parse`, a `ConfigKey` that
-/// `config` reads, and a field that `Config` knows how to get and set.
+/// `config` reads, a field in `Config`, and `State::setting` and `State::set`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ConfigName {
     BorderWidth,

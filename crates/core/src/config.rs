@@ -268,7 +268,7 @@ impl State {
     }
 
     /// Without a selector, the padding of desktops stays as it is, as in bspwm.
-    pub(crate) fn set_padding(&mut self, scope: &Scope, side: Side, to: i32) -> Result<(), String> {
+    fn set_padding(&mut self, scope: &Scope, side: Side, to: i32) -> Result<(), String> {
         match scope {
             Scope::Monitor(selector) => {
                 let id = self.find_monitor(selector, self.focused_monitor)?;
@@ -288,7 +288,7 @@ impl State {
     }
 
     /// Changes the border of the windows in a place, and of those that open there.
-    pub(crate) fn set_border(&mut self, scope: &Scope, width: i32) -> Result<(), String> {
+    fn set_border(&mut self, scope: &Scope, width: i32) -> Result<(), String> {
         let mut windows = Vec::new();
         let mut desktops = Vec::new();
         let mut border = Some(width);
@@ -324,7 +324,7 @@ impl State {
         Ok(())
     }
 
-    pub(crate) fn set_gap(&mut self, scope: &Scope, gap: i32) -> Result<(), String> {
+    fn set_gap(&mut self, scope: &Scope, gap: i32) -> Result<(), String> {
         let (mut monitor, mut desktop) = (None, None);
         match scope {
             Scope::Everything | Scope::Node(_) => self.config.window_gap = gap,

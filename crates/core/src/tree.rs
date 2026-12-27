@@ -308,7 +308,7 @@ impl Tree {
         }
     }
 
-    pub fn window_mut(&mut self, id: NodeId) -> Option<&mut Window> {
+    pub(crate) fn window_mut(&mut self, id: NodeId) -> Option<&mut Window> {
         match &mut self.nodes.get_mut(&id)?.kind {
             Kind::Leaf(window) => Some(window),
             Kind::Split { .. } | Kind::Receptacle => None,

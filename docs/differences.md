@@ -176,7 +176,7 @@ What zbspwm does in another way than bspwm 0.9.12, and what it adds.
 
 ## Not in bspwm
 
-- Windows can share a place as tabs, which is not in bspwm either. Only one is on
+- Windows can share a place as tabs, which is not in bspwm. Only one is on
   screen, below a strip with a part for each tab and no titles. It is a tree like
   any other below a split with the flag `tabbed`, and counts as one window for
   balancing, resizing, preselections and new windows, which open beside it.

@@ -1,4 +1,4 @@
-//! What `bspc node` does to a node.
+//! What `bspc node` does to a node, and `bspc scratchpad`.
 
 use crate::rule::Pattern;
 use crate::{
