@@ -4,13 +4,13 @@ Bug reports and pull requests are welcome.
 
 ## Reporting a bug
 
-Report it [here](https://github.com/scottzach1/zbspwm/issues), and not to river, bspwm or sxhkd, even if it looks like
-theirs. Include:
+Open an [issue](https://github.com/scottzach1/zbspwm/issues). Do not report it to river,
+bspwm or sxhkd, even if it looks like theirs. Include:
 
 - what you did, what you expected and what happened
 - the commit of zbspwm (`git rev-parse --short HEAD`) and `river -version`
 - your distribution and graphics card, and whether you have several monitors
-- what zbspwm printed. It goes where the output of river goes
+- what zbspwm printed, which is in the output of river
 - the output of `bspc query -T -d`, if a window is in the wrong place
 - the lines of your `sxhkdrc` or `bspwmrc` that matter
 
@@ -32,13 +32,14 @@ git config core.hooksPath dev/hooks
 dev/tools.sh
 ```
 
-`dev/tools.sh` downloads the tools for the checks. Then run all of them:
+`dev/tools.sh` downloads the tools for the checks, and needs `curl` and `unzip`. Then run
+all of them:
 
 ```sh
 dev/check.sh
 ```
 
-This includes `dev/headless.sh`, which tests zbspwm in a real river without a screen. It
+This includes `dev/headless.sh`, which tests zbspwm in headless river. It
 is skipped unless river, wtype, wlr-randr, grim and jq are installed, but GitHub always
 runs it. For only some checks, name them, as in `dev/check.sh main code tests`. `main` is
 the branch that commit messages are compared with.
@@ -50,11 +51,11 @@ It uses your `sxhkdrc` with alt in place of super, because the desktop takes key
 with super. Inside it, `bspc` controls this zbspwm and not the desktop's own window
 manager, but other commands in `sxhkdrc` act on the desktop.
 
-The programs in `crates/daemon/examples` are not examples of anything. They are the
+The programs in `crates/daemon/examples` are not examples. They are the
 windows, bars, lockers and mice that `dev/headless.sh` needs.
 
 The pictures in the README come from `dev/demo/record.sh`, `dev/demo/banner.sh` and
-`dev/make-gifs.py`.
+`dev/make-gifs.py`. Each says at its top what it needs.
 
 Two tests compare zbspwm with recordings of the real programs, the `golden.json`
 files. Only record them again when they should cover more, with
@@ -135,7 +136,8 @@ and explain it in a `BREAKING CHANGE:` footer, which the hook also requires.
 1. Branch from `main` as `type/short-name`, for example `feat/window-tree`.
 2. Commit in small steps that each build and pass the tests.
 3. Run `dev/check.sh`.
-4. Open a pull request that links its issue. Its title follows the same format as a commit.
+4. Open a pull request that links its issue. Its title follows the same format as a
+   commit. Let maintainers edit the branch, so that it can be rebased when it is merged.
 
 You do not have to sign your commits or have a model review them.
 

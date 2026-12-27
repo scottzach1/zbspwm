@@ -23,22 +23,22 @@ program to decide where windows go. zbspwm is that program.
   <img src="docs/media/demo.webp" width="720" alt="Terminals open and share the screen. The focus moves, two windows swap places, and the whole layout is rotated twice. A preselected area is coloured and the next terminal opens in it. One window grows and shrinks again, a small floating one comes and goes, one window fills the screen, and an empty desktop is shown for a moment. Then all windows close.">
 </p>
 
-*Recorded in a private river session. The bar at the top is Waybar, and shows the hotkey
-that was pressed.*
+*Recorded in a container. The bar at the top is Waybar, and shows the hotkey that was
+pressed. Animations are turned on for the recording.*
 
 ## What it does
 
-- **Uses your bspwm knowledge.** Nearly all `bspc` commands, settings and events work.
+- **Works like bspwm.** Nearly all `bspc` commands, settings and events work.
   zbspwm comes with its own `bspc`, and the one from bspwm works too.
 - **Reads `sxhkdrc` itself**, including chains and `{a,b}` sequences. sxhkd does not run.
-- **Is compared with the real programs.** The tests replay sessions recorded from bspwm
-  and sxhkd, and the results have to match.
-- **Keeps your layout.** If zbspwm restarts or crashes, your programs keep running, and
-  the next zbspwm puts the windows back where they were.
+- **Tested against bspwm and sxhkd.** The tests replay sessions recorded from the real
+  programs, and the results have to match.
+- **Keeps your layout.** If zbspwm restarts or crashes, your programs keep running. Once
+  it runs again, the windows go back to where they were.
 - **Turns hotkeys off on the lock screen**, except plain brightness, volume and media keys.
 - **Adds a few things** that bspwm does not have: tabs, animations (off by default), a
-  scratchpad command, balancing with one window counting for more, and a widest size for
-  a window that is alone on a wide monitor.
+  scratchpad command, balancing that gives one window more room, and a maximum width for
+  a window that is alone on its desktop.
 
 ### How the tree works
 
@@ -71,8 +71,9 @@ place as tabs.
 zbspwm is new. Its author uses it every day, on one machine with an NVIDIA card and one
 very wide monitor. Expect bugs on other setups.
 
-- **Several monitors** are only tested in a river without a screen.
-- **Some of bspwm is missing**, mostly what is about X11 or what river has no way to do.
+- **More than one monitor** is only tested in headless river, not on real hardware.
+- **Some of bspwm is missing**, mostly what only makes sense on X11, or what river
+  cannot do.
   [docs/bspwm-support.md](docs/bspwm-support.md) lists every feature.
 - **Old rules may need changes.** Wayland windows have one app id, not a class and an
   instance, and `xdotool` and `xprop` cannot see them.
@@ -83,10 +84,16 @@ very wide monitor. Expect bugs on other setups.
 ## Requirements
 
 - [river](https://codeberg.org/river/river) 0.5.2 or later (`river` on Arch Linux)
-- Rust, from [rustup](https://rustup.rs). It picks the right version by itself
+- Rust, installed with [rustup](https://rustup.rs), which downloads the right version on
+  the first build
 - Git, and a C compiler such as `gcc`, which Rust needs for linking
+- A terminal and a font. The examples below use foot
 
-Only Arch Linux is tested.
+Only Arch Linux is tested. There, this installs all of them:
+
+```sh
+sudo pacman -S --needed river rustup git gcc foot ttf-dejavu
+```
 
 ## Installing
 
@@ -108,12 +115,12 @@ uses your `sxhkdrc` with alt in place of super, because your desktop takes the k
 super. Without a `sxhkdrc`, there is one hotkey, alt + Return, which opens a terminal.
 
 In that window, `bspc` controls this zbspwm and not your desktop. Other commands in your
-`sxhkdrc` are real, so one that shuts down the computer does that.
+`sxhkdrc` still act on your real desktop: a hotkey that shuts down the computer does so.
 
 ### Installing it
 
-These steps were run in a clean Arch Linux container with a river without a screen, with
-a local copy in place of GitHub.
+These steps were checked in a clean Arch Linux container with headless river, using a
+local clone in place of GitHub.
 
 1. Build and install the two programs:
 
@@ -123,8 +130,9 @@ install -Dm755 -t ~/.local/bin target/release/zbspwm target/release/bspc
 ```
 
 > [!NOTE]
-> If you also use bspwm, the `bspc` that comes first in `PATH` is used for both. That is
-> fine, as either one works with either window manager.
+> The `bspc` of zbspwm cannot control bspwm. If you still use bspwm, make sure that its
+> own `bspc` comes first in `PATH` there. The file for river below puts the right one
+> first.
 
 2. Have river start zbspwm. Put this in `~/.config/river/init`:
 
@@ -132,7 +140,11 @@ install -Dm755 -t ~/.local/bin target/release/zbspwm target/release/bspc
 #!/bin/sh
 export PATH="$HOME/.local/bin:$PATH"
 # Start a bar or wallpaper here, each with & at the end.
-exec zbspwm
+# Starts zbspwm again if it crashes, until river ends.
+while [ -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ]; do
+	zbspwm
+	sleep 1
+done
 ```
 
 3. Put your settings in `~/.config/zbspwm/bspwmrc`. zbspwm does not read
@@ -227,7 +239,7 @@ These are new:
 | Setting | Default | What it does |
 |---|---|---|
 | `animation_duration` | `0` | Milliseconds that windows take to get to a new place, up to 1000. `0` is at once |
-| `lone_window_max_width` | `0` | Widest size of a tiled window that is alone on its desktop. `0` is no limit |
+| `lone_window_max_width` | `0` | Maximum width in pixels of a tiled window that is alone on its desktop. `0` is no limit |
 | `tab_height` | `6` | Height of the strip above tabs, up to 255. `0` is none |
 
 ## Documentation

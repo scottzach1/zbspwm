@@ -28,7 +28,8 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
           persist-credentials: false
-      # The rest is in tests.yml.
+      # The rest is in tests.yml. Commit messages are only compared with main, so there
+      # are none to check on main itself.
       - run: >-
           dev/check.sh origin/main code format rules dependencies scripts workflows
           leaks live_secrets commits

@@ -11,7 +11,8 @@ reproduce it. One person maintains zbspwm, so an answer can take some days.
 ## What counts as a security issue
 
 - Hotkeys that work on the lock screen, other than plain brightness, volume and media keys.
-- Another user, or a program in a sandbox that cannot reach the socket, controlling zbspwm.
+- Another user controlling zbspwm, or a sandboxed program doing so although its sandbox
+  keeps it from the socket.
 - A window title, app id, `bspc` message or saved layout that runs a command.
 - `bspc node -k` ending a program that did not open the window.
 
@@ -22,4 +23,4 @@ A flaw in river itself belongs to [river](https://codeberg.org/river/river).
 
 ## Supported versions
 
-Only the newest state of `main` gets fixes.
+Only the latest `main` gets fixes.

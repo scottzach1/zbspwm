@@ -79,6 +79,8 @@ every time. The rules catch honest mistakes, not deliberate evasion. TruffleHog
 asks the provider whether a suspected secret works, so it contacts that provider
 when it finds one.
 
-CodeQL is not used. The whole project had a security review, by AI models, in
+CodeQL is not used yet. It is free for public repositories.
+
+The whole project had a security review, by AI models, in
 [#26](https://github.com/scottzach1/zbspwm/issues/26).
 Its findings are fixed or noted above.
