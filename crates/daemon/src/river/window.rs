@@ -20,8 +20,13 @@ pub(super) struct ManagedWindow {
     pub(super) node: Option<NodeId>,
     pub(super) process: Option<Process>,
     pub(super) proposed: Option<(i32, i32)>,
+    /// What it last reported, which may not be what was proposed.
+    pub(super) size: Option<(i32, i32)>,
     /// The largest size it was told to choose, or zeros for any.
     pub(super) bounds: Option<(i32, i32)>,
+    /// Whether it has bounds even if it does not float. This changes to propose the
+    /// same size again, which river drops unless something else changes with it.
+    pub(super) has_bounds: bool,
     /// Whether the window has reported a size since that proposal.
     pub(super) answered: bool,
     /// What the window was last told. Unknown at first, like `visible`.
@@ -97,9 +102,10 @@ impl ManagedWindow {
         }
         // For the size that a floating window chooses itself.
         let border = 2 * placement.border;
-        let bounds = match placement.mode {
-            Mode::Floating => ((area.width - border).max(0), (area.height - border).max(0)),
-            _ => (0, 0),
+        let bounds = if placement.mode == Mode::Floating || self.has_bounds {
+            ((area.width - border).max(0), (area.height - border).max(0))
+        } else {
+            (0, 0)
         };
         if self.bounds.replace(bounds) != Some(bounds) {
             self.proxy.set_dimension_bounds(bounds.0, bounds.1);
@@ -121,6 +127,12 @@ impl ManagedWindow {
     }
 }
 
+/// Whether a size is between the smallest and the largest, with zeros for any.
+fn allows((min, max): ((i32, i32), (i32, i32)), size: (i32, i32)) -> bool {
+    let fits = |min, max, size| size >= min && (max == 0 || size <= max);
+    fits(min.0, max.0, size.0) && fits(min.1, max.1, size.1)
+}
+
 impl River {
     pub(super) fn window_mut(&mut self, proxy: &RiverWindowV1) -> Option<&mut ManagedWindow> {
         self.windows.iter_mut().find(|w| w.proxy == *proxy)
@@ -135,6 +147,28 @@ impl River {
         let (node, info) = (window.node, window.info.clone());
         if let Some(known) = node.and_then(|node| self.state.window_mut(node)) {
             *known = info;
+        }
+    }
+
+    /// Records the smallest and largest size of a window, with zeros for any. One
+    /// that could not take its size until now has ignored it, so it is proposed again.
+    pub(super) fn limit(&mut self, proxy: &RiverWindowV1, min: (i32, i32), max: (i32, i32)) {
+        let mut old = (min, max);
+        self.describe(proxy, |w| {
+            old = (w.min_size, w.max_size);
+            (w.min_size, w.max_size) = (min, max);
+        });
+        let Some(window) = self.window_mut(proxy) else {
+            return;
+        };
+        if let Some(size) = window.proposed
+            && window.size != Some(size)
+            && window.mode != Some(Mode::Floating)
+            && !allows(old, size)
+            && allows((min, max), size)
+        {
+            window.proposed = None;
+            window.has_bounds = !window.has_bounds;
         }
     }
 
@@ -175,6 +209,7 @@ impl River {
         let Some(window) = self.windows.iter_mut().find(|w| w.proxy == *proxy) else {
             return;
         };
+        window.size = Some((width, height));
         let is_answer = !std::mem::replace(&mut window.answered, true);
         let chooses = window.proposed == Some((0, 0));
         // Some only take sizes such as whole lines, which is no choice.

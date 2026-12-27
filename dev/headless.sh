@@ -616,6 +616,23 @@ test_windows() {
 	exec {windows}>&-
 	eventually "the windows with wishes did not close" in_place 6
 
+	# One that only takes its size later, as some do that open with a fixed one. Alone
+	# on the desktop, its place is larger than it is.
+	bspc desktop -f II
+	bspc rule -a late state=tiled
+	"$window" --app-id late --color 0000ff --fixed 2>>"$dir/log" &
+	eventually "the fixed window did not open" windows 1
+	read -r x y <<<"$(focused_window | jq -r '.rectangle | "\(.x + 30) \(.y + 30)"')"
+	eventually "the fixed window is not on screen" looks 0000ff
+	read -r x y <<<"$(focused_window | jq -r '.rectangle | "\(.x + .width - 30) \(.y + .height - 30)"')"
+	looks_not 0000ff || fail "the fixed window took another size"
+	wtype -s 100 -k F12
+	eventually "a window that is not fixed any more does not fill its place" looks 0000ff
+	bspc node -c
+	eventually "the window that was fixed did not close" windows 0
+	bspc rule -r late
+	bspc desktop -f I
+
 	before=$(tree | jq .focusedNodeId)
 	bspc node "$(id_of w1)" -f
 	open_bar shared

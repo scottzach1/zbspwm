@@ -1,8 +1,10 @@
 //! Opens a window of one colour until it is asked to close. F11 makes it fullscreen
 //! or not. Usage: window [--app-id ID] [--color RRGGBB] [--typed FILE] [--fullscreen]
+//! [--fixed]
 //!
 //! What is typed goes to FILE, one line for each Return. Like a terminal, the window
-//! only takes some sizes while it floats.
+//! only takes some sizes while it floats. One that is fixed ignores all sizes until F12
+//! ends that, and then waits to be told a size again.
 
 use std::collections::HashMap;
 use std::error::Error;
@@ -32,6 +34,7 @@ const CELL: (i32, i32) = (8, 17);
 
 const RETURN: u32 = 0xff0d;
 const F11: u32 = 0xffc8;
+const F12: u32 = 0xffc9;
 
 struct Client {
     surface: WlSurface,
@@ -40,6 +43,7 @@ struct Client {
     pixel: WlBuffer,
     size: (i32, i32),
     is_fullscreen: bool,
+    is_fixed: bool,
     closed: bool,
     keyboard: Option<WlKeyboard>,
     /// The keysym of each key in the current keymap, by its code.
@@ -56,6 +60,7 @@ fn keysym(symbol: &str) -> u32 {
         (None, b"minus") => '-'.into(),
         (None, b"Return") => RETURN,
         (None, b"F11") => F11,
+        (None, b"F12") => F12,
         _ => 0,
     }
 }
@@ -90,6 +95,12 @@ impl Client {
         match key {
             F11 if self.is_fullscreen => self.window.unset_fullscreen(),
             F11 => self.window.set_fullscreen(None),
+            F12 => {
+                self.is_fixed = false;
+                self.window.set_min_size(0, 0);
+                self.window.set_max_size(0, 0);
+                self.surface.commit();
+            }
             RETURN => {
                 if let Some(file) = &mut self.typed {
                     writeln!(file, "{}", self.line)?;
@@ -158,10 +169,12 @@ impl Dispatch<XdgToplevel, ()> for Client {
                     size if floats => (size / cell * cell).max(cell),
                     size => size,
                 };
-                client.size = (
-                    choose(width, SIZE.0, CELL.0),
-                    choose(height, SIZE.1, CELL.1),
-                );
+                if !client.is_fixed {
+                    client.size = (
+                        choose(width, SIZE.0, CELL.0),
+                        choose(height, SIZE.1, CELL.1),
+                    );
+                }
             }
             xdg_toplevel::Event::Close => client.closed = true,
             _ => {}
@@ -254,7 +267,7 @@ delegate_noop!(Client: ignore WlSurface);
 
 fn main() -> Result<(), Box<dyn Error>> {
     let (mut app_id, mut color) = ("plain".to_owned(), 0x40_40_40);
-    let (mut typed, mut is_fullscreen) = (None, false);
+    let (mut typed, mut is_fullscreen, mut is_fixed) = (None, false, false);
     let mut args = std::env::args().skip(1);
     while let Some(option) = args.next() {
         let mut value = || args.next().ok_or("window: a value is missing");
@@ -266,6 +279,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 typed = Some(file?);
             }
             "--fullscreen" => is_fullscreen = true,
+            "--fixed" => is_fixed = true,
             _ => return Err(format!("window: unknown option '{option}'").into()),
         }
     }
@@ -286,7 +300,12 @@ fn main() -> Result<(), Box<dyn Error>> {
         .get_toplevel(&handle, ());
     window.set_title(app_id.clone());
     window.set_app_id(app_id);
-    window.set_min_size(2 * CELL.0, CELL.1);
+    if is_fixed {
+        window.set_min_size(SIZE.0, SIZE.1);
+        window.set_max_size(SIZE.0, SIZE.1);
+    } else {
+        window.set_min_size(2 * CELL.0, CELL.1);
+    }
     if is_fullscreen {
         window.set_fullscreen(None);
     }
@@ -299,6 +318,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         window,
         size: SIZE,
         is_fullscreen: false,
+        is_fixed,
         closed: false,
         keyboard: None,
         keys: HashMap::new(),

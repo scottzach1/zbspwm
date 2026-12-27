@@ -156,7 +156,9 @@ impl Dispatch<RiverWindowManagerV1, ()> for River {
                 node: None,
                 process: None,
                 proposed: None,
+                size: None,
                 bounds: None,
+                has_bounds: false,
                 answered: false,
                 mode: None,
                 filled: None,
@@ -241,12 +243,7 @@ impl Dispatch<RiverWindowV1, ()> for River {
                 min_height,
                 max_width,
                 max_height,
-            } => {
-                river.describe(proxy, |w| {
-                    w.min_size = (min_width, min_height);
-                    w.max_size = (max_width, max_height);
-                });
-            }
+            } => river.limit(proxy, (min_width, min_height), (max_width, max_height)),
             Event::AppId { app_id } => {
                 river.describe(proxy, |w| w.app_id = app_id.unwrap_or_default());
             }
