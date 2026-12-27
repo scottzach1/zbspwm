@@ -2,7 +2,7 @@
 
 This goes through the manual of bspwm 0.9.12. Most of it works, and is tested
 against recordings of the real one. What "works" but not quite the same way is in
-[scope.md](scope.md#known-differences-from-bspwm).
+[differences.md](differences.md).
 
 | | |
 |---|---|
@@ -144,7 +144,8 @@ zbspwm reads it itself, so `sxhkd` doesn't run.
 
 ## Not in bspwm
 
-- Tabs: `node --tab`, `node --untab`, the flag `tabbed` and the setting `tab_height`
+- Tabs: `node --tab`, `node --untab`, the flag `tabbed`, the
+  modifier `.same_tabs` and the setting `tab_height`
 - `node --emphasis 2`, which balances with one window counting for two
 - `query --placements`, which tells where the windows on screen are, and which is above
 - `scratchpad NAME`, to show and hide a window

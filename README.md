@@ -47,8 +47,8 @@ bugs that mine hasn't.
 
 Nearly everything in the `bspwm` manual works. What doesn't is mostly X11 business
 or something river has no way to do.
-**[docs/bspwm-support.md](docs/bspwm-support.md) has the full list.** There are a
-few extras too: tabs, a scratchpad command, and balancing with one window counting
+**[docs/bspwm-support.md](docs/bspwm-support.md) has the full list**, and
+[docs/differences.md](docs/differences.md) has the details. There are a few extras too: tabs, a scratchpad command, and balancing with one window counting
 for two.
 
 The plan and design notes are in [docs/scope.md](docs/scope.md),

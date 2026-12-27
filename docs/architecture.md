@@ -1,6 +1,6 @@
 # Architecture
 
-**Status:** agreed in #22. Details may change as M1 tests the assumptions.
+How zbspwm is built, as agreed in [#22](https://github.com/scottzach1/zbspwm/issues/22).
 
 ## Shape
 
@@ -24,7 +24,10 @@ where windows go. If zbspwm dies, river and every application keep running.
 | `daemon` | Event loop, river adapter, control socket, starting programs | Layout or focus policy |
 | `client` | The `bspc`-compatible command | Any logic beyond sending arguments |
 
-IPC formatting stays in `core` unless it grows enough to justify its own crate.
+In `core`, `State` in `state.rs` is what everything works on. The files next to it
+add to it by topic, such as `focus.rs`, `relocate.rs` and `query.rs`. In the daemon,
+`river.rs` and the files in `river/` are the only ones that talk to river's window
+management.
 
 ## Rules
 
@@ -62,11 +65,11 @@ last manage sequence**, never the newer state in `core`.
 
 `protocol/` holds the files from river 0.5.2, the release zbspwm is built against.
 
-| Protocol | For | Needed |
-|---|---|---|
-| `river-window-management-v1` | Windows, outputs, focus | M1 |
-| `river-xkb-bindings-v1` | Hotkeys from `sxhkdrc` | M1 |
-| `river-layer-shell-v1` | Bars, launchers, notifications and wallpaper. River closes their surfaces unless zbspwm binds this | M3 |
+| Protocol | For |
+|---|---|
+| `river-window-management-v1` | Windows, outputs, focus |
+| `river-xkb-bindings-v1` | Hotkeys from `sxhkdrc` |
+| `river-layer-shell-v1` | Bars, launchers, notifications and wallpaper. River closes their surfaces unless zbspwm binds this |
 
 River's development branch also has `river-workspace-v1`, which would publish
 desktops to any bar as `ext-workspace-v1`. No release includes it as of 0.5.2, so
@@ -76,9 +79,8 @@ until one does, a bar reads `bspc subscribe report` through a small script.
 
 zbspwm saves its state as JSON in `$XDG_RUNTIME_DIR`, in a file named after
 `$WAYLAND_DISPLAY`. It writes a temporary file and renames it, so a crash cannot
-leave half a file. Changes close together are saved once, and those of a drag or an animation
-at its end.
-A clean quit deletes the file.
+leave half a file. Changes close together are saved once, and those of a drag or
+an animation at its end. A clean quit deletes the file.
 
 On start zbspwm loads the file and matches windows by river's window identifier.
 Windows that have gone are removed, and new ones are inserted normally. River
@@ -111,7 +113,7 @@ a running bspwm or another zbspwm. zbspwm opens it only after river accepts it.
 | Random | Random commands, and damaged input from `dev/fuzz.sh`, must leave the state whole | Every change, and weekly |
 | Headless | Real river and real windows, with no display | Every change |
 | Nested | river in a window on the current desktop | During development |
-| Real session | NVIDIA, monitor sleep, XWayland apps | Every milestone |
+| Real session | NVIDIA, monitor sleep, XWayland apps | Before a release |
 
 ## Risks
 
@@ -119,5 +121,5 @@ a running bspwm or another zbspwm. zbspwm opens it only after river accepts it.
 |---|---|
 | Identifiers change on restart in a later river | `dev/headless.sh` fails, and matching can fall back to app id and title |
 | river lacks something bspwm needs | `core` is independent, so only the adapter would be replaced |
-| Trouble with NVIDIA | Real session test in M1, before most of the work |
-| XWayland popups and focus (JetBrains) | Tested in M1 and again in M3 |
+| Trouble with NVIDIA | It works on one machine with an NVIDIA card, in daily use |
+| XWayland popups and focus (JetBrains) | JetBrains IDEs are in daily use |

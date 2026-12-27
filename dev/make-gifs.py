@@ -2,8 +2,8 @@
 """Makes the animations in docs/gifs, which the README shows.
 
 The layouts come from zbspwm: each animation runs its commands in a private river
-without a screen, and draws what `bspc query -T` says after each one. Only the
-movement in between is made up, as zbspwm has none.
+without a screen, and draws what `bspc query -T` says after each one. The
+movement in between is drawn here, and is not what `animation_duration` does.
 Needs river, wlr-randr, and Python with cairo and Pillow.
 Usage: dev/make-gifs.py [NAME...]
 """

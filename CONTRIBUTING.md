@@ -14,6 +14,9 @@ Every commit has a body with three parts:
 3. **The issue**, as `Refs #12`, or `Closes #12` when the commit finishes it.
    Separate several with commas, as in `Refs #12, #13`.
 
+In Markdown files, write an issue as a link, as GitHub only makes one by itself in
+commits and comments.
+
 ```
 fix(river): restore focus after a restart
 
@@ -73,6 +76,14 @@ It uses your `sxhkdrc` with alt in place of super, because the desktop takes key
 with super. Inside it, `bspc` controls this zbspwm and not the desktop's own window
 manager, but other commands in `sxhkdrc` act on the desktop.
 
+The programs in `crates/daemon/examples` are not examples of anything. They are the
+windows, bars, lockers and mice that `dev/headless.sh` needs.
+
+Two tests compare zbspwm with recordings of the real programs, the `golden.json`
+files. Only record them again when they should cover more, with
+`dev/record-golden.py crates/core/tests/golden.json` for bspwm and
+`dev/record-hotkeys.py` for sxhkd. Each says at its top what it needs.
+
 When a mistake turns up that could happen again, add a rule for it with the fix:
 
 1. Use a Clippy lint if one exists, in `Cargo.toml`.
@@ -89,10 +100,15 @@ rule on that line and give the reason.
 1. Branch from `main` as `type/short-name`, for example `feat/window-tree`.
 2. Commit in small steps that each build and pass the tests.
 3. Run `dev/check.sh`.
-4. Review the full diff locally with Gemini Neon, and deal with its findings.
+4. Have the full diff reviewed, by a person or a model that did not write it, and
+   deal with the findings.
 5. Open a pull request that links its issue. Its title follows the same format.
-6. Once approved, rebase onto `main`, push the branch again, then fast-forward
-   `main` and push it. GitHub marks the pull request as merged.
+
+## Merging
+
+This is for the maintainer. Once a pull request is approved, rebase it onto `main`,
+push the branch again, then fast-forward `main` and push it. GitHub marks the pull
+request as merged.
 
 Do not use GitHub's merge button. Its rebase option recreates the commits
 without their GPG signatures.
