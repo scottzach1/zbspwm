@@ -24,8 +24,29 @@ For a security problem, follow [SECURITY.md](SECURITY.md) instead.
 
 ## Building and testing
 
-zbspwm needs what the [README](README.md#requirements) lists. Set up the hooks once per
-clone. They check commit messages, and look for secrets before each commit:
+zbspwm needs river 0.5.2 or later, Git, a C compiler, and Rust. With
+[rustup](https://rustup.rs), the right version of Rust is downloaded on the first build.
+
+```sh
+cargo build --release --locked
+```
+
+To use that build without a package, for example to keep the package of bspwm, copy the
+programs and put them first in `PATH` in `~/.config/river/init`, before zbspwm starts:
+
+```sh
+install -Dm755 -t ~/.local/bin target/release/zbspwm target/release/bspc
+```
+
+```sh
+export PATH="$HOME/.local/bin:$PATH"
+```
+
+The `bspc` of zbspwm cannot control bspwm, so in a session of bspwm its own `bspc` has to
+come first.
+
+Set up the hooks once per clone. They check commit messages, and look for secrets before
+each commit:
 
 ```sh
 git config core.hooksPath dev/hooks
@@ -39,8 +60,8 @@ all of them:
 dev/check.sh
 ```
 
-This includes `dev/headless.sh`, which tests zbspwm in headless river. It
-is skipped unless river, wtype, wlr-randr, grim and jq are installed, but GitHub always
+This includes `dev/headless.sh`, which tests zbspwm in headless river. It is
+skipped unless river, wtype, wlr-randr, grim and jq are installed, but GitHub always
 runs it. For only some checks, name them, as in `dev/check.sh main code tests`. `main` is
 the branch that commit messages are compared with.
 
@@ -157,5 +178,12 @@ without their GPG signatures.
 git switch main && git merge --ff-only feat/window-tree && git push
 ```
 
-Feature branches may be force-pushed freely. Rewrite `main` only on purpose,
-and with `--force-with-lease`.
+Feature branches may be force-pushed freely. GitHub refuses to rewrite
+or delete `main`, and only takes commits on which `checks` and `tests` have passed.
+
+### Releasing
+
+For a release, change the version in `Cargo.toml` and `packaging/PKGBUILD`, and write
+`docs/release-notes`. The tag is `v` and the version. Publishing the release on GitHub
+builds the package and adds it a few minutes later. If that fails, run the `package`
+workflow by hand with the tag.

@@ -83,62 +83,35 @@ very wide monitor. Expect bugs on other setups.
 
 ## Requirements
 
-- [river](https://codeberg.org/river/river) 0.5.2 or later (`river` on Arch Linux)
-- Rust, installed with [rustup](https://rustup.rs), which downloads the right version on
-  the first build
-- Git, and a C compiler such as `gcc`, which Rust needs for linking
+- Arch Linux on x86_64, for the package. Other distributions are not tested
+- [river](https://codeberg.org/river/river) 0.5.2 or later, which comes with the package
 - A terminal and a font. The examples below use foot
-
-Only Arch Linux is tested. There, this installs all of them:
-
-```sh
-sudo pacman -S --needed river rustup git gcc foot ttf-dejavu
-```
+  (`sudo pacman -S --needed foot ttf-dejavu`)
 
 ## Installing
 
-There are no packages, so you build it from source.
-
 ```sh
-git clone https://github.com/scottzach1/zbspwm.git
-cd zbspwm
-```
-
-### Trying it first
-
-```sh
-dev/nested.sh
-```
-
-This opens river with zbspwm in a window on your current desktop, on Wayland or X11. It
-uses your `sxhkdrc` with alt in place of super, because your desktop takes the keys with
-super. Without a `sxhkdrc`, there is one hotkey, alt + Return, which opens a terminal.
-
-In that window, `bspc` controls this zbspwm and not your desktop. Other commands in your
-`sxhkdrc` still act on your real desktop: a hotkey that shuts down the computer does so.
-
-### Installing it
-
-These steps were checked in a clean Arch Linux container with headless river, using a
-local clone in place of GitHub.
-
-1. Build and install the two programs:
-
-```sh
-cargo build --release --locked
-install -Dm755 -t ~/.local/bin target/release/zbspwm target/release/bspc
+curl -fLO https://github.com/scottzach1/zbspwm/releases/latest/download/zbspwm-x86_64.pkg.tar.zst
+sudo pacman -U zbspwm-x86_64.pkg.tar.zst
 ```
 
 > [!NOTE]
-> The `bspc` of zbspwm cannot control bspwm. If you still use bspwm, make sure that its
-> own `bspc` comes first in `PATH` there. The file for river below puts the right one
-> first.
+> pacman asks to remove bspwm if it is installed, because both packages have a `bspc`, and
+> that of zbspwm cannot control bspwm. Your settings stay. To keep bspwm for now, answer
+> no and [try zbspwm in a window](#trying-it-first).
 
-2. Have river start zbspwm. Put this in `~/.config/river/init`:
+If you installed zbspwm by hand before, remove `~/.local/bin/zbspwm` and
+`~/.local/bin/bspc`, which can come first in `PATH`. Then run `bspc wm -r`.
+
+If pacman cannot find or download river, update your system first with
+`sudo pacman -Syu`.
+
+### Setting it up
+
+1. Have river start zbspwm. Put this in `~/.config/river/init`:
 
 ```sh
 #!/bin/sh
-export PATH="$HOME/.local/bin:$PATH"
 # Start a bar or wallpaper here, each with & at the end.
 # Starts zbspwm again if it crashes, until river ends.
 while kill -0 "$PPID" 2>/dev/null; do
@@ -147,7 +120,7 @@ while kill -0 "$PPID" 2>/dev/null; do
 done
 ```
 
-3. Put your settings in `~/.config/zbspwm/bspwmrc`. zbspwm does not read
+2. Put your settings in `~/.config/zbspwm/bspwmrc`. zbspwm does not read
    `~/.config/bspwm/bspwmrc`, because that one probably starts programs for X11. Copy the
    `bspc` lines you want to keep, or start with these:
 
@@ -159,13 +132,13 @@ bspc config window_gap 12
 bspc config focus_follows_pointer true
 ```
 
-4. Make both files executable:
+3. Make both files executable:
 
 ```sh
 chmod +x ~/.config/river/init ~/.config/zbspwm/bspwmrc
 ```
 
-5. If you have no `~/.config/sxhkd/sxhkdrc` yet, here is a small one. Replace `foot` with
+4. If you have no `~/.config/sxhkd/sxhkdrc` yet, here is a small one. Replace `foot` with
    your terminal:
 
 ```
@@ -183,32 +156,64 @@ super + alt + q
 	bspc quit
 ```
 
-6. Log out, and choose River on the login screen, or run `river` on a text console.
+5. Log out, and choose River on the login screen, or run `river` on a text console.
 
 ### Updating
 
-In the directory with the source:
+`pacman -Syu` does not update zbspwm. Download and install the
+[newest release](https://github.com/scottzach1/zbspwm/releases/latest) with the same two
+commands as above, then restart zbspwm. Your windows and layout stay:
 
 ```sh
-git pull
-cargo build --release --locked
-install -Dm755 -t ~/.local/bin target/release/zbspwm target/release/bspc
 bspc wm -r
 ```
 
-The last command restarts zbspwm. Your windows and layout stay.
+If you use an AUR helper such as paru, add `IgnorePkg = zbspwm` below `[options]` in
+`/etc/pacman.conf`. zbspwm is not on the AUR, and if somebody else puts a package of that
+name there, the helper would offer it as an update. `pacman -U` still works.
 
 ### Uninstalling
 
 Take zbspwm out of `~/.config/river/init` first, or river starts without a window
-manager. Then remove its files:
+manager. Then:
 
 ```sh
-rm ~/.local/bin/zbspwm ~/.local/bin/bspc
-rm -r ~/.config/zbspwm
+sudo pacman -R zbspwm
 ```
 
-The saved layout is in `$XDG_RUNTIME_DIR` and goes when you log out.
+Your settings stay in `~/.config/zbspwm`. The saved layout is in `$XDG_RUNTIME_DIR` and
+goes when you log out.
+
+### Trying it first
+
+You can run zbspwm in a window on your current desktop, on Wayland or X11, without
+installing it. If you already have the package `rust`, leave out `rustup`:
+
+```sh
+sudo pacman -S --needed river git gcc rustup
+git clone https://github.com/scottzach1/zbspwm.git
+cd zbspwm
+dev/nested.sh
+```
+
+It uses your `sxhkdrc` with alt in place of super, because your desktop takes the keys
+with super. Without a `sxhkdrc`, there is one hotkey, alt + Return, which opens a terminal.
+
+In that window, `bspc` controls this zbspwm and not your desktop. Other commands in your
+`sxhkdrc` still act on your real desktop: a hotkey that shuts down the computer does so.
+
+### Building it yourself
+
+With `base-devel` and `git` installed, this builds the newest release from source and installs it:
+
+```sh
+git clone https://github.com/scottzach1/zbspwm.git
+cd zbspwm/packaging
+makepkg -si
+```
+
+[CONTRIBUTING.md](CONTRIBUTING.md#building-and-testing) says how to build without a
+package, also next to bspwm.
 
 ## Using it
 

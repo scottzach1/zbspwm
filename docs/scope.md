@@ -44,7 +44,7 @@ tells where it is not like bspwm.
 | Screenshots, clipboard, monitor modes | [znip](https://github.com/scottzach1/znip) or grim and slurp, wl-clipboard, kanshi |
 | Blur, shadows, fading | Not planned. river controls rendering |
 | X11 support | bspwm |
-| Packages for distributions | Build it from source, as the [README](../README.md#installing) says |
+| Packages other than the one for Arch Linux | Build it from source, as [CONTRIBUTING.md](../CONTRIBUTING.md#building-and-testing) says |
 | Compositors other than river | Not planned, but the core does not depend on river |
 | A new config language or settings window | Shell scripts and `sxhkdrc`, as in bspwm |
 | Being a system-wide hotkey daemon | swhkd |
