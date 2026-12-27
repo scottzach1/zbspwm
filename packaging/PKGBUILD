@@ -1,0 +1,58 @@
+# Maintainer: Zac Scott <me@zaci.dev>
+
+pkgname=zbspwm
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='Rewrite of the bspwm window manager for Wayland'
+arch=(x86_64)
+url=https://github.com/scottzach1/zbspwm
+license=(BSD-2-Clause MIT)
+depends=(glibc libgcc 'river>=0.5.2' sh)
+makedepends=(cargo git)
+optdepends=(
+	'foot: terminal, or any other one'
+	'waybar: bar'
+	'rofi: launcher'
+	'xdg-terminal-exec: choose the terminal that opens without hotkeys'
+)
+# Both have /usr/bin/bspc. That of zbspwm cannot control bspwm.
+conflicts=(bspwm)
+options=(!debug)
+source=("git+$url.git#tag=v$pkgver")
+sha256sums=(SKIP)
+
+prepare() {
+	cd "$pkgname"
+	# With rustup instead of the package of Rust.
+	export RUSTUP_TOOLCHAIN=stable
+	cargo fetch --locked --target "$CARCH-unknown-linux-gnu"
+}
+
+build() {
+	cd "$pkgname"
+	export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR=target
+	cargo build --frozen --release --bins
+}
+
+check() {
+	cd "$pkgname"
+	export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR=target
+	cargo test --frozen --release
+}
+
+package() {
+	cd "$pkgname"
+	export RUSTUP_TOOLCHAIN=stable
+	install -Dm755 -t "$pkgdir/usr/bin" target/release/zbspwm target/release/bspc
+	# The notice has the licences of bspwm and sxhkd, and the files that of river.
+	install -Dm644 -t "$pkgdir/usr/share/licenses/$pkgname" LICENSE NOTICE protocol/*.xml
+
+	# Those of the libraries inside the programs.
+	local name version file
+	cargo tree --frozen --edges normal --prefix none --format '{p}' | sort -u |
+		while read -r name version _; do
+			for file in "${CARGO_HOME:-$HOME/.cargo}"/registry/src/*/"$name-${version#v}"/{LICENSE,COPYING}*; do
+				[[ ! -f $file ]] || install -Dm644 -t "$pkgdir/usr/share/licenses/$pkgname/$name" "$file"
+			done
+		done
+}

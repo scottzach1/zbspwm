@@ -26,7 +26,7 @@ dependencies() {
 	cargo-deny --locked --all-features check &&
 		cargo-deny --config deny.toml --manifest-path fuzz/Cargo.toml --locked check
 }
-scripts() { shellcheck dev/*.sh dev/demo/*.sh dev/hooks/*; }
+scripts() { shellcheck dev/*.sh dev/demo/*.sh packaging/*.sh dev/hooks/*; }
 workflows() { actionlint && zizmor --offline --quiet .github; }
 # GitHub runs this in a container instead, see dev/headless.Dockerfile.
 session() {
