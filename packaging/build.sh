@@ -4,8 +4,8 @@
 # PKGBUILD sets the variables.
 # shellcheck disable=SC1091,SC2154
 set -euo pipefail
-cd "$(dirname "$0")"
 out=$(realpath "$1")
+cd "$(dirname "$0")"
 
 # The image may be older than the keys of the packages.
 pacman -Sy --noconfirm archlinux-keyring
