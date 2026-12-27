@@ -141,7 +141,7 @@ install -Dm755 -t ~/.local/bin target/release/zbspwm target/release/bspc
 export PATH="$HOME/.local/bin:$PATH"
 # Start a bar or wallpaper here, each with & at the end.
 # Starts zbspwm again if it crashes, until river ends.
-while [ -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ]; do
+while kill -0 "$PPID" 2>/dev/null; do
 	zbspwm
 	sleep 1
 done
