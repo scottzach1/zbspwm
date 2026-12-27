@@ -122,14 +122,12 @@ export BSPWM_SOCKET=$dir/zbspwm-$WAYLAND_DISPLAY.sock
 eventually "zbspwm did not open its socket" test -S "$BSPWM_SOCKET"
 [[ $(stat -c %a "$BSPWM_SOCKET") == 600 ]] || fail "others can reach the socket"
 
-muted() { [[ $(cat "$dir/ran") == "$1" ]]; }
 tree() { bspc query -T -d | jq 'del(.. | .title?)'; }
-# In the last picture, whose pixels follow a header with its size.
-pixel() {
-	local size width
+# The colour of a place in the last picture, whose pixels follow a header with its size.
+at() {
+	local size
 	{ read -r _ && read -r size; } <"$dir/screen"
-	width=${size% *}
-	[[ $(od -An -tx1 -j $((${#size} + 8 + 3 * ($2 * width + $1))) -N 3 "$dir/screen" | tr -d ' ') == "$3" ]]
+	od -An -tx1 -j $((${#size} + 8 + 3 * ($2 * ${size% *} + $1))) -N 3 "$dir/screen" | tr -d ' '
 }
 # Two opposite corners of every window's border have to be where the tree says,
 # and only the focused window is green.
@@ -144,7 +142,7 @@ in_place() {
 	grim -t ppm "$dir/screen"
 	while read -r corner color; do
 		local x=${corner%,*} y=${corner#*,}
-		pixel "$x" "$y" "$color" || return 1
+		[[ $(at "$x" "$y") == "$color" ]] || return 1
 	done <<<"$corners"
 }
 class() { tree | jq -r '.focusedNodeId as $f | .. | select(.client? != null and .id == $f).client.className'; }
@@ -155,33 +153,10 @@ keyboard() {
 	eventually "the keyboard is not on $(class)" grep -qx "$1" "$dir/$(class)"
 	[[ $(grep -lx "$1" "$dir"/w[123] | wc -l) == 1 ]] || fail "several windows got the keyboard"
 }
-# Chains of hotkeys. Letters that start the words are hotkeys inside a chain, so
-# the words only arrive whole after it has ended.
+# What the hotkeys have written.
 ran() { [[ $(cat "$dir/ran" 2>/dev/null) == "$1" ]]; }
-press() { wtype -s 100 "$@"; }
-# A restart in a chain must not leave the next key to the old zbspwm. Without a
-# monitor, the windows are still found.
-classes() { [[ $(tree | jq -c '[.. | .className? // empty]') == "$before" ]]; }
-# Desktops. The windows of the others are not on screen, and stay as they are.
-black() {
-	grim -t ppm "$dir/screen"
-	[[ $(tail -c +17 "$dir/screen" | od -An -v -tx1 | tr -d ' \n0' | wc -c) == 0 ]]
-}
-on() { [[ $(bspc query -D -d --names) == "$1" ]]; }
-reports() { [[ $(cut -d: -f2-5 "$dir/reports" | tr '\n' ' ') == "$1" ]]; }
-in_place_alone() {
-	local corners
-	corners=$(tree | jq -r '.root.rectangle | "\(.x) \(.y) \(.x + .width - 7) \(.y + .height - 7)"')
-	grim -t ppm "$dir/screen"
-	local x1 y1 x2 y2 at
-	read -r x1 y1 x2 y2 <<<"$corners"
-	for at in "$x1 $y1" "$x2 $y2"; do
-		[[ $(od -An -tx1 -j $((16 + 3 * (${at#* } * 1280 + ${at% *}))) -N 3 "$dir/screen" | tr -d ' ') == 00ff00 ]] || return 1
-	done
-}
-# States. A floating window chooses its size, and is in the middle above others.
 focused_window() { tree | jq -r '.focusedNodeId as $f | .. | select(.client? != null and .id == $f)'; }
-at() { od -An -tx1 -j $((16 + 3 * ($2 * 1280 + $1))) -N 3 "$dir/screen" | tr -d ' '; }
+# A floating window chooses its size, and is in the middle above others.
 floats() {
 	local x y w h
 	read -r x y w h <<<"$(focused_window | jq -r '.client.floatingRectangle | "\(.x) \(.y) \(.width) \(.height)"')"
@@ -190,164 +165,10 @@ floats() {
 	grim -t ppm "$dir/screen"
 	[[ $(at "$x" "$y") == 00ff00 && $(at $((x + w + 1)) $((y + h + 1))) == 00ff00 ]]
 }
-fullscreen() {
-	grim -t ppm "$dir/screen"
-	local corner
-	for corner in "0 0" "1279 719"; do
-		# shellcheck disable=SC2086
-		[[ $(at $corner) != @(000000|00ff00|ff0000) ]] || return 1
-	done
-}
-not_fullscreen() { ! fullscreen; }
-pseudo_tiled() {
-	local x y w h width height
-	read -r x y w h width height <<<"$(focused_window | jq -r '(.rectangle | "\(.x) \(.y) \(.width - 6) \(.height - 6)"),
-		(.client.floatingRectangle | "\(.width + 2) \(.height + 2)")' | tr '\n' ' ')"
-	((width < w || height < h)) || return 1
-	((width = width < w ? width : w, height = height < h ? height : h, x += (w - width) / 2, y += (h - height) / 2))
-	grim -t ppm "$dir/screen"
-	[[ $(at "$x" "$y") == 00ff00 && $(at $((x + width - 1)) $((y + height - 1))) == 00ff00 ]]
-}
-# It asks for the opposite after this key. The key can arrive before the focus of
-# its new keyboard, and is lost then.
-press_until() {
-	local tries=0
-	until "$1"; do
-		((tries++ < 10)) || return 1
-		wtype -s 100 -k F11
-		for _ in {1..10}; do
-			"$1" && break
-			sleep 0.1
-		done
-	done
-}
-monocle() {
-	grim -t ppm "$dir/screen"
-	[[ $(at 6 6) == 00ff00 && $(at 1273 713) == 00ff00 && $(at 640 6) == 00ff00 ]]
-}
-hidden_one() { [[ $(tree | jq '[.. | select(.client? != null and .hidden)] | length') == 1 ]]; }
-looks() { grim -t ppm "$dir/screen" && [[ $(at "$x" "$y") == "$1" ]]; }
-looks_not() { ! looks "$1"; }
-on_top() {
-	local left top
-	read -r left top <<<"$(tree | jq -r --argjson id "$node" '.. | select(.id? == $id).rectangle | "\(.x) \(.y)"')"
-	grim -t ppm "$dir/screen"
-	[[ $(at "$left" "$top") == "${1:-00ff00}" ]]
-}
 focused() { [[ $(tree | jq .focusedNodeId) == "$1" ]]; }
-# The layout changes with the other window, which covers the place as soon as it
-# does not have one there itself.
-to_place() {
-	read -r x y <<<"$(tree | jq -r --argjson id "$node" '.. | select(.id? == $id).rectangle | "\(.x + 30) \(.y + 30)"')"
-}
-is_empty() { grim -t ppm "$dir/screen" && [[ $(at "$x" "$y") != 00ff00 ]]; }
-# Bars. One that shares the keyboard keeps it until another window gets the focus.
 id_of() { tree | jq --arg name "$1" '.. | select(.client? != null and .client.className == $name).id'; }
-padding() { [[ $(bspc query -T -m | jq -c .padding) == "{\"bottom\":0,\"left\":0,\"right\":0,\"top\":$1}" ]]; }
-open_bar() {
-	: >"$dir/bar"
-	exec {bar_input}> >(target/debug/examples/bar "$1" >"$dir/bar")
-	eventually "the bar did not open" grep -q open "$dir/bar"
-	eventually "the bar has no space" padding 30
-	eventually "windows are below the bar" in_place 6
-}
-typed() { [[ $(grep -c typed "$dir/bar") == "$1" ]]; }
-# Where the border of a window ends at the right.
-corner_right() { tree | jq --argjson id "$1" '.. | select(.id? == $id and .client?).rectangle | .x + .width - 7'; }
-# A slow machine can miss it, so it goes back and forth.
-moves() {
-	local before ratio
-	before=$(corner_right "$1")
-	ratio=$(tree | jq '.root.splitRatio')
-	bspc node @/ -r "$([[ $ratio == 0.3 ]] && echo 0.7 || echo 0.3)"
-	between "$before" "$(corner_right "$1")"
-}
-# Whether it ends somewhere between two such places.
-between() {
-	local low=$((($1 < $2 ? $1 : $2) + 20)) high=$((($1 < $2 ? $2 : $1) - 20))
-	grim -t ppm "$dir/screen"
-	# All at once, to look again before it arrives.
-	[[ $(od -An -v -tx1 -w3 -j $((16 + 3 * (100 * 1280 + low))) -N $((3 * (high - low))) "$dir/screen") == *"00 ff 00"* ]]
-}
-# The mouse. It focuses a window only when it moves there itself.
-corner_of() { tree | jq -r --argjson id "$1" --argjson at "$2" '.. | select(.id? == $id and .client?).rectangle | "\(.x + $at),\(.y + $at)"'; }
-on_window() { [[ $(tree | jq .focusedNodeId) == "$1" ]]; }
-# With the modifier held, the left button swaps tiled windows and the right one
-# moves the nearest corner.
-hold() {
-	wtype -M logo -s 1500 -m logo &
-	local holding=$!
-	sleep 0.5
-	mouse "$@"
-	wait "$holding"
-}
-# Whether the mouse sends two windows on their way. It then goes to the gap at the top
-# and back, onto the one that is about to leave.
-swaps() {
-	local before holding between=0 x y
-	before=$(corner_right "$w1")
-	IFS=, read -r x y <<<"$(corner_of "$w3" 40)"
-	hold "$(corner_of "$w1" 40)" +left "$x,$y" -left "$x,2" "$x,$y" &
-	holding=$!
-	for _ in {1..40}; do
-		[[ $(corner_right "$w1") == "$before" ]] || break
-		sleep 0.05
-	done
-	# They start slowly.
-	sleep 0.4
-	between "$before" "$(corner_right "$w1")" || between=1
-	wait "$holding"
-	return "$between"
-}
-clicked() { [[ $(cat "$dir/clicks") == "$1" ]]; }
-places() { tree | jq -c "[.. | select(.client? != null and (.id == $w1 or .id == $w2)).id]"; }
-swapped() { [[ $(places) != "$old" ]]; }
-place() { tree | jq -c --argjson id "$w3" '.. | select(.id? == $id and .client?).client.floatingRectangle'; }
-# Also on screen, where the focused border is green. River drops fractions of a
-# pixel, so the movement can be one less.
-moved() {
-	local now
-	now=$(place)
-	jq -en --argjson now "$now" --argjson goal "$1" \
-		'all($goal | keys[]; ($now[.] - $goal[.]) | -1 <= . and . <= 1)' >"$dir/moved" || return 1
-	grim -t ppm -g "$(jq -r '"\(.x),\(.y) 1x1"' <<<"$now")" "$dir/screen"
-	[[ $(tail -c 3 "$dir/screen" | od -An -tx1 | tr -d ' ') == 00ff00 ]]
-}
-# The start script learns what kind of start it is, and its rules are not doubled.
-levels() { [[ $(tr '\n' ' ' <"$dir/levels") == "$1" && $(bspc rule -l) == "from-bspwmrc:*:* => state=floating" ]]; }
-# A new zbspwm has to find the same tree, focus and settings.
-same_tree() { [[ $(tree) == "$before" ]]; }
-crash() {
-	old=$(socket_id)
-	kill -9 "$(cat "$dir/pid")"
-	"${meanwhile[@]}"
-	(
-		# Or the lock screen would stay for as long as zbspwm.
-		[[ -z ${locker:-} ]] || exec {locker}>&-
-		cd "$dir" && echo "$BASHPID" >pid && exec "$zbspwm" "$@" 2>>"$dir/log"
-	) &
-	eventually "zbspwm did not start after a crash" replaced
-}
-first() { grep -anm 1 "$1" "$dir/log" | cut -d: -f1; }
 all() { bspc query -N -n .window | wc -l; }
-other_river() { echo another >"$state"; }
-same_count() { [[ $(all) == "$count" ]]; }
-one_more() { [[ $(all) == $((count + 1)) ]]; }
-all_windows() { [[ $(bspc query -N -n .window | wc -l) == "$1" ]]; }
-refusals() { [[ $(wc -l <"$dir/crowd") == $((others + 20)) ]]; }
-# A second monitor, to the right of the first and smaller.
-monitors() { [[ $(bspc query -M --names | tr '\n' ' ') == "$1" ]]; }
-padding_on() { [[ $(bspc query -T -m "$1" | jq .padding.top) == "$2" ]]; }
-on_monitor() { [[ $(bspc query -N -n .window -m "$1" | wc -l) == "$2" ]]; }
-blue() { grim -t ppm "$dir/screen" && pixel "$1" "$2" 0000ff; }
-gone() { ! kill -0 "$river"; }
-# The colours of the two parts of the strip, and the border of the tab below it.
-tabs_look() {
-	local x y right
-	read -r x y right <<<"$(tree | jq -r '.. | select(.tabbed?).rectangle | "\(.x) \(.y) \(.x + .width - 7)"')"
-	grim -t ppm "$dir/screen"
-	[[ $(at "$x" "$y") == "$1" && $(at "$right" "$y") == "$2" && $(at $((x + 20)) $((y + 6))) == 00ff00 ]]
-}
+all_windows() { [[ $(all) == "$1" ]]; }
 colours() {
 	bspc config focused_border_color "#00ff00"
 	bspc config normal_border_color "#ff0000"
@@ -389,6 +210,13 @@ still_floating() {
 	[[ $(focused_window | jq .client) == "$floating" ]] || fail "the floating window has changed"
 }
 
+# For chains of hotkeys. Letters that start the words are hotkeys inside a chain, so
+# the words only arrive whole after it has ended.
+press() { wtype -s 100 "$@"; }
+# A restart in a chain must not leave the next key to the old zbspwm. Without a
+# monitor, the windows are still found.
+classes() { [[ $(tree | jq -c '[.. | .className? // empty]') == "$before" ]]; }
+
 # Hotkeys, the lock screen and where the keyboard goes.
 test_keys() {
 	if timeout 5 "$zbspwm" 2>"$dir/second"; then fail "a second zbspwm was accepted"; fi
@@ -405,7 +233,7 @@ test_keys() {
 	windows 4 || fail "the hotkey works on the lock screen"
 	# This one may.
 	wtype -s 100 -k XF86AudioMute
-	eventually "a media key does not work on the lock screen" muted muted
+	eventually "a media key does not work on the lock screen" ran muted
 	# Even when the layout could not be saved. The windows come back in another order.
 	rm "${BSPWM_SOCKET%.sock}.json"
 	old=$(socket_id)
@@ -416,7 +244,7 @@ test_keys() {
 	sleep 0.5
 	windows 4 || fail "the hotkey works on the lock screen after a restart"
 	wtype -s 100 -k XF86AudioMute
-	eventually "a media key does not work on the lock screen after a restart" muted mutedmuted
+	eventually "a media key does not work on the lock screen after a restart" ran mutedmuted
 	rm "$dir/ran"
 	unlock
 	wtype -M alt -k Return -m alt
@@ -495,10 +323,150 @@ test_keys() {
 	keyboard whole
 }
 
+# The windows of other desktops are not on screen, and stay as they are.
+black() {
+	grim -t ppm "$dir/screen"
+	[[ $(tail -c +17 "$dir/screen" | od -An -v -tx1 | tr -d ' \n0' | wc -c) == 0 ]]
+}
+on() { [[ $(bspc query -D -d --names) == "$1" ]]; }
+reports() { [[ $(cut -d: -f2-5 "$dir/reports" | tr '\n' ' ') == "$1" ]]; }
+in_place_alone() {
+	local x1 y1 x2 y2
+	read -r x1 y1 x2 y2 <<<"$(tree | jq -r '.root.rectangle | "\(.x) \(.y) \(.x + .width - 7) \(.y + .height - 7)"')"
+	grim -t ppm "$dir/screen"
+	[[ $(at "$x1" "$y1") == 00ff00 && $(at "$x2" "$y2") == 00ff00 ]]
+}
+fullscreen() {
+	grim -t ppm "$dir/screen"
+	local corner
+	for corner in "0 0" "1279 719"; do
+		# shellcheck disable=SC2086
+		[[ $(at $corner) != @(000000|00ff00|ff0000) ]] || return 1
+	done
+}
+not_fullscreen() { ! fullscreen; }
+pseudo_tiled() {
+	local x y w h width height
+	read -r x y w h width height <<<"$(focused_window | jq -r '(.rectangle | "\(.x) \(.y) \(.width - 6) \(.height - 6)"),
+		(.client.floatingRectangle | "\(.width + 2) \(.height + 2)")' | tr '\n' ' ')"
+	((width < w || height < h)) || return 1
+	((width = width < w ? width : w, height = height < h ? height : h, x += (w - width) / 2, y += (h - height) / 2))
+	grim -t ppm "$dir/screen"
+	[[ $(at "$x" "$y") == 00ff00 && $(at $((x + width - 1)) $((y + height - 1))) == 00ff00 ]]
+}
+# It asks for the opposite after this key. The key can arrive before the focus of
+# its new keyboard, and is lost then.
+press_until() {
+	local tries=0
+	until "$1"; do
+		((tries++ < 10)) || return 1
+		wtype -s 100 -k F11
+		for _ in {1..10}; do
+			"$1" && break
+			sleep 0.1
+		done
+	done
+}
+monocle() {
+	grim -t ppm "$dir/screen"
+	[[ $(at 6 6) == 00ff00 && $(at 1273 713) == 00ff00 && $(at 640 6) == 00ff00 ]]
+}
+hidden_one() { [[ $(tree | jq '[.. | select(.client? != null and .hidden)] | length') == 1 ]]; }
+looks() { grim -t ppm "$dir/screen" && [[ $(at "$x" "$y") == "$1" ]]; }
+looks_not() { ! looks "$1"; }
+on_top() {
+	local left top
+	read -r left top <<<"$(tree | jq -r --argjson id "$node" '.. | select(.id? == $id).rectangle | "\(.x) \(.y)"')"
+	grim -t ppm "$dir/screen"
+	[[ $(at "$left" "$top") == "${1:-00ff00}" ]]
+}
+# The layout changes with the other window, which covers the place as soon as it
+# does not have one there itself.
+to_place() {
+	read -r x y <<<"$(tree | jq -r --argjson id "$node" '.. | select(.id? == $id).rectangle | "\(.x + 30) \(.y + 30)"')"
+}
+is_empty() { grim -t ppm "$dir/screen" && [[ $(at "$x" "$y") != 00ff00 ]]; }
+padding() { [[ $(bspc query -T -m | jq -c .padding) == "{\"bottom\":0,\"left\":0,\"right\":0,\"top\":$1}" ]]; }
+# One that shares the keyboard keeps it until another window gets the focus.
+open_bar() {
+	: >"$dir/bar"
+	exec {bar_input}> >(target/debug/examples/bar "$1" >"$dir/bar")
+	eventually "the bar did not open" grep -q open "$dir/bar"
+	eventually "the bar has no space" padding 30
+	eventually "windows are below the bar" in_place 6
+}
+typed() { [[ $(grep -c typed "$dir/bar") == "$1" ]]; }
+# Where the border of a window ends at the right.
+corner_right() { tree | jq --argjson id "$1" '.. | select(.id? == $id and .client?).rectangle | .x + .width - 7'; }
+# A slow machine can miss it, so it goes back and forth.
+moves() {
+	local before ratio
+	before=$(corner_right "$1")
+	ratio=$(tree | jq '.root.splitRatio')
+	bspc node @/ -r "$([[ $ratio == 0.3 ]] && echo 0.7 || echo 0.3)"
+	between "$before" "$(corner_right "$1")"
+}
+# Whether it ends somewhere between two such places.
+between() {
+	local low=$((($1 < $2 ? $1 : $2) + 20)) high=$((($1 < $2 ? $2 : $1) - 20))
+	grim -t ppm "$dir/screen"
+	# All at once, to look again before it arrives.
+	[[ $(od -An -v -tx1 -w3 -j $((16 + 3 * (100 * 1280 + low))) -N $((3 * (high - low))) "$dir/screen") == *"00 ff 00"* ]]
+}
+# For the mouse, which focuses a window only when it moves there itself.
+corner_of() { tree | jq -r --argjson id "$1" --argjson at "$2" '.. | select(.id? == $id and .client?).rectangle | "\(.x + $at),\(.y + $at)"'; }
+# With the modifier held, the left button swaps tiled windows and the right one
+# moves the nearest corner.
+hold() {
+	wtype -M logo -s 1500 -m logo &
+	local holding=$!
+	sleep 0.5
+	mouse "$@"
+	wait "$holding"
+}
+# Whether the mouse sends two windows on their way. It then goes to the gap at the top
+# and back, onto the one that is about to leave.
+swaps() {
+	local before holding between=0 x y
+	before=$(corner_right "$w1")
+	IFS=, read -r x y <<<"$(corner_of "$w3" 40)"
+	hold "$(corner_of "$w1" 40)" +left "$x,$y" -left "$x,2" "$x,$y" &
+	holding=$!
+	for _ in {1..40}; do
+		[[ $(corner_right "$w1") == "$before" ]] || break
+		sleep 0.05
+	done
+	# They start slowly.
+	sleep 0.4
+	between "$before" "$(corner_right "$w1")" || between=1
+	wait "$holding"
+	return "$between"
+}
+clicked() { [[ $(cat "$dir/clicks") == "$1" ]]; }
+places() { tree | jq -c "[.. | select(.client? != null and (.id == $w1 or .id == $w2)).id]"; }
+swapped() { [[ $(places) != "$old" ]]; }
+place() { tree | jq -c --argjson id "$w3" '.. | select(.id? == $id and .client?).client.floatingRectangle'; }
+# Also on screen, where the focused border is green. River drops fractions of a
+# pixel, so the movement can be one less.
+moved() {
+	local now
+	now=$(place)
+	jq -en --argjson now "$now" --argjson goal "$1" \
+		'all($goal | keys[]; ($now[.] - $goal[.]) | -1 <= . and . <= 1)' >"$dir/moved" || return 1
+	grim -t ppm -g "$(jq -r '"\(.x),\(.y) 1x1"' <<<"$now")" "$dir/screen"
+	[[ $(tail -c 3 "$dir/screen" | od -An -tx1 | tr -d ' ') == 00ff00 ]]
+}
+# The colours of the two parts of the strip, and the border of the tab below it.
+tabs_look() {
+	local x y right
+	read -r x y right <<<"$(tree | jq -r '.. | select(.tabbed?).rectangle | "\(.x) \(.y) \(.x + .width - 7)"')"
+	grim -t ppm "$dir/screen"
+	[[ $(at "$x" "$y") == "$1" && $(at "$right" "$y") == "$2" && $(at $((x + 20)) $((y + 6))) == 00ff00 ]]
+}
+
 # Desktops, states, rules, bars and the mouse.
 test_windows() {
 	open_five
-	bspc monitor -d I II III
 	[[ $(bspc query -D --names | tr '\n' ' ') == "I II III " ]] || fail "the desktops have the wrong names"
 	# What a bar reads. It ends by itself after the fifth report.
 	bspc subscribe report -c 5 >"$dir/reports" &
@@ -691,23 +659,23 @@ test_windows() {
 	before=$(tree | jq .focusedNodeId)
 	read -r w1 w2 w3 <<<"$(id_of w1) $(id_of w2) $(id_of w3)"
 	mouse "$(corner_of "$w1" 40)" "$(corner_of "$w2" 40)" "$(corner_of "$w1" 40)"
-	on_window "$before" || fail "the pointer moved the focus without being asked to"
+	focused "$before" || fail "the pointer moved the focus without being asked to"
 	bspc config focus_follows_pointer true
 	mouse "$(corner_of "$w2" 40)" "$(corner_of "$w1" 40)"
-	eventually "the focus did not follow the pointer" on_window "$w1"
+	eventually "the focus did not follow the pointer" focused "$w1"
 	keyboard pointed
 	# Now w2 comes to the pointer.
 	bspc node "$w1" -s "$w2"
 	bspc node "$w3" -f
 	eventually "the windows were not swapped" in_place 6
 	sleep 0.3
-	on_window "$w3" || fail "a window that came to the pointer took the focus"
+	focused "$w3" || fail "a window that came to the pointer took the focus"
 	old=$(socket_id)
 	bspc wm -r
 	eventually "zbspwm did not restart" replaced
 	eventually "the windows are gone after a restart" in_place 6
 	sleep 0.3
-	on_window "$w3" || fail "a restart gave the focus to the window below the pointer"
+	focused "$w3" || fail "a restart gave the focus to the window below the pointer"
 	from=$(corner_of "$w2" 40)
 	to=$(corner_of "$w1" 40)
 	old=$(places)
@@ -742,7 +710,7 @@ test_windows() {
 	eventually "the last tab is not the one on screen" tabs_look ff0000 00ff00
 	keyboard last-tab
 	bspc node -f next.same_tabs.window
-	on_window "$w2" || fail "the next tab does not have the focus"
+	focused "$w2" || fail "the next tab does not have the focus"
 	eventually "the other tab is not on screen" tabs_look 00ff00 ff0000
 	keyboard first-tab
 	old=$(socket_id)
@@ -767,7 +735,7 @@ test_windows() {
 		eventually "the swapped windows did not arrive" in_place 6
 	done
 	eventually "the swapped windows did not arrive" in_place 6
-	on_window "$w1" || fail "a window that passed below the pointer took the focus"
+	focused "$w1" || fail "a window that passed below the pointer took the focus"
 	bspc config focus_follows_pointer false
 	# Without a duration they are there in the next picture.
 	bspc config animation_duration 0
@@ -781,6 +749,24 @@ test_windows() {
 	eventually "the bar has the wrong reports" reports "$all"
 	wait "$bar" || fail "the bar did not end well"
 }
+
+# The start script learns what kind of start it is, and its rules are not doubled.
+levels() { [[ $(tr '\n' ' ' <"$dir/levels") == "$1" && $(bspc rule -l) == "from-bspwmrc:*:* => state=floating" ]]; }
+# A new zbspwm has to find the same tree, focus and settings.
+same_tree() { [[ $(tree) == "$before" ]]; }
+crash() {
+	old=$(socket_id)
+	kill -9 "$(cat "$dir/pid")"
+	"${meanwhile[@]}"
+	(
+		# Or the lock screen would stay for as long as zbspwm.
+		[[ -z ${locker:-} ]] || exec {locker}>&-
+		cd "$dir" && echo "$BASHPID" >pid && exec "$zbspwm" "$@" 2>>"$dir/log"
+	) &
+	eventually "zbspwm did not start after a crash" replaced
+}
+first() { grep -anm 1 "$1" "$dir/log" | cut -d: -f1; }
+other_river() { echo another >"$state"; }
 
 # Restarts and crashes, also on the lock screen.
 test_restarts() {
@@ -866,13 +852,13 @@ test_restarts() {
 		crash
 		wtype -M alt -k Return -m alt
 		sleep 0.5
-		[[ $(all) == "$count" ]] || fail "the hotkey works on the lock screen after '$damage'"
+		all_windows "$count" || fail "the hotkey works on the lock screen after '$damage'"
 	done
 	unlock
 	wtype -M alt -k Return -m alt
-	eventually "the hotkey did not come back after the lock screen" one_more
+	eventually "the hotkey did not come back after the lock screen" all_windows $((count + 1))
 	bspc node -c
-	eventually "the window from after the lock screen did not close" same_count
+	eventually "the window from after the lock screen did not close" all_windows "$count"
 	meanwhile=(cp "$dir/kept" "$state")
 	crash
 	meanwhile=(true)
@@ -906,6 +892,14 @@ test_restarts() {
 	[[ $(class) == terminal ]] || fail "$(class) opened instead of a terminal"
 }
 
+refusals() { [[ $(wc -l <"$dir/crowd") == $((others + 20)) ]]; }
+# A second monitor, to the right of the first and smaller.
+monitors() { [[ $(bspc query -M --names | tr '\n' ' ') == "$1" ]]; }
+padding_on() { [[ $(bspc query -T -m "$1" | jq .padding.top) == "$2" ]]; }
+on_monitor() { [[ $(bspc query -N -n .window -m "$1" | wc -l) == "$2" ]]; }
+blue() { grim -t ppm "$dir/screen" && [[ $(at "$1" "$2") == 0000ff ]]; }
+gone() { ! kill -0 "$river"; }
+
 # Too many windows, stuck programs, events and several monitors.
 test_monitors() {
 	open_five
@@ -914,7 +908,7 @@ test_monitors() {
 	# More windows than fit. The rest have to close, and only they.
 	bspc desktop -f II
 	exec {crowd}> >(target/debug/examples/crowd 520 >"$dir/crowd")
-	others=$(bspc query -N -n .window | wc -l)
+	others=$(all)
 	eventually "there is not the most possible number of windows" all_windows 500
 	eventually "the windows without room did not close" refusals
 	all_windows 500 || fail "a window with room has closed"
