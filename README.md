@@ -7,6 +7,7 @@
   <a href="https://github.com/scottzach1/zbspwm/actions/workflows/tests.yml"><img src="https://github.com/scottzach1/zbspwm/actions/workflows/tests.yml/badge.svg?branch=main" alt="Tests"></a>
   <a href="https://github.com/scottzach1/zbspwm/releases"><img src="https://img.shields.io/github/v/release/scottzach1/zbspwm" alt="Latest version"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/scottzach1/zbspwm" alt="Licence"></a>
+  <a href="rust-toolchain.toml"><img src="https://img.shields.io/badge/rust-stable-orange" alt="Rust, stable"></a>
 </p>
 
 zbspwm is a tiling window manager for Wayland, written in Rust. It works like
@@ -19,7 +20,7 @@ version 0.4, river draws the windows and handles input, and leaves it to a separ
 program to decide where windows go. zbspwm is that program.
 
 <p align="center">
-  <img src="docs/media/demo.webp" width="960" alt="Terminals open and share the screen. The focus moves, two windows swap places, and the whole layout is rotated twice. A preselected area is coloured and the next terminal opens in it. One window grows and shrinks again, a small floating one comes and goes, one window fills the screen, and an empty desktop is shown for a moment. Then all windows close.">
+  <img src="docs/media/demo.webp" width="720" alt="Terminals open and share the screen. The focus moves, two windows swap places, and the whole layout is rotated twice. A preselected area is coloured and the next terminal opens in it. One window grows and shrinks again, a small floating one comes and goes, one window fills the screen, and an empty desktop is shown for a moment. Then all windows close.">
 </p>
 
 *Recorded in a private river session. The bar at the top is Waybar, and shows the hotkey
@@ -85,14 +86,18 @@ very wide monitor. Expect bugs on other setups.
 - Rust, from [rustup](https://rustup.rs). It picks the right version by itself
 - Git, and a C compiler such as `gcc`, which Rust needs for linking
 
-Only Arch Linux is tested. There are no packages, so you build it from source.
+Only Arch Linux is tested.
+
+## Installing
+
+There are no packages, so you build it from source.
 
 ```sh
 git clone https://github.com/scottzach1/zbspwm.git
 cd zbspwm
 ```
 
-## Trying it first
+### Trying it first
 
 ```sh
 dev/nested.sh
@@ -105,7 +110,7 @@ super. Without a `sxhkdrc`, there is one hotkey, alt + Return, which opens a ter
 In that window, `bspc` controls this zbspwm and not your desktop. Other commands in your
 `sxhkdrc` are real, so one that shuts down the computer does that.
 
-## Installing
+### Installing it
 
 These steps were run in a clean Arch Linux container with a river without a screen, with
 a local copy in place of GitHub.
@@ -198,7 +203,7 @@ The saved layout is in `$XDG_RUNTIME_DIR` and goes when you log out.
 The [manual of bspwm](https://github.com/baskerville/bspwm/blob/master/doc/bspwm.1.asciidoc)
 explains the `bspc` commands, and that of
 [sxhkd](https://github.com/baskerville/sxhkd/blob/master/doc/sxhkd.1.asciidoc) the format
-of `sxhkdrc`. After you change either file, `bspc wm -r` reads both again.
+of `sxhkdrc`.
 
 | For | Programs that work with river |
 |---|---|
@@ -210,6 +215,21 @@ of `sxhkdrc`. After you change either file, `bspc wm -r` reads both again.
 | Screenshots | [znip](https://github.com/scottzach1/znip), or grim with slurp |
 | Arranging monitors | kanshi, `wlr-randr` |
 
+### Settings
+
+Settings are `bspc config` commands in `~/.config/zbspwm/bspwmrc`, and hotkeys are in
+`~/.config/sxhkd/sxhkdrc`. `bspc wm -r` reads both files again. `zbspwm -c FILE` and
+`zbspwm --sxhkdrc FILE` use other ones.
+
+[docs/bspwm-support.md](docs/bspwm-support.md#settings) says which settings of bspwm work.
+These are new:
+
+| Setting | Default | What it does |
+|---|---|---|
+| `animation_duration` | `0` | Milliseconds that windows take to get to a new place, up to 1000. `0` is at once |
+| `lone_window_max_width` | `0` | Widest size of a tiled window that is alone on its desktop. `0` is no limit |
+| `tab_height` | `6` | Height of the strip above tabs, up to 255. `0` is none |
+
 ## Documentation
 
 - [Which bspwm features work](docs/bspwm-support.md)
@@ -217,7 +237,12 @@ of `sxhkdrc`. After you change either file, `bspc wm -r` reads both again.
 - [Scope](docs/scope.md) and [architecture](docs/architecture.md)
 - [Security model and limits](docs/security.md)
 - [Reporting security issues](SECURITY.md)
-- [Contributing](CONTRIBUTING.md)
+- [Release notes](docs/release-notes/v0.1.0.md)
+
+## Contributing
+
+Bug reports and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) says what to
+send, and how to build and test.
 
 ## Licence
 
