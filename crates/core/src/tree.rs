@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use crate::state::is_border;
+use crate::config::is_border;
 use crate::{Direction, Flag, Rect, Scheme};
 
 /// The smallest cell bspwm gives a window.

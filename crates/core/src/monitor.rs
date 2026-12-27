@@ -6,10 +6,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::command::direction;
 use crate::command::is_desktop_name;
+use crate::config::is_border;
 use crate::desktop::{Home, MAX_DESKTOPS, parse_id};
 use crate::history::Place;
 use crate::selector::modifiers;
-use crate::state::is_border;
 use crate::{Config, DesktopId, Direction, NodeId, Padding, Rect, State};
 
 #[derive(

@@ -5,12 +5,12 @@
 
 use std::str::FromStr;
 
+use crate::config::MAX_ANIMATION;
 use crate::desktop::{DesktopAction, DesktopFilter, DesktopSelector, Layout, MonitorAction};
 use crate::event::Topics;
 use crate::monitor::{MonitorFilter, MonitorSelector};
 use crate::rule::{self, Pattern, RuleAction};
 use crate::selector::{Filter, Selector};
-use crate::state::MAX_ANIMATION;
 use crate::{Axis, Color, Direction, Layer, Mode, Modifier, NodeId, PointerAction, Scheme, Side};
 
 #[derive(Clone, Debug, PartialEq)]
