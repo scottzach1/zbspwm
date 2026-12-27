@@ -132,14 +132,14 @@ impl MonitorFilter {
     }
 
     /// Parses a filter on its own, such as `.occupied`.
-    pub fn parse_alone(text: &str) -> Option<Self> {
+    pub(crate) fn parse_alone(text: &str) -> Option<Self> {
         Self::parse(text.strip_prefix('.')?)
     }
 }
 
 impl MonitorSelector {
     /// Parses a selector. `source` is the command, for the error message.
-    pub fn parse(source: &str, text: &str) -> Result<Self, String> {
+    pub(crate) fn parse(source: &str, text: &str) -> Result<Self, String> {
         if let Some(name) = text.strip_prefix('%') {
             let parts = vec![(Base::Name(name.into()), MonitorFilter::default())];
             return Ok(Self { parts });

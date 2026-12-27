@@ -44,11 +44,7 @@ pub fn spared(river: impl AsFd) -> Option<[Pid; 2]> {
 }
 
 #[cfg(test)]
-#[allow(
-    clippy::unwrap_used,
-    clippy::disallowed_methods,
-    reason = "a test may panic and wait"
-)]
+#[allow(clippy::disallowed_methods, reason = "a test may wait")]
 mod tests {
     use std::os::unix::net::UnixStream;
     use std::process::{Child, Command};

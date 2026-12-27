@@ -143,8 +143,8 @@ enum Property {
     UserLayout(Layout),
     /// On the same monitor as the reference.
     Local,
-    /// Holds for no desktop until there are urgent windows.
-    Never,
+    /// Never holds, as river does not tell.
+    Urgent,
 }
 
 /// Reads an id as C does, but without a sign.
@@ -164,7 +164,7 @@ impl DesktopFilter {
                 "focused" => Property::Focused,
                 "active" => Property::Active,
                 "local" => Property::Local,
-                "urgent" => Property::Never,
+                "urgent" => Property::Urgent,
                 name => match name.strip_prefix("user_") {
                     Some(name) => Property::UserLayout(Layout::parse(name)?),
                     None => Property::Layout(Layout::parse(name)?),
@@ -175,14 +175,14 @@ impl DesktopFilter {
     }
 
     /// Parses a filter on its own, such as `.occupied`.
-    pub fn parse_alone(text: &str) -> Option<Self> {
+    pub(crate) fn parse_alone(text: &str) -> Option<Self> {
         Self::parse(text.strip_prefix('.')?)
     }
 }
 
 impl DesktopSelector {
     /// Parses a selector. `source` is the command, for the error message.
-    pub fn parse(source: &str, text: &str) -> Result<Self, String> {
+    pub(crate) fn parse(source: &str, text: &str) -> Result<Self, String> {
         // For names that would mean something else.
         if let Some(name) = text.strip_prefix('%') {
             let parts = vec![(Base::Name(name.into()), DesktopFilter::default())];
@@ -292,7 +292,7 @@ impl State {
                 Property::Layout(layout) => self.desktop(id).layout == layout,
                 Property::UserLayout(layout) => self.desktop(id).chosen_layout() == layout,
                 Property::Local => self.desktop(id).monitor == self.desktop(from).monitor,
-                Property::Never => false,
+                Property::Urgent => false,
             };
             holds == wanted
         })

@@ -124,7 +124,7 @@ pub struct Shape {
 
 impl Shape {
     /// Whether the window takes room in the layout.
-    pub fn is_tiled(self) -> bool {
+    pub(crate) fn is_tiled(self) -> bool {
         matches!(self.mode, Mode::Tiled | Mode::PseudoTiled)
     }
 }
@@ -182,7 +182,7 @@ impl Flags {
         }
     }
 
-    pub fn set(&mut self, flag: Flag, value: bool) {
+    pub(crate) fn set(&mut self, flag: Flag, value: bool) {
         match flag {
             Flag::Marked => self.marked = value,
             Flag::Locked => self.locked = value,
@@ -334,7 +334,7 @@ impl Tree {
         }
     }
 
-    pub fn brother(&self, id: NodeId) -> Option<NodeId> {
+    pub(crate) fn brother(&self, id: NodeId) -> Option<NodeId> {
         let (first, second) = self.children(self.get(id)?.parent?)?;
         Some(if first == id { second } else { first })
     }

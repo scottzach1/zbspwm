@@ -20,7 +20,7 @@ use wayland_client::Connection;
 use wayland_client::backend::WaylandError;
 
 use river::{River, Status};
-use saved::Saved;
+use saved::{Earlier, Saved};
 use socket::Socket;
 use zbspwm_hotkeys::Hotkeys;
 
@@ -149,19 +149,19 @@ fn run() -> Result<bool, Box<dyn Error>> {
     path.parent().map_or(Ok(()), socket::check_private)?;
     let mut saved = Saved::new(path.with_extension("json"), &path.with_file_name(&display))?;
     let earlier = saved.load();
-    let maybe_locked = spawn::was_locked().unwrap_or(earlier.is_some());
+    let maybe_locked = spawn::was_locked().unwrap_or(!matches!(earlier, Earlier::None));
     // As bspwm tells its start script.
     let run_level = match (spawn::was_locked(), &earlier) {
         (Some(_), _) => "3",
-        (None, Some(_)) => "1",
-        (None, None) => "0",
+        (None, Earlier::Saved(_) | Earlier::Damaged) => "1",
+        (None, Earlier::None) => "0",
     };
     let connection = Connection::connect_to_env()?;
     let mut queue = connection.new_event_queue();
     let mut river = River::new(
         queue.handle(),
         path.clone(),
-        earlier.flatten(),
+        earlier.state(),
         maybe_locked,
         hotkeys(sxhkdrc.as_deref()),
     );

@@ -31,6 +31,7 @@ impl Dispatch<WlRegistry, GlobalListContents> for Mouse {
 delegate_noop!(Mouse: ZwlrVirtualPointerManagerV1);
 delegate_noop!(Mouse: ZwlrVirtualPointerV1);
 
+#[allow(clippy::disallowed_methods, reason = "nothing waits for this")]
 fn main() -> Result<(), Box<dyn Error>> {
     let mut args = std::env::args().skip(1);
     let mut size = || args.next().and_then(|arg| arg.parse().ok()).ok_or(USAGE);
@@ -57,7 +58,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         pointer.frame();
         queue.roundtrip(&mut Mouse)?;
         // The window manager has to take part before the next step.
-        std::thread::park_timeout(Duration::from_millis(50));
+        std::thread::sleep(Duration::from_millis(50));
     }
     Ok(())
 }

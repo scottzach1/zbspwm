@@ -24,7 +24,8 @@ impl River {
         let now = Instant::now();
         let monitors = self.state.monitors().iter();
         let view: Vec<_> = monitors.map(|m| (m.shown, m.area)).collect();
-        let is_same_view = std::mem::replace(&mut self.view, view) == self.view;
+        let is_same_view = view == self.view;
+        self.view = view;
         // What the pointer moves stays with it.
         let is_smooth = is_same_view && !is_dragging && self.state.config().animation_duration > 0;
         for window in &mut self.windows {

@@ -10,6 +10,24 @@ use zbspwm_core::{MAX_SAVED, State};
 /// With room for the first line.
 const MAX_SIZE: u64 = MAX_SAVED as u64 + 1024;
 
+/// What an earlier zbspwm left.
+pub enum Earlier {
+    /// There was none in this river.
+    None,
+    /// There was one, but its state cannot be read.
+    Damaged,
+    Saved(Box<State>),
+}
+
+impl Earlier {
+    pub fn state(self) -> Option<State> {
+        match self {
+            Self::None | Self::Damaged => None,
+            Self::Saved(state) => Some(*state),
+        }
+    }
+}
+
 pub struct Saved {
     path: PathBuf,
     /// Tells this river from an earlier one with the same display name.
@@ -33,23 +51,23 @@ impl Saved {
         })
     }
 
-    /// What an earlier zbspwm saved in this river, if there was one. The state in it is
-    /// missing when the file is damaged.
-    pub fn load(&self) -> Option<Option<State>> {
+    /// What an earlier zbspwm saved in this river.
+    pub fn load(&self) -> Earlier {
         let found = fs::symlink_metadata(&self.path);
         if found
             .as_ref()
             .is_err_and(|e| e.kind() == ErrorKind::NotFound)
         {
-            return None;
+            return Earlier::None;
         }
         // Anything but another river's file may be left by an earlier zbspwm.
         let is_usable = found.is_ok_and(|file| file.is_file() && file.len() <= MAX_SIZE);
         let text = is_usable.then(|| fs::read_to_string(&self.path).ok());
         match text.flatten().as_deref().and_then(|t| t.split_once('\n')) {
-            Some((river, _)) if river != self.river => None,
-            Some((_, state)) => Some(State::from_json(state)),
-            None => Some(None),
+            Some((river, _)) if river != self.river => Earlier::None,
+            Some((_, state)) => State::from_json(state)
+                .map_or(Earlier::Damaged, |state| Earlier::Saved(state.into())),
+            None => Earlier::Damaged,
         }
     }
 
@@ -95,7 +113,6 @@ pub fn read(path: &Path) -> Result<String, String> {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, reason = "a test may panic")]
 mod tests {
     use super::*;
 
@@ -104,24 +121,24 @@ mod tests {
         let name = format!("zbspwm-saved-{}.json", std::process::id());
         let path = std::env::temp_dir().join(name);
         let mut saved = Saved::new(path.clone(), Path::new("/")).unwrap();
-        assert!(saved.load().is_none());
+        assert!(matches!(saved.load(), Earlier::None));
         saved.save(State::default().to_json().unwrap()).unwrap();
-        assert!(saved.load().unwrap().is_some());
+        assert!(matches!(saved.load(), Earlier::Saved(_)));
         let first = format!("{}\n", saved.river);
         for damaged in ["", "no line break", &format!("{first}{{}}"), &first] {
             fs::write(&path, damaged).unwrap();
-            assert!(saved.load().is_some(), "{damaged}");
+            assert!(!matches!(saved.load(), Earlier::None), "{damaged}");
         }
         fs::write(&path, b"\xff\n").unwrap();
-        assert!(saved.load().unwrap().is_none());
+        assert!(matches!(saved.load(), Earlier::Damaged));
         fs::write(&path, "another river\n{}").unwrap();
-        assert!(saved.load().is_none());
+        assert!(matches!(saved.load(), Earlier::None));
         let file = OpenOptions::new().write(true).open(&path).unwrap();
         file.set_len(MAX_SIZE + 1).unwrap();
-        assert!(saved.load().unwrap().is_none());
+        assert!(matches!(saved.load(), Earlier::Damaged));
         saved.delete();
         fs::create_dir(&path).unwrap();
-        assert!(saved.load().unwrap().is_none());
+        assert!(matches!(saved.load(), Earlier::Damaged));
         fs::remove_dir(&path).unwrap();
     }
 }

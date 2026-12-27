@@ -9,18 +9,18 @@ use crate::{DesktopId, NodeId};
 
 /// A node, or a desktop without a focused one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-pub struct Place {
-    pub desktop: DesktopId,
-    pub node: Option<NodeId>,
+pub(crate) struct Place {
+    pub(crate) desktop: DesktopId,
+    pub(crate) node: Option<NodeId>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
-pub struct History {
+pub(crate) struct History {
     /// Most recent last, and each only once.
     places: Vec<Place>,
     /// Set by `bspc wm -h off`, to walk through the history without changing it.
-    pub paused: bool,
+    pub(crate) paused: bool,
     /// Where that walk is.
     needle: Cell<Option<Place>>,
 }
@@ -29,7 +29,7 @@ impl History {
     /// Notes the focus of a desktop. `is_shown` tells whether that desktop is the
     /// one with the keyboard. Otherwise the place goes after others there, or on
     /// the same monitor, which has the desktops `near`.
-    pub fn record(&mut self, place: Place, is_shown: bool, near: &[DesktopId]) {
+    pub(crate) fn record(&mut self, place: Place, is_shown: bool, near: &[DesktopId]) {
         if self.paused {
             return;
         }
@@ -63,12 +63,12 @@ impl History {
         }
     }
 
-    pub fn newest_first(&self) -> impl Iterator<Item = Place> {
+    pub(crate) fn newest_first(&self) -> impl Iterator<Item = Place> {
         self.places.iter().rev().copied()
     }
 
     /// Finds an earlier or later place.
-    pub fn recall(&self, older: bool, fits: impl Fn(&Place) -> bool) -> Option<Place> {
+    pub(crate) fn recall(&self, older: bool, fits: impl Fn(&Place) -> bool) -> Option<Place> {
         let needle = self.needle.get().filter(|_| self.paused);
         let start = needle.and_then(|place| self.places.iter().position(|&other| other == place));
         let start = start.or(self.places.len().checked_sub(1))?;
@@ -84,7 +84,7 @@ impl History {
     }
 
     /// Removes places that no longer exist.
-    pub fn forget(&mut self, gone: impl Fn(&Place) -> bool) {
+    pub(crate) fn forget(&mut self, gone: impl Fn(&Place) -> bool) {
         if let Some(needle) = self.needle.get().filter(&gone) {
             let before = self.places.iter().take_while(|place| **place != needle);
             let before = before.copied().filter(|place| !gone(place));
@@ -94,7 +94,7 @@ impl History {
     }
 
     /// Fixes a history that comes from a file.
-    pub fn repair(&mut self, exists: impl Fn(&Place) -> bool) {
+    pub(crate) fn repair(&mut self, exists: impl Fn(&Place) -> bool) {
         let mut seen = BTreeSet::new();
         self.places.reverse();
         self.places

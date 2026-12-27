@@ -239,6 +239,8 @@ pub enum ConfigKey {
     PointerAction(usize, PointerAction),
 }
 
+/// A new one also needs its words in `ConfigName::parse`, a `ConfigKey` that
+/// `config` reads, and a field that `Config` knows how to get and set.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ConfigName {
     BorderWidth,

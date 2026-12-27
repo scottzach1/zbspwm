@@ -3,7 +3,7 @@
 /// Takes the next part of `text`, up to a character of `separators`, from `at`.
 /// Returns it with where the search ended and the separators around it. A backslash
 /// keeps a separator in the part.
-pub fn token(text: &[u8], at: usize, separators: &[u8]) -> (Vec<u8>, usize, Vec<u8>) {
+pub(crate) fn token(text: &[u8], at: usize, separators: &[u8]) -> (Vec<u8>, usize, Vec<u8>) {
     let (mut part, mut skipped) = (Vec::new(), Vec::new());
     let mut i = at;
     while let Some(&byte) = text.get(i) {
@@ -68,12 +68,12 @@ impl Chunk {
 }
 
 /// Text with sequences, which gives one result per item.
-pub struct Template {
+pub(crate) struct Template {
     chunks: Vec<Chunk>,
 }
 
 impl Template {
-    pub fn new(text: &[u8]) -> Self {
+    pub(crate) fn new(text: &[u8]) -> Self {
         let mut chunks = Vec::new();
         let mut chunk = Chunk::new(false);
         let mut i = 0;
@@ -109,13 +109,13 @@ impl Template {
     }
 
     /// Whether every result is the same.
-    pub fn is_constant(&self) -> bool {
+    pub(crate) fn is_constant(&self) -> bool {
         matches!(self.chunks.as_slice(), [chunk] if !chunk.is_sequence)
     }
 
     /// The next result. Empty when there are no more, or if a result is empty,
     /// where sxhkd stops too.
-    pub fn next(&mut self) -> Vec<u8> {
+    pub(crate) fn next(&mut self) -> Vec<u8> {
         if let [chunk] = self.chunks.as_slice()
             && !chunk.is_sequence
         {

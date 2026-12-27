@@ -120,14 +120,14 @@ impl Filter {
     }
 
     /// Parses a filter on its own, such as `.window`.
-    pub fn parse_alone(text: &str) -> Option<Self> {
+    pub(crate) fn parse_alone(text: &str) -> Option<Self> {
         Self::parse(text.strip_prefix('.')?)
     }
 }
 
 impl Selector {
     /// Parses a selector. `source` is the command, for the error message.
-    pub fn parse(source: &str, text: &str) -> Result<Self, String> {
+    pub(crate) fn parse(source: &str, text: &str) -> Result<Self, String> {
         let mut parts = Vec::new();
         let mut rest = Some(text);
         while let Some(text) = rest {

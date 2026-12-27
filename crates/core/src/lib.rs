@@ -30,7 +30,7 @@ pub use config::{Color, Config};
 pub use desktop::{Desktop, DesktopAction, DesktopFilter, DesktopSelector, Layout};
 pub use event::{Event, Topics};
 pub use geometry::{Direction, Rect};
-pub use history::Place;
+pub(crate) use history::Place;
 pub use monitor::{Monitor, MonitorAction, MonitorFilter, MonitorId, MonitorSelector, Screen};
 pub use placement::Placement;
 pub use pointer::{Drag, Modifier, PointerAction};

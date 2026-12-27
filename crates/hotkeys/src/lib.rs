@@ -1,5 +1,7 @@
 //! Reads `sxhkdrc` and finds the command for a key. Follows sxhkd's own code.
 
+#![warn(unreachable_pub)]
+
 mod chain;
 mod config;
 mod expand;
