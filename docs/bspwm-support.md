@@ -29,7 +29,7 @@ against recordings of the real one. What "works" but not quite the same way is i
 
 ## `bspc` itself
 
-zbspwm has its own, which does the same. The one from `bspwm` works too. Without
+zbspwm has its own, which does the same. The one from bspwm works too. Without
 `$BSPWM_SOCKET`, only zbspwm's finds the session.
 
 ## `bspc node`
@@ -128,7 +128,7 @@ message and goes on.
 
 ## `sxhkdrc`
 
-zbspwm reads it itself, so `sxhkd` doesn't run.
+zbspwm reads it itself, so sxhkd doesn't run.
 
 | Feature | | Notes |
 |---|---|---|

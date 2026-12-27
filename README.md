@@ -1,97 +1,227 @@
-# zbspwm
+<h1 align="center">
+  <img src="docs/media/banner.webp" alt="zbspwm: Rewrite of the bspwm window manager for Wayland">
+</h1>
 
-Zac's BSPWM rewrite. It's [bspwm](https://github.com/baskerville/bspwm) on
-Wayland, written in Rust for the [river](https://codeberg.org/river/river)
-compositor (0.5.2 or later). Since 0.4, river leaves window management to a
-separate program. River draws and handles input, and zbspwm decides where
-windows go. If zbspwm crashes, your applications survive, and starting it again
-picks the layout back up.
+<p align="center">
+  <a href="https://github.com/scottzach1/zbspwm/actions/workflows/checks.yml"><img src="https://github.com/scottzach1/zbspwm/actions/workflows/checks.yml/badge.svg?branch=main" alt="Checks"></a>
+  <a href="https://github.com/scottzach1/zbspwm/actions/workflows/tests.yml"><img src="https://github.com/scottzach1/zbspwm/actions/workflows/tests.yml/badge.svg?branch=main" alt="Tests"></a>
+  <a href="https://github.com/scottzach1/zbspwm/releases"><img src="https://img.shields.io/github/v/release/scottzach1/zbspwm" alt="Latest version"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/scottzach1/zbspwm" alt="Licence"></a>
+</p>
 
-It speaks bspwm's socket protocol, so you control it with `bspc` (its own, or
-the one from `bspwm`), and it reads your existing `sxhkdrc` itself so `sxhkd`
-doesn't run. Behaviour is checked against the real `bspwm` and `sxhkd`: tests
-replay random sessions recorded from `bspwm` under Xvfb (and random configs and
-key sequences from `sxhkd`), and the results have to match. Much of the code was
-written by AI.
+zbspwm is a tiling window manager for Wayland, written in Rust. It works like
+[bspwm](https://github.com/baskerville/bspwm): windows are the leaves of a binary tree,
+and you control everything with `bspc` commands and an `sxhkdrc`. It is for people who
+use bspwm on X11 and want the same thing on Wayland.
 
-## How it works
+It needs the [river](https://codeberg.org/river/river) compositor, 0.5.2 or later. Since
+version 0.4, river draws the windows and handles input, and leaves it to a separate
+program to decide where windows go. zbspwm is that program.
 
-A new window takes half of the focused one. When a window closes, the other half of
-its split gets the room. The tree on the right is how `zbspwm` keeps track.
+<p align="center">
+  <img src="docs/media/demo.webp" width="960" alt="Terminals open and share the screen. The focus moves, two windows swap places, and the whole layout is rotated twice. A preselected area is coloured and the next terminal opens in it. One window grows and shrinks again, a small floating one comes and goes, one window fills the screen, and an empty desktop is shown for a moment. Then all windows close.">
+</p>
+
+*Recorded in a private river session. The bar at the top is Waybar, and shows the hotkey
+that was pressed.*
+
+## What it does
+
+- **Uses your bspwm knowledge.** Nearly all `bspc` commands, settings and events work.
+  zbspwm comes with its own `bspc`, and the one from bspwm works too.
+- **Reads `sxhkdrc` itself**, including chains and `{a,b}` sequences. sxhkd does not run.
+- **Is compared with the real programs.** The tests replay sessions recorded from bspwm
+  and sxhkd, and the results have to match.
+- **Keeps your layout.** If zbspwm restarts or crashes, your programs keep running, and
+  the next zbspwm puts the windows back where they were.
+- **Turns hotkeys off on the lock screen**, except plain brightness, volume and media keys.
+- **Adds a few things** that bspwm does not have: tabs, animations (off by default), a
+  scratchpad command, balancing with one window counting for more, and a widest size for
+  a window that is alone on a wide monitor.
+
+### How the tree works
+
+A new window takes half of the focused one. When a window closes, the other half of its
+split gets the room. The tree on the right is how zbspwm keeps track.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/gifs/split-dark.gif">
   <img src="docs/gifs/split-light.gif" width="720" alt="Four windows open one after another. Each splits the focused window in half, and the tree of splits grows with them. Then they close, and their neighbours take the room.">
 </picture>
 
-`bspc node --emphasis 2` shares the desktop evenly, except that one window counts
-for two. This one isn't in `bspwm`. The next `--balance` makes them all equal again.
+`bspc node --emphasis 2` shares the desktop evenly, except that one window counts for
+two. The next `--balance` makes them all equal again.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/gifs/emphasis-dark.gif">
   <img src="docs/gifs/emphasis-light.gif" width="720" alt="Three windows in a row, each with a third of the screen. The middle one goes to a half and the others to a quarter each, and then all are equal again.">
 </picture>
 
-You can also choose where the next window goes, rotate the tree, or put windows in
-one place as tabs.
+You can also choose where the next window goes, rotate the tree, or put windows in one
+place as tabs.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/gifs/more-dark.gif">
   <img src="docs/gifs/more-light.gif" width="720" alt="A preselection keeps the left half of a window for the next one, which then opens there. The tree is rotated by 90 degrees, the new window becomes a tab of another, closes, and the tree is rotated back.">
 </picture>
 
-## Status
+## Status and known limits
 
-It's my daily driver, on one machine with one very wide monitor. Yours will find
-bugs that mine hasn't.
+zbspwm is new. Its author uses it every day, on one machine with an NVIDIA card and one
+very wide monitor. Expect bugs on other setups.
 
-Nearly everything in the `bspwm` manual works. What doesn't is mostly X11 business
-or something river has no way to do.
-**[docs/bspwm-support.md](docs/bspwm-support.md) has the full list**, and
-[docs/differences.md](docs/differences.md) has the details. There are a few extras
-too: tabs, a scratchpad command, and balancing with one window counting for two.
+- **Several monitors** are only tested in a river without a screen.
+- **Some of bspwm is missing**, mostly what is about X11 or what river has no way to do.
+  [docs/bspwm-support.md](docs/bspwm-support.md) lists every feature.
+- **Old rules may need changes.** Wayland windows have one app id, not a class and an
+  instance, and `xdotool` and `xprop` cannot see them.
+- **It is only a window manager.** You need other programs for a bar, a launcher,
+  notifications, the wallpaper and the lock screen.
+- Much of the code was written by AI.
 
-The plan and design notes are in [docs/scope.md](docs/scope.md),
-[docs/architecture.md](docs/architecture.md), and
-[docs/security.md](docs/security.md).
+## Requirements
 
-## Trying it
+- [river](https://codeberg.org/river/river) 0.5.2 or later (`river` on Arch Linux)
+- Rust, from [rustup](https://rustup.rs). It picks the right version by itself
+- Git, and a C compiler such as `gcc`, which Rust needs for linking
 
-You'll need Rust and `river` 0.5.2 or later.
+Only Arch Linux is tested. There are no packages, so you build it from source.
 
 ```sh
-cargo build
+git clone https://github.com/scottzach1/zbspwm.git
+cd zbspwm
+```
+
+## Trying it first
+
+```sh
 dev/nested.sh
 ```
 
-`dev/nested.sh` opens river in a window on your current desktop with zbspwm
-running inside it (it also runs `cargo build` itself). It copies your `sxhkdrc`
-with `super` moved to `alt` so it doesn't fight your desktop's bindings, or
-falls back to `Alt+Return` for `$TERMINAL`, or any terminal it finds, if you
-don't have one. Inside the nested session, `bspc` talks to zbspwm instead of your host
-window manager.
+This opens river with zbspwm in a window on your current desktop, on Wayland or X11. It
+uses your `sxhkdrc` with alt in place of super, because your desktop takes the keys with
+super. Without a `sxhkdrc`, there is one hotkey, alt + Return, which opens a terminal.
 
-Once running, zbspwm runs `~/.config/zbspwm/bspwmrc`, if there is one and it's
-executable. It works like bspwm's, and so does `-c FILE`. Your existing
-`~/.config/bspwm/bspwmrc` is left alone, since it probably starts X11 programs.
-Copy the `bspc` lines you want to keep.
+In that window, `bspc` controls this zbspwm and not your desktop. Other commands in your
+`sxhkdrc` are real, so one that shuts down the computer does that.
 
-## Installing it
+## Installing
 
-There are two programs, `zbspwm` and `bspc`. You don't need `bspwm` or `sxhkd`.
+These steps were run in a clean Arch Linux container with a river without a screen, with
+a local copy in place of GitHub.
+
+1. Build and install the two programs:
 
 ```sh
-cargo build --release
-install -t ~/.local/bin target/release/zbspwm target/release/bspc
+cargo build --release --locked
+install -Dm755 -t ~/.local/bin target/release/zbspwm target/release/bspc
 ```
 
-Have river start it, for example from `~/.config/river/init`, and make sure that
-`~/.local/bin` is in the `PATH` there.
+> [!NOTE]
+> If you also use bspwm, the `bspc` that comes first in `PATH` is used for both. That is
+> fine, as either one works with either window manager.
+
+2. Have river start zbspwm. Put this in `~/.config/river/init`:
+
+```sh
+#!/bin/sh
+export PATH="$HOME/.local/bin:$PATH"
+# Start a bar or wallpaper here, each with & at the end.
+exec zbspwm
+```
+
+3. Put your settings in `~/.config/zbspwm/bspwmrc`. zbspwm does not read
+   `~/.config/bspwm/bspwmrc`, because that one probably starts programs for X11. Copy the
+   `bspc` lines you want to keep, or start with these:
+
+```sh
+#!/bin/sh
+bspc monitor -d 1 2 3 4 5
+bspc config border_width 2
+bspc config window_gap 12
+bspc config focus_follows_pointer true
+```
+
+4. Make both files executable:
+
+```sh
+chmod +x ~/.config/river/init ~/.config/zbspwm/bspwmrc
+```
+
+5. If you have no `~/.config/sxhkd/sxhkdrc` yet, here is a small one. Replace `foot` with
+   your terminal:
+
+```
+super + Return
+	foot
+super + w
+	bspc node -c
+super + {_,shift + }{h,j,k,l}
+	bspc node -{f,s} {west,south,north,east}
+super + {_,shift + }{1-5}
+	bspc {desktop -f,node -d} {1-5}
+super + alt + r
+	bspc wm -r
+super + alt + q
+	bspc quit
+```
+
+6. Log out, and choose River on the login screen, or run `river` on a text console.
+
+### Updating
+
+In the directory with the source:
+
+```sh
+git pull
+cargo build --release --locked
+install -Dm755 -t ~/.local/bin target/release/zbspwm target/release/bspc
+bspc wm -r
+```
+
+The last command restarts zbspwm. Your windows and layout stay.
+
+### Uninstalling
+
+Take zbspwm out of `~/.config/river/init` first, or river starts without a window
+manager. Then remove its files:
+
+```sh
+rm ~/.local/bin/zbspwm ~/.local/bin/bspc
+rm -r ~/.config/zbspwm
+```
+
+The saved layout is in `$XDG_RUNTIME_DIR` and goes when you log out.
+
+## Using it
+
+The [manual of bspwm](https://github.com/baskerville/bspwm/blob/master/doc/bspwm.1.asciidoc)
+explains the `bspc` commands, and that of
+[sxhkd](https://github.com/baskerville/sxhkd/blob/master/doc/sxhkd.1.asciidoc) the format
+of `sxhkdrc`. After you change either file, `bspc wm -r` reads both again.
+
+| For | Programs that work with river |
+|---|---|
+| Bar | Waybar, with a small script that reads `bspc subscribe report` for the desktops |
+| Launcher | rofi, fuzzel |
+| Notifications | mako |
+| Wallpaper | swaybg, hyprpaper |
+| Lock screen | swaylock, hyprlock |
+| Screenshots | [znip](https://github.com/scottzach1/znip), or grim with slurp |
+| Arranging monitors | kanshi, `wlr-randr` |
+
+## Documentation
+
+- [Which bspwm features work](docs/bspwm-support.md)
+- [Differences from bspwm, and what is new](docs/differences.md)
+- [Scope](docs/scope.md) and [architecture](docs/architecture.md)
+- [Security model and limits](docs/security.md)
+- [Reporting security issues](SECURITY.md)
+- [Contributing](CONTRIBUTING.md)
 
 ## Licence
 
 BSD-2-Clause, the same as bspwm. Parts of zbspwm are ported from
 [bspwm](https://github.com/baskerville/bspwm) and
-[sxhkd](https://github.com/baskerville/sxhkd) by Bastien Dejean (baskerville),
-and the protocol definitions in `protocol/` come from river (MIT). See
-[LICENSE](LICENSE) and [NOTICE](NOTICE).
+[sxhkd](https://github.com/baskerville/sxhkd) by Bastien Dejean, and the protocol files
+in `protocol/` come from river (MIT). See [LICENSE](LICENSE) and [NOTICE](NOTICE).

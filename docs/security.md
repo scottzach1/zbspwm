@@ -59,8 +59,8 @@ Until then hotkeys still work.
 
 ## Checks
 
-`dev/check.sh` runs all of these but the last, locally and on every pull
-request. The pull request workflow also runs weekly, to catch new advisories.
+`dev/check.sh` runs all of these but the last. They run locally, on every pull
+request and on `main`, and weekly to catch new advisories.
 
 | Check | Tool | What it does not see |
 |---|---|---|
@@ -79,6 +79,6 @@ every time. The rules catch honest mistakes, not deliberate evasion. TruffleHog
 asks the provider whether a suspected secret works, so it contacts that provider
 when it finds one.
 
-Not used: CodeQL, which needs a paid plan for private repositories. Reconsider it
-if zbspwm becomes public. The whole project had a security review in
-[#26](https://github.com/scottzach1/zbspwm/issues/26). Its findings are fixed or noted above.
+CodeQL is not used. The whole project had a security review, by AI models, in
+[#26](https://github.com/scottzach1/zbspwm/issues/26).
+Its findings are fixed or noted above.

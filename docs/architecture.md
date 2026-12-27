@@ -1,6 +1,6 @@
 # Architecture
 
-How zbspwm is built, as agreed in [#22](https://github.com/scottzach1/zbspwm/issues/22).
+How zbspwm is built, and why.
 
 ## Shape
 
