@@ -16,13 +16,13 @@ struct Motion {
 
 /// Where something is on screen, and where it is going.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Place {
+pub struct Glide {
     target: Rect,
     drawn: Rect,
     motion: Option<Motion>,
 }
 
-impl Place {
+impl Glide {
     /// It is there at once.
     pub fn at(target: Rect) -> Self {
         Self {
@@ -34,9 +34,9 @@ impl Place {
 
     /// It opens from somewhere else.
     pub fn opening(from: Rect, target: Rect) -> Self {
-        let mut place = Self::at(from);
-        place.go_to(target, Instant::now());
-        place
+        let mut glide = Self::at(from);
+        glide.go_to(target, Instant::now());
+        glide
     }
 
     pub fn target(&self) -> Rect {
@@ -106,9 +106,9 @@ mod tests {
     #[test]
     fn goes_from_one_place_to_another() {
         let (start, to) = (Instant::now(), Rect::new(100, 0, 400, 300));
-        let mut place = Place::at(Rect::new(0, 0, 800, 300));
-        place.go_to(to, start);
-        assert!(place.is_moving());
+        let mut glide = Glide::at(Rect::new(0, 0, 800, 300));
+        glide.go_to(to, start);
+        assert!(glide.is_moving());
         // The time runs from the first picture.
         for (ms, expected) in [
             (0, Rect::new(0, 0, 800, 300)),
@@ -117,45 +117,45 @@ mod tests {
             (200, to),
         ] {
             assert_eq!(
-                place.draw(after(start, 50 + ms), DURATION),
+                glide.draw(after(start, 50 + ms), DURATION),
                 expected,
                 "{ms}"
             );
-            assert_eq!(place.is_moving(), ms < 200);
+            assert_eq!(glide.is_moving(), ms < 200);
         }
     }
 
     #[test]
     fn turns_on_the_way_without_a_jump() {
         let start = Instant::now();
-        let mut place = Place::at(Rect::new(0, 0, 100, 100));
-        place.go_to(Rect::new(1000, 0, 100, 100), start);
-        place.draw(start, DURATION);
-        let half = place.draw(after(start, 100), DURATION);
+        let mut glide = Glide::at(Rect::new(0, 0, 100, 100));
+        glide.go_to(Rect::new(1000, 0, 100, 100), start);
+        glide.draw(start, DURATION);
+        let half = glide.draw(after(start, 100), DURATION);
         assert_eq!(half.x, 500);
-        place.go_to(Rect::new(0, 0, 100, 100), after(start, 100));
-        assert_eq!(place.draw(after(start, 100), DURATION), half);
+        glide.go_to(Rect::new(0, 0, 100, 100), after(start, 100));
+        assert_eq!(glide.draw(after(start, 100), DURATION), half);
         // It does not start slowly again.
-        assert!(place.draw(after(start, 120), DURATION).x < 400);
-        assert_eq!(place.draw(after(start, 300), DURATION).x, 0);
+        assert!(glide.draw(after(start, 120), DURATION).x < 400);
+        assert_eq!(glide.draw(after(start, 300), DURATION).x, 0);
     }
 
     #[test]
     fn gets_on_while_targets_keep_coming() {
         let start = Instant::now();
-        let mut place = Place::at(Rect::new(0, 0, 100, 100));
+        let mut glide = Glide::at(Rect::new(0, 0, 100, 100));
         for ms in 0..200 {
-            place.go_to(Rect::new(1000 + ms as i32, 0, 100, 100), after(start, ms));
-            place.draw(after(start, ms + 1), DURATION);
+            glide.go_to(Rect::new(1000 + ms as i32, 0, 100, 100), after(start, ms));
+            glide.draw(after(start, ms + 1), DURATION);
         }
-        assert!(place.draw(after(start, 200), DURATION).x > 900);
+        assert!(glide.draw(after(start, 200), DURATION).x > 900);
     }
 
     #[test]
     fn keeps_neighbours_together() {
         let start = Instant::now();
-        let mut left = Place::at(Rect::new(0, 0, 1001, 100));
-        let mut right = Place::opening(Rect::new(1007, 0, 0, 100), Rect::new(507, 0, 500, 100));
+        let mut left = Glide::at(Rect::new(0, 0, 1001, 100));
+        let mut right = Glide::opening(Rect::new(1007, 0, 0, 100), Rect::new(507, 0, 500, 100));
         left.go_to(Rect::new(0, 0, 501, 100), start);
         for ms in (0..=200).step_by(7) {
             let now = after(start, ms);
@@ -168,8 +168,8 @@ mod tests {
     #[test]
     fn needs_no_time_without_a_duration() {
         let (now, to) = (Instant::now(), Rect::new(5, 5, 50, 50));
-        let mut place = Place::opening(Rect::default(), to);
-        assert_eq!(place.draw(now, Duration::ZERO), to);
-        assert!(!place.is_moving());
+        let mut glide = Glide::opening(Rect::default(), to);
+        assert_eq!(glide.draw(now, Duration::ZERO), to);
+        assert!(!glide.is_moving());
     }
 }

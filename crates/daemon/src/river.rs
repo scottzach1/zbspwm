@@ -16,7 +16,7 @@ use zbspwm_core::{
 };
 use zbspwm_hotkeys::{Hotkeys, Key};
 
-use crate::motion::Place;
+use crate::motion::Glide;
 use crate::paint::Painter;
 use crate::protocol::layer_shell::river_layer_shell_output_v1::RiverLayerShellOutputV1;
 use crate::protocol::layer_shell::river_layer_shell_v1::RiverLayerShellV1;
@@ -92,7 +92,7 @@ pub struct River {
     shown: Vec<Placement>,
     /// The coloured places that belong to it.
     colored: Vec<(Rect, Color)>,
-    colored_places: Vec<Place>,
+    colored_glides: Vec<Glide>,
     /// The desktop on each monitor, and where that is. Windows only move smoothly
     /// while these stay the same.
     view: Vec<(DesktopId, Rect)>,
@@ -150,7 +150,7 @@ impl River {
             repeats: None,
             shown: Vec::new(),
             colored: Vec::new(),
-            colored_places: Vec::new(),
+            colored_glides: Vec::new(),
             view: Vec::new(),
             next_frame: None,
             frame_is_due: false,

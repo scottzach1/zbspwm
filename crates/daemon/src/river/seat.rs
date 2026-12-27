@@ -41,7 +41,7 @@ pub(super) enum LayerFocus {
 #[derive(Default)]
 pub(super) struct Pointer {
     /// In the order of `BUTTONS`, each with whether it is enabled.
-    pub(super) buttons: Vec<(RiverPointerBindingV1, bool)>,
+    pub(super) buttons: Vec<(Binding, bool)>,
     /// The modifier that they are for.
     pub(super) modifiers: u32,
     pub(super) position: Option<(i32, i32)>,
@@ -76,18 +76,16 @@ pub(super) enum Binding {
 }
 
 impl Binding {
-    fn enable(&self) {
-        match self {
-            Self::Key(binding) => binding.enable(),
-            Self::Button(binding) => binding.enable(),
+    /// Turns it on or off, unless it already is.
+    fn switch(&self, enabled: &mut bool, want: bool) {
+        match (self, want) {
+            _ if *enabled == want => {}
+            (Self::Key(binding), true) => binding.enable(),
+            (Self::Key(binding), false) => binding.disable(),
+            (Self::Button(binding), true) => binding.enable(),
+            (Self::Button(binding), false) => binding.disable(),
         }
-    }
-
-    fn disable(&self) {
-        match self {
-            Self::Key(binding) => binding.disable(),
-            Self::Button(binding) => binding.disable(),
-        }
+        *enabled = want;
     }
 
     fn destroy(&self) {
@@ -159,12 +157,7 @@ impl Seat {
         }
         for (key, (binding, enabled)) in &mut self.bindings {
             let want = wanted.contains(key);
-            if want && !*enabled {
-                binding.enable();
-            } else if !want && *enabled {
-                binding.disable();
-            }
-            *enabled = want;
+            binding.switch(enabled, want);
         }
     }
 
@@ -184,7 +177,7 @@ impl Seat {
                     let binding = self
                         .proxy
                         .get_pointer_binding(BUTTONS[at], held, queue, data);
-                    (binding, false)
+                    (Binding::Button(binding), false)
                 })
                 .collect();
         }
@@ -196,12 +189,7 @@ impl Seat {
                 .any(|(key, _)| key.modifiers == modifiers && key.button() == Some(BUTTONS[at]));
             // River leaves them active on the lock screen too.
             let want = !locked && actions[at] != PointerAction::None && !is_hotkey;
-            if want && !*enabled {
-                button.enable();
-            } else if !want && *enabled {
-                button.disable();
-            }
-            *enabled = want;
+            button.switch(enabled, want);
         }
     }
 }
@@ -300,8 +288,8 @@ impl River {
                     });
                 }
             } else if (entered && moved) || awaited == Some(node) {
-                let place = window.and_then(|window| window.place);
-                if place.is_some_and(|place| place.is_moving()) {
+                let glide = window.and_then(|window| window.glide);
+                if glide.is_some_and(|glide| glide.is_moving()) {
                     // It may only pass below the pointer. There is another sequence
                     // when it arrives.
                     pointer.awaited = Some(node);

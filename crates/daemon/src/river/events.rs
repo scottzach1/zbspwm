@@ -163,7 +163,7 @@ impl Dispatch<RiverWindowManagerV1, ()> for River {
                 wants_fullscreen: None,
                 has_parent: false,
                 visible: None,
-                place: None,
+                glide: None,
                 refused: false,
                 closed: false,
             }),

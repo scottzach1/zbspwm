@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use zbspwm_core::{Layer, Mode, Placement, Rect};
 
 use super::River;
-use crate::motion::Place;
+use crate::motion::Glide;
 use crate::protocol::window_management::river_node_v1::RiverNodeV1;
 
 /// How often monitors show a new picture, in thousandths of a hertz.
@@ -30,7 +30,7 @@ impl River {
         for window in &mut self.windows {
             let mut shown = self.shown.iter();
             let Some(placement) = shown.find(|p| window.node == Some(p.node)) else {
-                window.place = None;
+                window.glide = None;
                 continue;
             };
             let target = placement.content;
@@ -39,27 +39,27 @@ impl River {
                 placement.mode == Mode::Fullscreen || window.mode == Some(Mode::Fullscreen);
             let has_size = |rect: Rect| rect.width > 0 && rect.height > 0;
             let can_move = is_smooth && !is_full && has_size(target);
-            window.place = Some(match window.place {
-                Some(place) if is_same_view && place.target() == target => place,
-                Some(mut place) if can_move && has_size(place.target()) => {
-                    place.go_to(target, now);
-                    place
+            window.glide = Some(match window.glide {
+                Some(glide) if is_same_view && glide.target() == target => glide,
+                Some(mut glide) if can_move && has_size(glide.target()) => {
+                    glide.go_to(target, now);
+                    glide
                 }
                 None if can_move => match self.state.opening_side(placement.node) {
-                    Some(origin) => Place::opening(origin, target),
-                    None => Place::at(target),
+                    Some(origin) => Glide::opening(origin, target),
+                    None => Glide::at(target),
                 },
-                _ => Place::at(target),
+                _ => Glide::at(target),
             });
         }
-        let is_same_count = self.colored_places.len() == self.colored.len();
+        let is_same_count = self.colored_glides.len() == self.colored.len();
         if is_smooth && is_same_count {
-            for (place, (target, _)) in self.colored_places.iter_mut().zip(&self.colored) {
-                place.go_to(*target, now);
+            for (glide, (target, _)) in self.colored_glides.iter_mut().zip(&self.colored) {
+                glide.go_to(*target, now);
             }
         } else {
-            let places = self.colored.iter().map(|(target, _)| Place::at(*target));
-            self.colored_places = places.collect();
+            let glides = self.colored.iter().map(|(target, _)| Glide::at(*target));
+            self.colored_glides = glides.collect();
         }
     }
 
@@ -94,14 +94,14 @@ impl River {
             Duration::from_millis(duration.into())
         };
         let (mut is_moving, mut has_arrived) = (false, false);
-        let mut draw = |place: &mut Place| {
-            let was_moving = place.is_moving();
-            let rect = place.draw(now, duration);
-            is_moving |= place.is_moving();
-            has_arrived |= was_moving && !place.is_moving();
+        let mut draw = |glide: &mut Glide| {
+            let was_moving = glide.is_moving();
+            let rect = glide.draw(now, duration);
+            is_moving |= glide.is_moving();
+            has_arrived |= was_moving && !glide.is_moving();
             rect
         };
-        let places = self.colored_places.iter_mut().map(&mut draw);
+        let places = self.colored_glides.iter_mut().map(&mut draw);
         let colors = self.colored.iter().map(|(_, color)| *color);
         let colored: Vec<_> = places.zip(colors).collect();
         self.painter.paint(&colored, &manager, &self.queue);
@@ -118,12 +118,12 @@ impl River {
             }
             // The others are on another desktop, or without a place yet.
             let Some(placement) = placement else { continue };
-            let place = window.place.get_or_insert(Place::at(placement.content));
+            let glide = window.glide.get_or_insert(Glide::at(placement.content));
             // The window has just chosen its size.
-            if place.target() != placement.content {
-                *place = Place::at(placement.content);
+            if glide.target() != placement.content {
+                *glide = Glide::at(placement.content);
             }
-            let rect = draw(place);
+            let rect = draw(glide);
             window.draw(placement, rect);
         }
         manager.render_finish();

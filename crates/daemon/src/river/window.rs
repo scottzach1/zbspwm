@@ -2,10 +2,11 @@
 
 use std::collections::BTreeSet;
 
-use zbspwm_core::{Color, Mode, NodeId, Placement, Rect, Window, Wishes};
+use zbspwm_core::{Mode, NodeId, Placement, Rect, Window, Wishes};
 
 use super::{Output, River};
-use crate::motion::Place;
+use crate::motion::Glide;
+use crate::paint::channels;
 use crate::process::Process;
 use crate::protocol::window_management::river_node_v1::RiverNodeV1;
 use crate::protocol::window_management::river_output_v1::RiverOutputV1;
@@ -34,7 +35,7 @@ pub(super) struct ManagedWindow {
     /// Unknown at first, because an earlier zbspwm may have hidden it.
     pub(super) visible: Option<bool>,
     /// While it is on screen.
-    pub(super) place: Option<Place>,
+    pub(super) glide: Option<Glide>,
     /// There was no room for it, so it was asked to close. It stays hidden if it
     /// does not.
     pub(super) refused: bool,
@@ -49,8 +50,7 @@ impl ManagedWindow {
 
     /// Puts it in its place, which may be on the way to where it belongs.
     pub(super) fn draw(&self, placement: &Placement, place: Rect) {
-        let Color { r, g, b } = placement.color;
-        let full = |channel: u8| u32::from_ne_bytes([channel; 4]);
+        let [r, g, b] = channels(placement.color);
         self.render.set_position(place.x, place.y);
         // An application may draw more than it was given. Zeros end the
         // clipping, for a window that decides itself.
@@ -59,14 +59,8 @@ impl ManagedWindow {
             _ => (place.width, place.height),
         };
         self.proxy.set_content_clip_box(0, 0, width, height);
-        self.proxy.set_borders(
-            Edges::all(),
-            placement.border,
-            full(r),
-            full(g),
-            full(b),
-            u32::MAX,
-        );
+        self.proxy
+            .set_borders(Edges::all(), placement.border, r, g, b, u32::MAX);
     }
 
     /// Tells the window how it is shown, and proposes a size. River shows nothing
@@ -114,7 +108,7 @@ impl ManagedWindow {
         let mut size = (placement.content.width, placement.content.height);
         // What a window draws cannot shrink with it, so it is cut off on the way.
         if placement.mode == Mode::Tiled
-            && self.place.is_some_and(|place| place.is_moving())
+            && self.glide.is_some_and(|glide| glide.is_moving())
             && let Some((width, height)) = self.proposed
         {
             size = (size.0.max(width), size.1.max(height));
