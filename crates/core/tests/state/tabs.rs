@@ -1,6 +1,6 @@
 //! Tabs.
 
-use zbspwm_core::{NodeId, Rect, State, Window};
+use zbspwm_core::{Colored, NodeId, Rect, State, Window};
 
 use crate::{run, screen, state};
 
@@ -46,8 +46,16 @@ fn windows_become_tabs() {
     assert_eq!(
         strip,
         [
-            (Rect::new(106, 56, 244, 6), config.normal_border_color),
-            (Rect::new(351, 56, 246, 6), config.focused_border_color),
+            Colored {
+                rect: Rect::new(106, 56, 244, 6),
+                color: config.normal_border_color,
+                tab: Some(a),
+            },
+            Colored {
+                rect: Rect::new(351, 56, 246, 6),
+                color: config.focused_border_color,
+                tab: Some(c),
+            },
         ]
     );
     run(&mut state, "node -f next.same_tabs.window").unwrap();
@@ -58,7 +66,7 @@ fn windows_become_tabs() {
     run(&mut state, "node -f east").unwrap();
     assert_eq!(state.focused(), Some(b));
     let strip = state.colored();
-    assert_eq!(strip[0].1, state.config().active_border_color);
+    assert_eq!(strip[0].color, state.config().active_border_color);
     // Back to the tab that was there, and the third one joins.
     run(&mut state, "node -f west").unwrap();
     assert_eq!(state.focused(), Some(a));
@@ -378,7 +386,7 @@ fn lone_tabs_are_not_too_wide() {
     let place = state.placement(ids[0]).content;
     assert_eq!((place.x, place.width), (401, 398));
     let strip = state.colored();
-    let (first, last) = (strip[0].0, strip[1].0);
+    let (first, last) = (strip[0].rect, strip[1].rect);
     assert_eq!((first.x, last.x + last.width), (400, 800));
 }
 
@@ -469,4 +477,25 @@ fn tabs_are_in_one_layer() {
     assert_eq!(shown(&state), [ids[0]]);
     run(&mut state, "node @parent -g tabbed=off").unwrap();
     assert_eq!(shown(&state), [ids[1], ids[0]]);
+}
+
+#[test]
+fn steps_go_around_the_tabs_on_screen() {
+    let (mut state, ids) = state(4);
+    let [a, b, c, d] = [ids[0], ids[1], ids[2], ids[3]];
+    assert_eq!(state.tab_after(a, 1), None);
+    for tab in [b, c] {
+        let command = format!("node {} --tab {}", tab.0, a.0);
+        run(&mut state, &command).unwrap();
+    }
+    state.focus(b);
+    // From the one on screen, whichever is asked about.
+    for (steps, tab) in [(1, c), (-1, a), (2, a), (3, b), (-4, a), (0, b)] {
+        assert_eq!(state.tab_after(a, steps), Some(tab), "{steps}");
+    }
+    assert!(state.tab_after(a, i32::MIN).is_some());
+    // One without a place in the layout has no tab.
+    run(&mut state, &format!("node {} -t floating", c.0)).unwrap();
+    assert_eq!(state.tab_after(b, 1), Some(a));
+    assert_eq!(state.tab_after(d, 1), None);
 }

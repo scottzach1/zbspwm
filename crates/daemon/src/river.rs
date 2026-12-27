@@ -3,6 +3,7 @@
 mod draw;
 mod events;
 mod seat;
+mod strip;
 mod window;
 
 use std::collections::BTreeMap;
@@ -11,8 +12,9 @@ use std::time::Instant;
 
 use wayland_client::QueueHandle;
 use wayland_client::protocol::wl_output::WlOutput;
+use wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_manager_v1::WpCursorShapeManagerV1;
 use zbspwm_core::{
-    Color, Command, DesktopId, Effect, Event, NodeId, Placement, Rect, Screen, State,
+    Colored, Command, DesktopId, Effect, Event, NodeId, Placement, Rect, Screen, State,
 };
 use zbspwm_hotkeys::{Hotkeys, Key};
 
@@ -27,6 +29,7 @@ use crate::saved;
 use crate::socket::Answer;
 
 use seat::{REPEAT_INTERVAL, Seat};
+use strip::Mouse;
 use window::ManagedWindow;
 
 /// How many events can wait until those who listen get them.
@@ -82,6 +85,9 @@ pub struct River {
     /// Where bars and menus open if they do not choose.
     default_output: Option<RiverOutputV1>,
     seats: Vec<Seat>,
+    /// Those of Wayland itself, by their global. They only serve the strips above tabs.
+    mice: BTreeMap<u32, Mouse>,
+    cursor_shapes: Option<WpCursorShapeManagerV1>,
     hotkeys: Hotkeys,
     /// When to give up on a chain of hotkeys.
     chain_ends: Option<Instant>,
@@ -91,7 +97,7 @@ pub struct River {
     /// a command may have changed the state since, while windows have not.
     shown: Vec<Placement>,
     /// The coloured places that belong to it.
-    colored: Vec<(Rect, Color)>,
+    colored: Vec<Colored>,
     colored_glides: Vec<Glide>,
     /// The desktop on each monitor, and where that is. Windows only move smoothly
     /// while these stay the same.
@@ -145,6 +151,8 @@ impl River {
             globals: BTreeMap::new(),
             default_output: None,
             seats: Vec::new(),
+            mice: BTreeMap::new(),
+            cursor_shapes: None,
             hotkeys,
             chain_ends: None,
             repeats: None,
@@ -172,6 +180,14 @@ impl River {
 
     pub fn is_locked(&self) -> bool {
         self.locked
+    }
+
+    /// Notes that something was clicked that cannot be reached on the lock screen. The
+    /// first sequence may still report a click from before a lock.
+    fn prove_unlocked(&mut self) {
+        if !self.lock_reported && self.status == Status::Running {
+            self.locked = false;
+        }
     }
 
     /// The state as JSON, if it may have changed since the last call. A drag and an

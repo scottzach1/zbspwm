@@ -10,10 +10,12 @@ use wayland_client::protocol::wl_compositor::WlCompositor;
 use wayland_client::protocol::wl_output::{self, WlOutput};
 use wayland_client::protocol::wl_region::WlRegion;
 use wayland_client::protocol::wl_registry::{self, WlRegistry};
+use wayland_client::protocol::wl_seat::WlSeat;
 use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_client::{
     Connection, Dispatch, Proxy, QueueHandle, WEnum, delegate_noop, event_created_child,
 };
+use wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_manager_v1::WpCursorShapeManagerV1;
 use wayland_protocols::wp::single_pixel_buffer::v1::client::wp_single_pixel_buffer_manager_v1::WpSinglePixelBufferManagerV1;
 use wayland_protocols::wp::viewporter::client::wp_viewport::WpViewport;
 use wayland_protocols::wp::viewporter::client::wp_viewporter::WpViewporter;
@@ -21,6 +23,7 @@ use zbspwm_core::{Rect, Window};
 use zbspwm_hotkeys::Key;
 
 use super::seat::{LayerFocus, Pointer, REPEAT_DELAY, Seat};
+use super::strip::Mouse;
 use super::window::ManagedWindow;
 use super::{Global, Output, River, Status};
 use crate::process::{self, Process};
@@ -43,6 +46,9 @@ const WINDOW_MANAGER_VERSION: u32 = 6;
 const XKB_BINDINGS_VERSION: u32 = 3;
 const LAYER_SHELL_VERSION: u32 = 1;
 
+/// The first one that tells of parts of a notch of a wheel.
+const SEAT_VERSION: u32 = 8;
+
 /// The window manager that only stops.
 struct Probe;
 
@@ -64,6 +70,8 @@ impl Dispatch<WlRegistry, ()> for River {
             wl_registry::Event::GlobalRemove { name } => {
                 if let Some(global) = river.globals.remove(&name) {
                     global.proxy.release();
+                } else if let Some(mouse) = river.mice.remove(&name) {
+                    mouse.destroy();
                 }
                 return;
             }
@@ -95,6 +103,11 @@ impl Dispatch<WlRegistry, ()> for River {
                     refresh: 0,
                 },
             );
+        } else if interface == WlSeat::interface().name && version >= SEAT_VERSION {
+            let seat = registry.bind(name, SEAT_VERSION, queue, name);
+            river.mice.insert(name, Mouse::new(seat));
+        } else if interface == WpCursorShapeManagerV1::interface().name {
+            river.cursor_shapes = Some(registry.bind(name, 1, queue, ()));
         } else if interface == WlCompositor::interface().name && version >= 4 {
             river.painter.compositor = Some(registry.bind(name, 4, queue, ()));
         } else if interface == WpSinglePixelBufferManagerV1::interface().name {
@@ -332,6 +345,9 @@ impl Dispatch<RiverSeatV1, ()> for River {
         _: &QueueHandle<Self>,
     ) {
         use river_seat_v1::Event;
+        if matches!(event, Event::WindowInteraction { .. }) {
+            river.prove_unlocked();
+        }
         let Some(seat) = river.seats.iter_mut().find(|s| s.proxy == *proxy) else {
             return;
         };
@@ -359,11 +375,6 @@ impl Dispatch<RiverSeatV1, ()> for River {
             }
             // A click, or the same by touch or pen.
             Event::WindowInteraction { window } => {
-                // Windows cannot be reached on the lock screen. The first
-                // sequence may still report a click from before a lock.
-                if !river.lock_reported && river.status == Status::Running {
-                    river.locked = false;
-                }
                 let mut windows = river.windows.iter();
                 let node = windows.find(|w| w.proxy == window).and_then(|w| w.node);
                 let can_focus = river.state.config().click_to_focus;

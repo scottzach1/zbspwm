@@ -183,8 +183,9 @@ What zbspwm does in another way than bspwm 0.9.12, and what it adds.
   - `bspc node --tab west` makes the focused window a tab of the one in the west,
     or adds it to the tabs there
   - `bspc node --untab` takes it out again, and puts it beside them
-  - `bspc node -f next.same_tabs.window` goes to the next tab. The strip does not
-    react to the mouse
+  - `bspc node -f next.same_tabs.window` goes to the next tab
+  - A left click on the strip focuses that tab, and scrolling there goes through
+    them, from the last to the first too. The middle and right button do nothing
   - `bspc node @parent -g tabbed=on` makes tabs of everything below a split, and
     `bspc node -g tabbed=off` on any of them ends that. Tabs cannot be inside others
   - `bspc config tab_height 6` is the height of the strip, up to 255, where 0 is

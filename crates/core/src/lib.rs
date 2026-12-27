@@ -33,7 +33,7 @@ pub use event::{Event, Topics};
 pub use geometry::{Direction, Rect};
 pub(crate) use history::Place;
 pub use monitor::{Monitor, MonitorAction, MonitorFilter, MonitorId, MonitorSelector, Screen};
-pub use placement::Placement;
+pub use placement::{Colored, Placement};
 pub use pointer::{Drag, Modifier, PointerAction};
 pub use rule::{Rule, RuleAction, Wishes};
 pub use selector::{Filter, Selector};

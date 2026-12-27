@@ -1,11 +1,12 @@
 //! Moves the mouse and presses its buttons, for tests. Usage: pointer WIDTH HEIGHT
-//! STEP... with the size of the output, and steps such as `40,50`, `+left` and `-left`.
+//! STEP... with the size of the output, and steps such as `40,50`, `+left`, `-left`
+//! and `wheel:2`, which scrolls down by two notches.
 
 use std::error::Error;
 use std::time::Duration;
 
 use wayland_client::globals::{GlobalListContents, registry_queue_init};
-use wayland_client::protocol::wl_pointer::ButtonState;
+use wayland_client::protocol::wl_pointer::{Axis, AxisSource, ButtonState};
 use wayland_client::protocol::wl_registry::{self, WlRegistry};
 use wayland_client::{Connection, Dispatch, QueueHandle, delegate_noop};
 use wayland_protocols_wlr::virtual_pointer::v1::client::zwlr_virtual_pointer_manager_v1::ZwlrVirtualPointerManagerV1;
@@ -51,6 +52,11 @@ fn main() -> Result<(), Box<dyn Error>> {
             pointer.button(0, button(name).ok_or(USAGE)?, ButtonState::Pressed);
         } else if let Some(name) = step.strip_prefix('-') {
             pointer.button(0, button(name).ok_or(USAGE)?, ButtonState::Released);
+        } else if let Some(notches) = step.strip_prefix("wheel:") {
+            let notches: i32 = notches.parse()?;
+            pointer.axis_source(AxisSource::Wheel);
+            let pixels = f64::from(notches) * 15.0;
+            pointer.axis_discrete(0, Axis::VerticalScroll, pixels, notches);
         } else {
             let (x, y) = step.split_once(',').ok_or(USAGE)?;
             pointer.motion_absolute(0, x.parse()?, y.parse()?, width, height);

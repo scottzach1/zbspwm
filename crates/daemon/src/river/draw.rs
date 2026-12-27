@@ -2,7 +2,7 @@
 
 use std::time::{Duration, Instant};
 
-use zbspwm_core::{Layer, Mode, Placement, Rect};
+use zbspwm_core::{Colored, Layer, Mode, Placement, Rect};
 
 use super::River;
 use crate::motion::Glide;
@@ -55,11 +55,11 @@ impl River {
         }
         let is_same_count = self.colored_glides.len() == self.colored.len();
         if is_smooth && is_same_count {
-            for (glide, (target, _)) in self.colored_glides.iter_mut().zip(&self.colored) {
-                glide.go_to(*target, now);
+            for (glide, colored) in self.colored_glides.iter_mut().zip(&self.colored) {
+                glide.go_to(colored.rect, now);
             }
         } else {
-            let glides = self.colored.iter().map(|(target, _)| Glide::at(*target));
+            let glides = self.colored.iter().map(|colored| Glide::at(colored.rect));
             self.colored_glides = glides.collect();
         }
     }
@@ -103,8 +103,10 @@ impl River {
             rect
         };
         let places = self.colored_glides.iter_mut().map(&mut draw);
-        let colors = self.colored.iter().map(|(_, color)| *color);
-        let colored: Vec<_> = places.zip(colors).collect();
+        let colored = self.colored.iter().zip(places);
+        let colored: Vec<_> = colored
+            .map(|(colored, rect)| Colored { rect, ..*colored })
+            .collect();
         self.painter.paint(&colored, &manager, &self.queue);
         self.stack();
         for window in &mut self.windows {

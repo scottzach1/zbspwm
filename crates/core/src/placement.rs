@@ -28,6 +28,15 @@ pub struct Placement {
     pub layer: Layer,
 }
 
+/// A place that is filled with a colour.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Colored {
+    pub rect: Rect,
+    pub color: Color,
+    /// The window, if this is its part of the strip above tabs.
+    pub tab: Option<NodeId>,
+}
+
 impl State {
     /// The whole monitor of a node.
     pub(crate) fn area_for(&self, id: NodeId) -> Rect {
@@ -239,9 +248,14 @@ impl State {
     }
 
     /// Everything to colour on screen, above the tiled windows and below the others.
-    pub fn colored(&self) -> Vec<(Rect, Color)> {
+    pub fn colored(&self) -> Vec<Colored> {
         let (places, color) = self.preselected();
-        let mut colored: Vec<_> = places.into_iter().map(|place| (place, color)).collect();
+        let preselected = places.into_iter().map(|rect| Colored {
+            rect,
+            color,
+            tab: None,
+        });
+        let mut colored: Vec<_> = preselected.collect();
         for monitor in &self.monitors {
             colored.extend(self.strips_on(self.desktop(monitor.shown)));
         }
@@ -249,14 +263,13 @@ impl State {
     }
 
     /// The strips above tabs, with a part for each tab.
-    fn strips_on(&self, desktop: &Desktop) -> Vec<(Rect, Color)> {
+    fn strips_on(&self, desktop: &Desktop) -> Vec<Colored> {
         let mut strips = Vec::new();
         let gap = gap_of(&self.config, desktop);
         let groups = self.tree.on_desktop(desktop.id).into_iter();
         let groups = groups.filter(|&id| self.tree.has_flag(id, Flag::Tabbed));
         for group in groups.filter(|_| desktop.layout == Layout::Tiled) {
-            let mut tabs = self.tree.leaves_below(group);
-            tabs.retain(|&id| !self.tree.is_vacant(id));
+            let tabs = self.tabs(group);
             let shown = self.shown_tab(group);
             let node = |id| self.tree.get(id).map(|node| node.rect).unwrap_or_default();
             let (Some(tab), Rect { x, y, width, .. }) = (shown.map(node), node(group)) else {
@@ -281,10 +294,14 @@ impl State {
                 } else {
                     self.config.active_border_color
                 };
-                strips.push((Rect::new(edge(at), y, part, tab.y - y), color));
+                strips.push(Colored {
+                    rect: Rect::new(edge(at), y, part, tab.y - y),
+                    color,
+                    tab: Some(id),
+                });
             }
         }
-        strips.retain(|(rect, _)| rect.width > 0 && rect.height > 0);
+        strips.retain(|Colored { rect, .. }| rect.width > 0 && rect.height > 0);
         strips
     }
 

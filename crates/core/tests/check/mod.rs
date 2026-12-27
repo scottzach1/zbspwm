@@ -64,7 +64,7 @@ pub fn check(state: &State, windows: usize, at: &str) {
     let places: Vec<_> = state
         .colored()
         .into_iter()
-        .map(|(place, _)| place)
+        .map(|colored| colored.rect)
         .collect();
     let is_small = |place: &zbspwm_core::Rect| place.width < 1 || place.height < 1;
     assert!(!places.iter().any(is_small), "{at}: place without a size");

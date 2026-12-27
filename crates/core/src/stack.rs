@@ -120,6 +120,25 @@ impl State {
         leaves
     }
 
+    /// The windows of a tabbed split that have a tab, from left to right.
+    pub(crate) fn tabs(&self, group: NodeId) -> Vec<NodeId> {
+        let mut tabs = self.tree.leaves_below(group);
+        tabs.retain(|&id| !self.tree.is_vacant(id));
+        tabs
+    }
+
+    /// The tab that is some steps to the right of the one on screen, or to the left if
+    /// they are negative. After the last comes the first. `tab` is any of them.
+    pub fn tab_after(&self, tab: NodeId, steps: i32) -> Option<NodeId> {
+        let group = self.tree.group_of(tab)?;
+        let shown = self.shown_tab(group)?;
+        let tabs = self.tabs(group);
+        let at = tabs.iter().position(|&id| id == shown)?;
+        let count = tabs.len() as i64;
+        let to = (at as i64 + i64::from(steps)).rem_euclid(count);
+        tabs.get(to as usize).copied()
+    }
+
     /// The tab on screen: the top one of those with room in the layout.
     pub(crate) fn shown_tab(&self, group: NodeId) -> Option<NodeId> {
         let is_tab = |id: &&NodeId| !self.tree.is_vacant(**id) && self.tree.contains(group, **id);

@@ -6,7 +6,7 @@ use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_protocols::wp::single_pixel_buffer::v1::client::wp_single_pixel_buffer_manager_v1::WpSinglePixelBufferManagerV1;
 use wayland_protocols::wp::viewporter::client::wp_viewport::WpViewport;
 use wayland_protocols::wp::viewporter::client::wp_viewporter::WpViewporter;
-use zbspwm_core::{Color, Rect};
+use zbspwm_core::{Color, Colored, NodeId};
 
 use crate::protocol::window_management::river_node_v1::RiverNodeV1;
 use crate::protocol::window_management::river_shell_surface_v1::RiverShellSurfaceV1;
@@ -33,7 +33,7 @@ struct Patch {
     viewport: WpViewport,
     role: RiverShellSurfaceV1,
     node: RiverNodeV1,
-    painted: Option<(Rect, Color)>,
+    painted: Option<Colored>,
 }
 
 impl Patch {
@@ -49,7 +49,7 @@ impl Painter {
     /// Colours exactly these places, in a render sequence.
     pub fn paint(
         &mut self,
-        places: &[(Rect, Color)],
+        places: &[Colored],
         manager: &RiverWindowManagerV1,
         queue: &QueueHandle<River>,
     ) {
@@ -63,10 +63,6 @@ impl Painter {
         }
         while self.patches.len() < places.len() {
             let surface = compositor.create_surface(queue, ());
-            // Clicks go to the window below.
-            let nothing = compositor.create_region(queue, ());
-            surface.set_input_region(Some(&nothing));
-            nothing.destroy();
             let role = manager.get_shell_surface(&surface, queue, ());
             self.patches.push(Patch {
                 viewport: viewporter.get_viewport(&surface, queue, ()),
@@ -76,9 +72,18 @@ impl Painter {
                 painted: None,
             });
         }
-        for (patch, &(rect, color)) in self.patches.iter_mut().zip(places) {
-            if patch.painted.replace((rect, color)) == Some((rect, color)) {
+        for (patch, &place) in self.patches.iter_mut().zip(places) {
+            if patch.painted.replace(place) == Some(place) {
                 continue;
+            }
+            let Colored { rect, color, tab } = place;
+            if tab.is_some() {
+                patch.surface.set_input_region(None);
+            } else {
+                // Clicks go to the window below.
+                let nothing = compositor.create_region(queue, ());
+                patch.surface.set_input_region(Some(&nothing));
+                nothing.destroy();
             }
             let [r, g, b] = channels(color);
             let pixel = pixels.create_u32_rgba_buffer(r, g, b, u32::MAX, queue, ());
@@ -91,6 +96,12 @@ impl Painter {
             patch.surface.commit();
             pixel.destroy();
         }
+    }
+
+    /// The window whose part of a strip this is.
+    pub fn tab_of(&self, surface: &WlSurface) -> Option<NodeId> {
+        let patch = self.patches.iter().find(|p| p.surface == *surface)?;
+        patch.painted?.tab
     }
 
     /// Where the places are in river's stack.

@@ -727,6 +727,28 @@ test_windows() {
 	focused "$w2" || fail "the next tab does not have the focus"
 	eventually "the other tab is not on screen" tabs_look 00ff00 ff0000
 	keyboard first-tab
+	# The mouse chooses one on the strip, from another window too.
+	read -r y left right <<<"$(tree | jq -r '.. | select(.tabbed?).rectangle | "\(.y + 3) \(.x + 20) \(.x + .width - 27)"')"
+	bspc node "$w3" -f
+	mouse "$right,$y" +left -left
+	eventually "a click did not choose a tab" focused "$w1"
+	eventually "the clicked tab is not on screen" tabs_look ff0000 00ff00
+	keyboard clicked-tab
+	mouse "$left,$y" wheel:-1
+	eventually "the wheel did not choose the tab before" focused "$w2"
+	"$window" --app-id third-tab 2>>"$dir/log" &
+	eventually "the window for a third tab did not open" windows 6
+	third=$(id_of third-tab)
+	bspc node "$third" --tab "$w1"
+	bspc node "$w2" -f
+	mouse "$left,$y" wheel:2
+	eventually "two notches did not skip a tab" focused "$third"
+	mouse "$left,$y" wheel:1 wheel:1
+	eventually "the wheel did not go around" focused "$w1"
+	bspc node "$third" -c
+	eventually "the third tab did not close" windows 5
+	mouse "$left,$y" +left -left
+	eventually "the first tab is not on screen again" tabs_look 00ff00 ff0000
 	old=$(socket_id)
 	bspc wm -r
 	eventually "zbspwm did not restart with tabs" replaced
