@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Runs every check that CI runs, in parallel. Usage: dev/check.sh [BASE]
-# BASE is the commit or branch to compare commit messages with.
+# Runs every check that CI runs, in parallel. Usage: dev/check.sh [BASE [CHECK]...]
+# BASE is the commit or branch to compare commit messages with. Without a CHECK, it
+# runs all of them.
 # The checks are called through the list below.
 # shellcheck disable=SC2329
 set -uo pipefail
@@ -16,16 +17,16 @@ trap 'rm -r "$logs"' EXIT
 
 code() {
 	cargo clippy --quiet --all-targets --locked -- -D warnings &&
-		cargo test --quiet --locked &&
 		cargo check --quiet --locked --manifest-path fuzz/Cargo.toml
 }
+tests() { cargo test --quiet --locked; }
 format() { cargo fmt --check && cargo fmt --check --manifest-path fuzz/Cargo.toml; }
 rules() { ast-grep test --skip-snapshot-tests && ast-grep scan; }
 dependencies() {
 	cargo-deny --locked --all-features check &&
 		cargo-deny --config deny.toml --manifest-path fuzz/Cargo.toml --locked check
 }
-scripts() { shellcheck dev/*.sh dev/hooks/*; }
+scripts() { shellcheck dev/*.sh dev/demo/*.sh dev/hooks/*; }
 workflows() { actionlint && zizmor --offline --quiet .github; }
 # GitHub runs this in a container instead, see dev/headless.Dockerfile.
 session() {
@@ -44,7 +45,15 @@ commits() {
 	done
 }
 
-checks=(code format rules dependencies scripts workflows session leaks live_secrets commits)
+all=(code tests format rules dependencies scripts workflows session leaks live_secrets commits)
+checks=("${@:2}")
+((${#checks[@]})) || checks=("${all[@]}")
+for check in "${checks[@]}"; do
+	[[ " ${all[*]} " == *" $check "* ]] || {
+		echo "check: there is no check '$check', only ${all[*]}" >&2
+		exit 1
+	}
+done
 pids=()
 for check in "${checks[@]}"; do
 	"$check" >"$logs/$check" 2>&1 &

@@ -2,6 +2,8 @@ name: checks
 
 on:
   pull_request:
+  push:
+    branches: [main]
   schedule:
     # Weekly, to catch newly published advisories.
     - cron: "17 18 * * 0"
@@ -14,7 +16,6 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # One job, because GitHub rounds each job up to a whole minute.
   checks:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -27,11 +28,7 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - run: dev/check.sh
-      - run: docker build --quiet --tag headless - <dev/headless.Dockerfile
-      - run: cargo build --quiet --locked --bins --examples
-      - name: test in headless river
-        run: >-
-          docker run --rm --network none --cap-drop all --security-opt no-new-privileges
-          --read-only --tmpfs /tmp:exec
-          --volume "$PWD:/zbspwm:ro" --workdir /zbspwm headless dev/headless.sh
+      # The rest is in tests.yml.
+      - run: >-
+          dev/check.sh origin/main code format rules dependencies scripts workflows
+          leaks live_secrets commits
