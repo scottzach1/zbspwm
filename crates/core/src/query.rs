@@ -135,6 +135,22 @@ impl State {
         report
     }
 
+    /// The first monitor, desktop or node that `bspc query -T` is about.
+    pub(crate) fn describe_target(&self, target: Target) -> Result<Value, String> {
+        let is_monitor = matches!(target, Target::Everything | Target::Monitor(_));
+        let query = Query::about(target);
+        let (desktops, node) = self.query(&query)?;
+        Ok(match (node, desktops.as_slice()) {
+            (Some(id), _) => self.describe(id),
+            (None, [id]) if !is_monitor => self.describe_desktop(self.desktop(*id)),
+            _ => {
+                let monitors = self.query_monitors(&query)?;
+                let id = monitors.first().ok_or_else(String::new)?;
+                self.describe_monitor(self.monitor(*id))
+            }
+        })
+    }
+
     /// A monitor in the shape of `bspc query -T -m`.
     pub(crate) fn describe_monitor(&self, monitor: &Monitor) -> Value {
         let area = monitor.area;

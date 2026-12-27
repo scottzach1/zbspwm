@@ -1,7 +1,36 @@
 //! What `bspc node` does to a node.
 
 use crate::rule::Pattern;
-use crate::{Axis, Direction, Effect, Flag, Mode, NodeAction, NodeId, Place, Rect, State};
+use crate::{
+    Axis, Direction, Effect, Flag, Mode, NodeAction, NodeId, Place, Rect, Selector, State,
+};
+
+impl NodeAction {
+    /// Whether the layout has to be worked out again. The others do that themselves
+    /// if they need to.
+    fn changes_layout(&self) -> bool {
+        matches!(
+            self,
+            Self::InsertReceptacle
+                | Self::SetMode { .. }
+                | Self::SetFlag(Flag::Hidden | Flag::Tabbed, _)
+                | Self::Split(_)
+                | Self::Ratio(_)
+                | Self::AdjustRatio(_)
+                | Self::Flip(_)
+                | Self::Rotate(_)
+                | Self::Equalize
+                | Self::Balance
+                | Self::Emphasize(_)
+                | Self::Circulate { .. }
+        )
+    }
+}
+
+/// bspc reports what cannot be done with an empty failure.
+fn require(is_possible: bool) -> Result<(), String> {
+    is_possible.then_some(()).ok_or_else(String::new)
+}
 
 impl State {
     /// The layout has to be worked out after hiding.
@@ -146,66 +175,79 @@ impl State {
         }
     }
 
-    /// Runs one action. Returns whether the layout has to be worked out again.
-    pub(crate) fn act(
+    /// Runs the actions of `bspc node`, up to the first one that cannot be done.
+    pub(crate) fn act_on_node(
+        &mut self,
+        target: Option<&Selector>,
+        actions: &[NodeAction],
+    ) -> Result<Option<Effect>, String> {
+        let from = self.here();
+        let id = match target {
+            Some(selector) => self.select(selector, from).ok_or_else(String::new)?.node,
+            None => from.node,
+        };
+        let (mut effect, mut result) = (None, Ok(()));
+        let mut changes_layout = false;
+        for action in actions {
+            result = self.act(id, from, action, &mut effect);
+            if result.is_err() {
+                break;
+            }
+            changes_layout |= action.changes_layout();
+        }
+        if changes_layout {
+            self.arrange();
+        }
+        result.map(|()| effect)
+    }
+
+    fn act(
         &mut self,
         id: Option<NodeId>,
         from: Place,
         action: &NodeAction,
         effect: &mut Option<Effect>,
-    ) -> Result<bool, String> {
-        // bspc reports what cannot be done with an empty failure.
+    ) -> Result<(), String> {
         let find = |selector| self.select(selector, from).ok_or_else(String::new);
         let find_node = |selector| find(selector)?.node.ok_or_else(String::new);
-        // The only one that works without a target, on an empty desktop.
-        if let NodeAction::Focus(Some(selector)) = action {
-            let done = self.focus(find_node(selector)?);
-            return done.then_some(false).ok_or_else(String::new);
-        }
-        if let NodeAction::Activate(Some(selector)) = action {
-            let done = self.activate_node(find_node(selector)?);
-            return done.then_some(false).ok_or_else(String::new);
-        }
-        // Also on an empty desktop.
-        if matches!(action, NodeAction::InsertReceptacle) {
-            let to = id.map_or(Some(from), |id| self.place_of(id));
-            let done = to.is_some_and(|to| self.insert_receptacle(to));
-            return done.then_some(true).ok_or_else(String::new);
+        // These three also work on an empty desktop.
+        match action {
+            NodeAction::Focus(Some(selector)) => {
+                let other = find_node(selector)?;
+                return require(self.focus(other));
+            }
+            NodeAction::Activate(Some(selector)) => {
+                let other = find_node(selector)?;
+                return require(self.activate_node(other));
+            }
+            NodeAction::InsertReceptacle => {
+                let to = id.map_or(Some(from), |id| self.place_of(id));
+                return require(to.is_some_and(|to| self.insert_receptacle(to)));
+            }
+            _ => {}
         }
         // An earlier action may have dissolved the split.
         let id = id.filter(|&id| self.tree.get(id).is_some());
         let id = id.ok_or_else(String::new)?;
+        let shape = self.tree.get(id).map(|node| node.shape).unwrap_or_default();
         match *action {
+            // Handled above, if there is a selector.
+            NodeAction::Focus(_) => require(self.focus(id))?,
+            NodeAction::Activate(_) => require(self.activate_node(id))?,
+            NodeAction::InsertReceptacle => {}
             NodeAction::Tab(ref to) => {
                 let to = find(to)?;
-                return self.tab(id, to).then_some(false).ok_or_else(String::new);
+                require(self.tab(id, to))?;
             }
-            NodeAction::Untab => {
-                return self.untab(id).then_some(false).ok_or_else(String::new);
-            }
-            NodeAction::Focus(_) => {
-                let done = self.focus(id);
-                return done.then_some(false).ok_or_else(String::new);
-            }
-            NodeAction::Activate(_) => {
-                let done = self.activate_node(id);
-                return done.then_some(false).ok_or_else(String::new);
-            }
-            NodeAction::SetLayer(layer) => {
-                let done = self.set_layer(id, layer);
-                return done.then_some(false).ok_or_else(String::new);
-            }
-            // Handled above.
-            NodeAction::InsertReceptacle => return Ok(false),
+            NodeAction::Untab => require(self.untab(id))?,
+            NodeAction::SetLayer(layer) => require(self.set_layer(id, layer))?,
             NodeAction::Swap { ref with, follow } => {
                 let other = find_node(with)?;
-                let done = self.swap(id, other, follow);
-                return done.then_some(false).ok_or_else(String::new);
+                require(self.swap(id, other, follow))?;
             }
             NodeAction::MoveTo { ref to, follow } => {
                 let to = find(to)?;
-                let done = self.move_to(id, to, follow);
-                return done.then_some(false).ok_or_else(String::new);
+                require(self.move_to(id, to, follow))?;
             }
             NodeAction::SendTo {
                 ref desktop,
@@ -213,55 +255,42 @@ impl State {
             } => {
                 let desktop = self.find_desktop(desktop, from.desktop)?;
                 let node = self.desktop(desktop).focus;
-                let done = self.move_to(id, Place { desktop, node }, follow);
-                return done.then_some(false).ok_or_else(String::new);
+                require(self.move_to(id, Place { desktop, node }, follow))?;
             }
             NodeAction::SendToMonitor {
                 ref monitor,
                 follow,
             } => {
                 let monitor = self.find_monitor(monitor, self.desktop(from.desktop).monitor)?;
-                let done = self.move_to(id, self.place_on(monitor), follow);
-                return done.then_some(false).ok_or_else(String::new);
+                require(self.move_to(id, self.place_on(monitor), follow))?;
             }
             NodeAction::Move { dx, dy } => {
-                let shape = self.tree.get(id).map(|node| node.shape).unwrap_or_default();
                 let floating = shape.floating.filter(|_| !shape.is_tiled());
                 let rect = floating.ok_or_else(String::new)?;
                 let (x, y) = (rect.x + dx, rect.y + dy);
                 self.set_floating(id, Rect { x, y, ..rect });
-                return Ok(false);
             }
             NodeAction::SetMode { mode, toggle } => {
                 self.tree.window(id).ok_or_else(String::new)?;
-                let shape = self.tree.get(id).map(|node| node.shape).unwrap_or_default();
                 let mode = mode.filter(|&mode| !toggle || shape.mode != mode);
-                let done = self.set_mode(id, mode.unwrap_or(shape.last));
-                return done.then_some(true).ok_or_else(String::new);
-            }
-            NodeAction::Preselect { .. }
-            | NodeAction::PreselectRatio(_)
-            | NodeAction::CancelPreselect
-                if self.tree.is_vacant(id) =>
-            {
-                return Err(String::new());
+                require(self.set_mode(id, mode.unwrap_or(shape.last)))?;
             }
             NodeAction::Preselect { dir, toggle } => {
+                require(!self.tree.is_vacant(id))?;
                 let presel = self.tree.get(self.whole(id)).and_then(|node| node.presel);
                 if toggle && presel.is_some_and(|presel| presel.dir == dir) {
                     self.cancel_presel(id);
                 } else {
                     self.set_presel(id, Some(dir), None);
                 }
-                return Ok(false);
             }
             NodeAction::PreselectRatio(ratio) => {
+                require(!self.tree.is_vacant(id))?;
                 self.set_presel(id, None, Some(ratio));
-                return Ok(false);
             }
             NodeAction::CancelPreselect => {
+                require(!self.tree.is_vacant(id))?;
                 self.cancel_presel(id);
-                return Ok(false);
             }
             NodeAction::Resize {
                 horizontal,
@@ -269,39 +298,25 @@ impl State {
                 dx,
                 dy,
             } => {
-                if !self.resize(id, [(horizontal, dx), (vertical, dy)]) {
-                    return Err(String::new());
-                }
+                require(self.resize(id, [(horizontal, dx), (vertical, dy)]))?;
                 self.arrange();
-                return Ok(false);
+            }
+            NodeAction::SetFlag(Flag::Tabbed, value) => {
+                let id = self.whole(id);
+                let value = value.unwrap_or(!self.tree.has_flag(id, Flag::Tabbed));
+                require(self.tree.set_tabbed(id, value))?;
             }
             NodeAction::SetFlag(flag, value) => {
-                let is_tab = flag == Flag::Tabbed;
-                let id = if is_tab { self.whole(id) } else { id };
                 let value = value.unwrap_or(!self.tree.has_flag(id, flag));
-                if is_tab {
-                    let done = self.tree.set_tabbed(id, value);
-                    return done.then_some(true).ok_or_else(String::new);
-                }
                 self.set_flag(id, flag, value);
-                return Ok(flag == Flag::Hidden);
             }
-            NodeAction::Kill if self.tree.is_receptacle(id) => {
-                self.remove_window(id);
-                return Ok(false);
-            }
+            NodeAction::Kill if self.tree.is_receptacle(id) => self.remove_window(id),
             // Even locked windows, as in bspwm.
-            NodeAction::Kill => {
-                *effect = Some(Effect::Kill(self.tree.leaves_below(id)));
-                return Ok(false);
-            }
+            NodeAction::Kill => *effect = Some(Effect::Kill(self.tree.leaves_below(id))),
             NodeAction::Close => {
                 let locked = |id| self.tree.get(id).is_some_and(|node| node.flags.locked);
-                if self.tree.below(id).into_iter().any(locked) {
-                    return Err(String::new());
-                }
+                require(!self.tree.below(id).into_iter().any(locked))?;
                 *effect = Some(Effect::Close(self.tree.leaves_below(id)));
-                return Ok(false);
             }
             NodeAction::Split(axis) => self.tree.set_axis(id, axis),
             NodeAction::Ratio(ratio) => self.tree.set_ratio(id, ratio),
@@ -316,7 +331,7 @@ impl State {
             }
             NodeAction::Circulate { forward } => self.circulate(id, forward),
         }
-        Ok(true)
+        Ok(())
     }
 
     fn adjust_ratio(&mut self, id: NodeId, change: f64) -> Result<(), String> {

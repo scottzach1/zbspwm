@@ -5,7 +5,7 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 use crate::command::is_prefix;
-use crate::{ConfigName, Modifier, Padding, PointerAction, Scheme, Scope, Side, State};
+use crate::{ConfigKey, ConfigName, Modifier, Padding, PointerAction, Scheme, Scope, Side, State};
 
 #[derive(Default, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Color {
@@ -226,6 +226,44 @@ impl State {
             ConfigName::Padding(side) => padding.get(side),
             _ => gap,
         })
+    }
+
+    /// Changes a setting. The layout has to be worked out afterwards.
+    pub(crate) fn set(&mut self, scope: &Scope, key: ConfigKey) -> Result<(), String> {
+        match key {
+            ConfigKey::BorderWidth(v) => self.set_border(scope, v)?,
+            ConfigKey::Padding(side, v) => self.set_padding(scope, side, v)?,
+            ConfigKey::MonoclePadding(side, v) => {
+                self.config.monocle_padding.set(side, v);
+            }
+            ConfigKey::BorderlessSingleton(v) => self.config.borderless_singleton = v,
+            ConfigKey::SingleMonocle(v) => self.config.single_monocle = v,
+            ConfigKey::CenterPseudoTiled(v) => self.config.center_pseudo_tiled = v,
+            ConfigKey::AutomaticScheme(v) => self.config.automatic_scheme = v,
+            ConfigKey::InitialPolarity(v) => self.config.new_comes_first = v,
+            ConfigKey::RemovalAdjustment(v) => self.config.removal_adjustment = v,
+            ConfigKey::DirectionalFocusTightness(v) => {
+                self.config.directional_focus_is_loose = v;
+            }
+            ConfigKey::ClickToFocus(v) => self.config.click_to_focus = v,
+            ConfigKey::StatusPrefix(v) => self.config.status_prefix = v,
+            ConfigKey::WindowGap(v) => self.set_gap(scope, v)?,
+            ConfigKey::SplitRatio(v) => self.config.split_ratio = v,
+            ConfigKey::NormalBorderColor(v) => self.config.normal_border_color = v,
+            ConfigKey::FocusedBorderColor(v) => self.config.focused_border_color = v,
+            ConfigKey::ActiveBorderColor(v) => self.config.active_border_color = v,
+            ConfigKey::BorderlessMonocle(v) => self.config.borderless_monocle = v,
+            ConfigKey::GaplessMonocle(v) => self.config.gapless_monocle = v,
+            ConfigKey::LoneWindowMaxWidth(v) => self.config.lone_window_max_width = v,
+            ConfigKey::TabHeight(v) => self.config.tab_height = v,
+            ConfigKey::AnimationDuration(v) => self.config.animation_duration = v,
+            ConfigKey::PreselFeedback(v) => self.config.presel_feedback = v,
+            ConfigKey::PreselFeedbackColor(v) => self.config.presel_feedback_color = v,
+            ConfigKey::FocusFollowsPointer(v) => self.config.focus_follows_pointer = v,
+            ConfigKey::PointerModifier(v) => self.config.pointer_modifier = v,
+            ConfigKey::PointerAction(button, v) => self.config.pointer_actions[button] = v,
+        }
+        Ok(())
     }
 
     /// Without a selector, the padding of desktops stays as it is, as in bspwm.

@@ -8,12 +8,12 @@ use serde::{Deserialize, Serialize};
 use crate::command::is_desktop_name;
 use crate::config::is_border;
 use crate::desktop::MAX_DESKTOPS;
-use crate::event::Watch;
+use crate::event::{Id, Watch};
 use crate::history::History;
 use crate::rule;
 use crate::{
-    Command, Config, ConfigKey, Desktop, DesktopId, Direction, Effect, Monitor, MonitorId, NodeId,
-    Outcome, Place, Query, Rule, Target, Tree, Window, Wishes,
+    Command, Config, Desktop, DesktopId, Direction, Effect, Monitor, MonitorId, NodeId, Outcome,
+    Place, Rule, Tree, Window, Wishes,
 };
 
 /// The most bytes of JSON to load. More than a state within the other limits needs,
@@ -248,26 +248,7 @@ impl State {
         };
         match command {
             Command::Node { target, actions } => {
-                let from = self.here();
-                let id = match &target {
-                    Some(selector) => self.select(selector, from).ok_or_else(String::new)?.node,
-                    None => from.node,
-                };
-                let mut changed = false;
-                let mut result = Ok(());
-                for action in &actions {
-                    match self.act(id, from, action, &mut outcome.effect) {
-                        Ok(change) => changed |= change,
-                        Err(error) => {
-                            result = Err(error);
-                            break;
-                        }
-                    }
-                }
-                if changed {
-                    self.arrange();
-                }
-                result?;
+                outcome.effect = self.act_on_node(target.as_ref(), &actions)?;
             }
             Command::Desktop { target, actions } => {
                 let from = self.shown();
@@ -288,96 +269,35 @@ impl State {
                 }
             }
             Command::QueryTree(target) => {
-                let is_monitor = matches!(target, Target::Everything | Target::Monitor(_));
-                let query = Query::about(target);
-                let (desktops, node) = self.query(&query)?;
-                let tree = match (node, desktops.as_slice()) {
-                    (Some(id), _) => self.describe(id),
-                    (None, [id]) if !is_monitor => self.describe_desktop(self.desktop(*id)),
-                    _ => {
-                        let monitors = self.query_monitors(&query)?;
-                        let id = monitors.first().ok_or_else(String::new)?;
-                        self.describe_monitor(self.monitor(*id))
-                    }
-                };
-                outcome.reply = format!("{tree}\n");
+                outcome.reply = format!("{}\n", self.describe_target(target)?);
             }
             Command::QueryPlacements => {
                 outcome.reply = format!("{}\n", self.describe_placements());
             }
             Command::QueryNodes(query) => {
                 let ids = self.query_nodes(&query)?;
-                if ids.is_empty() {
-                    return Err(String::new());
-                }
-                for id in ids {
-                    outcome.reply += &format!("0x{:08X}\n", id.0);
-                }
+                outcome.reply = lines(ids.iter().map(|id| Id(id.0).to_string()))?;
             }
             Command::QueryDesktops { query, names } => {
                 let (ids, _) = self.query(&query)?;
-                if ids.is_empty() {
-                    return Err(String::new());
-                }
-                for id in ids {
-                    outcome.reply += &if names {
-                        format!("{}\n", self.desktop(id).name)
-                    } else {
-                        format!("0x{:08X}\n", id.0)
-                    };
-                }
+                outcome.reply = lines(ids.iter().map(|&id| match names {
+                    true => self.desktop(id).name.clone(),
+                    false => Id(id.0).to_string(),
+                }))?;
             }
             Command::QueryMonitors { query, names } => {
                 let ids = self.query_monitors(&query)?;
-                if ids.is_empty() {
-                    return Err(String::new());
-                }
-                for id in ids {
-                    outcome.reply += &if names {
-                        format!("{}\n", self.monitor(id).name)
-                    } else {
-                        format!("0x{:08X}\n", id.0)
-                    };
-                }
+                outcome.reply = lines(ids.iter().map(|&id| match names {
+                    true => self.monitor(id).name.clone(),
+                    false => Id(id.0).to_string(),
+                }))?;
             }
             Command::GetConfig(scope, name) => {
                 outcome.reply = self.setting(&scope, name)? + "\n";
             }
             Command::RecordHistory(record) => self.history.paused = !record,
             Command::SetConfig(scope, key) => {
-                match key {
-                    ConfigKey::BorderWidth(v) => self.set_border(&scope, v)?,
-                    ConfigKey::Padding(side, v) => self.set_padding(&scope, side, v)?,
-                    ConfigKey::MonoclePadding(side, v) => {
-                        self.config.monocle_padding.set(side, v);
-                    }
-                    ConfigKey::BorderlessSingleton(v) => self.config.borderless_singleton = v,
-                    ConfigKey::SingleMonocle(v) => self.config.single_monocle = v,
-                    ConfigKey::CenterPseudoTiled(v) => self.config.center_pseudo_tiled = v,
-                    ConfigKey::AutomaticScheme(v) => self.config.automatic_scheme = v,
-                    ConfigKey::InitialPolarity(v) => self.config.new_comes_first = v,
-                    ConfigKey::RemovalAdjustment(v) => self.config.removal_adjustment = v,
-                    ConfigKey::DirectionalFocusTightness(v) => {
-                        self.config.directional_focus_is_loose = v;
-                    }
-                    ConfigKey::ClickToFocus(v) => self.config.click_to_focus = v,
-                    ConfigKey::StatusPrefix(v) => self.config.status_prefix = v,
-                    ConfigKey::WindowGap(v) => self.set_gap(&scope, v)?,
-                    ConfigKey::SplitRatio(v) => self.config.split_ratio = v,
-                    ConfigKey::NormalBorderColor(v) => self.config.normal_border_color = v,
-                    ConfigKey::FocusedBorderColor(v) => self.config.focused_border_color = v,
-                    ConfigKey::ActiveBorderColor(v) => self.config.active_border_color = v,
-                    ConfigKey::BorderlessMonocle(v) => self.config.borderless_monocle = v,
-                    ConfigKey::GaplessMonocle(v) => self.config.gapless_monocle = v,
-                    ConfigKey::LoneWindowMaxWidth(v) => self.config.lone_window_max_width = v,
-                    ConfigKey::TabHeight(v) => self.config.tab_height = v,
-                    ConfigKey::AnimationDuration(v) => self.config.animation_duration = v,
-                    ConfigKey::PreselFeedback(v) => self.config.presel_feedback = v,
-                    ConfigKey::PreselFeedbackColor(v) => self.config.presel_feedback_color = v,
-                    ConfigKey::FocusFollowsPointer(v) => self.config.focus_follows_pointer = v,
-                    ConfigKey::PointerModifier(v) => self.config.pointer_modifier = v,
-                    ConfigKey::PointerAction(button, v) => self.config.pointer_actions[button] = v,
-                }
+                self.set(&scope, key)?;
                 self.arrange();
             }
             Command::Subscribe { topics, count } => {
@@ -394,4 +314,13 @@ impl State {
         }
         Ok(outcome)
     }
+}
+
+/// The reply to a query, which fails if there is nothing to tell.
+fn lines(items: impl Iterator<Item = String>) -> Result<String, String> {
+    let reply: String = items.map(|item| item + "\n").collect();
+    if reply.is_empty() {
+        return Err(reply);
+    }
+    Ok(reply)
 }

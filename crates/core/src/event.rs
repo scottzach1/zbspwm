@@ -99,7 +99,7 @@ impl Event {
 }
 
 /// How bspwm writes a number that stands for something.
-struct Id(u32);
+pub(crate) struct Id(pub(crate) u32);
 
 impl Display for Id {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
@@ -285,177 +285,218 @@ impl State {
     /// First new monitors and desktops, then what has moved, and then what is gone,
     /// so that an event never names something unknown. The focus comes last.
     fn compare(&self, old: &Glance, new: &Glance, noted: Vec<Event>) -> Vec<Event> {
-        let mut events = Vec::new();
-        let mut tell = |line: String| events.push(Event(line + "\n"));
-        let old_monitor = |id| old.monitors.iter().find(|monitor| monitor.id == id);
-        let old_desktop = |id| old.desktops.iter().find(|desktop| desktop.id == id);
-        let on = |glance: &Glance, id| {
-            let mut desktops = glance.desktops.iter();
-            desktops.find(|d| d.id == id).map_or(0, |d| d.monitor.0)
-        };
-        // The monitor, the desktop and the node.
-        let path = |glance: &Glance, id: NodeId, seen: &Seen| {
-            let monitor = Id(on(glance, seen.desktop));
-            format!("{monitor} {} {}", Id(seen.desktop.0), Id(id.0))
-        };
-
-        for monitor in &new.monitors {
-            if old_monitor(monitor.id).is_none() {
-                let (id, area) = (Id(monitor.id.0), Geometry(monitor.area));
-                tell(format!("monitor_add {id} {} {area}", monitor.name));
-            }
-        }
-        for desktop in &new.desktops {
-            if old_desktop(desktop.id).is_none() {
-                let (monitor, id) = (Id(desktop.monitor.0), Id(desktop.id.0));
-                tell(format!("desktop_add {monitor} {id} {}", desktop.name));
-            }
-        }
-        for Event(line) in noted {
-            tell(line.trim_end_matches('\n').into());
-        }
-        for desktop in &old.desktops {
-            if new.desktops.iter().all(|other| other.id != desktop.id) {
-                let (monitor, id) = (Id(desktop.monitor.0), Id(desktop.id.0));
-                tell(format!("desktop_remove {monitor} {id}"));
-            }
-        }
-        for monitor in &old.monitors {
-            if new.monitors.iter().all(|other| other.id != monitor.id) {
-                tell(format!("monitor_remove {}", Id(monitor.id.0)));
-            }
-        }
-
-        for (monitor, old) in new
-            .monitors
-            .iter()
-            .filter_map(|m| Some((m, old_monitor(m.id)?)))
-        {
-            let id = Id(monitor.id.0);
-            if monitor.name != old.name {
-                tell(format!("monitor_rename {id} {} {}", old.name, monitor.name));
-            }
-            if monitor.area != old.area {
-                tell(format!("monitor_geometry {id} {}", Geometry(monitor.area)));
-            }
-        }
-        for (desktop, old) in new
-            .desktops
-            .iter()
-            .filter_map(|d| Some((d, old_desktop(d.id)?)))
-        {
-            let path = format!("{} {}", Id(desktop.monitor.0), Id(desktop.id.0));
-            if desktop.name != old.name {
-                tell(format!(
-                    "desktop_rename {path} {} {}",
-                    old.name, desktop.name
-                ));
-            }
-            if desktop.layout != old.layout {
-                let layout = match desktop.layout {
-                    Layout::Tiled => "tiled",
-                    Layout::Monocle => "monocle",
-                };
-                tell(format!("desktop_layout {path} {layout}"));
-            }
-        }
-        for (&id, seen) in &new.nodes {
-            let path = path(new, id, seen);
-            // A new one starts without anything special.
-            let before = old.nodes.get(&id).copied();
-            let was = before.unwrap_or(Seen {
-                mode: Mode::default(),
-                layer: Layer::default(),
-                flags: Flags::default(),
-                presel: None,
-                geometry: Rect::default(),
-                ..*seen
-            });
-            if seen.mode != was.mode {
-                tell(format!("node_state {path} {} off", state_name(was.mode)));
-                tell(format!("node_state {path} {} on", state_name(seen.mode)));
-            }
-            if seen.layer != was.layer {
-                let layer = match seen.layer {
-                    Layer::Below => "below",
-                    Layer::Normal => "normal",
-                    Layer::Above => "above",
-                };
-                tell(format!("node_layer {path} {layer}"));
-            }
-            for (flag, name) in [
-                (Flag::Hidden, "hidden"),
-                (Flag::Sticky, "sticky"),
-                (Flag::Private, "private"),
-                (Flag::Locked, "locked"),
-                (Flag::Marked, "marked"),
-                (Flag::Tabbed, "tabbed"),
-            ] {
-                let value = seen.flags.has(flag);
-                if value != was.flags.has(flag) {
-                    let value = if value { "on" } else { "off" };
-                    tell(format!("node_flag {path} {name} {value}"));
-                }
-            }
-            match (was.presel, seen.presel) {
-                (Some(_), None) => tell(format!("node_presel {path} cancel")),
-                (was, Some(presel)) => {
-                    if was.is_none_or(|was| was.dir != presel.dir) {
-                        let dir = match presel.dir {
-                            Direction::West => "west",
-                            Direction::South => "south",
-                            Direction::North => "north",
-                            Direction::East => "east",
-                        };
-                        tell(format!("node_presel {path} dir {dir}"));
-                    }
-                    let usual = self.config().split_ratio;
-                    if was.map_or(usual, |was| was.ratio) != presel.ratio {
-                        tell(format!("node_presel {path} ratio {:.6}", presel.ratio));
-                    }
-                }
-                (None, None) => {}
-            }
-        }
-
-        if new.monitor != old.monitor {
-            tell(format!("monitor_focus {}", Id(new.monitor.0)));
-        }
-        let has_other_desktop = (new.monitor, new.desktop) != (old.monitor, old.desktop);
-        if has_other_desktop {
-            let (monitor, desktop) = (Id(new.monitor.0), Id(new.desktop.0));
-            tell(format!("desktop_focus {monitor} {desktop}"));
-        }
-        let node = |id: Option<NodeId>| {
-            let id = id?;
-            Some(path(new, id, new.nodes.get(&id)?))
-        };
-        if has_other_desktop || new.node != old.node {
-            node(new.node)
-                .into_iter()
-                .for_each(|path| tell(format!("node_focus {path}")));
-        }
-        for monitor in new.monitors.iter().filter(|m| m.id != new.monitor) {
-            if old_monitor(monitor.id).is_none_or(|old| old.shown != monitor.shown) {
-                let (id, desktop) = (Id(monitor.id.0), Id(monitor.shown.0));
-                tell(format!("desktop_activate {id} {desktop}"));
-            }
-        }
-        for desktop in new.desktops.iter().filter(|d| d.id != new.desktop) {
-            if old_desktop(desktop.id).and_then(|old| old.focus) != desktop.focus {
-                let path = node(desktop.focus).into_iter();
-                path.for_each(|path| tell(format!("node_activate {path}")));
-            }
-        }
-        for (&id, seen) in new.nodes.iter().filter(|(_, seen)| seen.is_window) {
-            let was = old.nodes.get(&id).map(|old| old.geometry);
-            let place = seen.geometry;
-            // A floating window may still have to choose its size.
-            if was != Some(place) && place.width > 0 && place.height > 0 {
-                let path = path(new, id, seen);
-                tell(format!("node_geometry {path} {}", Geometry(place)));
-            }
-        }
-        events
+        let events = |lines: Vec<String>| lines.into_iter().map(|line| Event(line + "\n"));
+        let mut all: Vec<_> = events(added(old, new)).collect();
+        all.extend(noted);
+        all.extend(events(removed(old, new)));
+        all.extend(events(changed_places(old, new)));
+        all.extend(events(changed_nodes(old, new, self.config.split_ratio)));
+        all.extend(events(changed_focus(old, new)));
+        all.extend(events(changed_geometry(old, new)));
+        all
     }
+}
+
+impl Glance {
+    fn find_monitor(&self, id: MonitorId) -> Option<&Monitor> {
+        self.monitors.iter().find(|monitor| monitor.id == id)
+    }
+
+    fn find_desktop(&self, id: DesktopId) -> Option<&Desktop> {
+        self.desktops.iter().find(|desktop| desktop.id == id)
+    }
+
+    /// The monitor, the desktop and the node.
+    fn path(&self, id: NodeId, seen: &Seen) -> String {
+        let monitor = self.find_desktop(seen.desktop).map_or(0, |d| d.monitor.0);
+        format!("{} {} {}", Id(monitor), Id(seen.desktop.0), Id(id.0))
+    }
+}
+
+/// New monitors and desktops.
+fn added(old: &Glance, new: &Glance) -> Vec<String> {
+    let mut lines = Vec::new();
+    for monitor in &new.monitors {
+        if old.find_monitor(monitor.id).is_none() {
+            let (id, area) = (Id(monitor.id.0), Geometry(monitor.area));
+            lines.push(format!("monitor_add {id} {} {area}", monitor.name));
+        }
+    }
+    for desktop in &new.desktops {
+        if old.find_desktop(desktop.id).is_none() {
+            let (monitor, id) = (Id(desktop.monitor.0), Id(desktop.id.0));
+            lines.push(format!("desktop_add {monitor} {id} {}", desktop.name));
+        }
+    }
+    lines
+}
+
+/// Monitors and desktops that are gone.
+fn removed(old: &Glance, new: &Glance) -> Vec<String> {
+    let mut lines = Vec::new();
+    for desktop in &old.desktops {
+        if new.desktops.iter().all(|other| other.id != desktop.id) {
+            let (monitor, id) = (Id(desktop.monitor.0), Id(desktop.id.0));
+            lines.push(format!("desktop_remove {monitor} {id}"));
+        }
+    }
+    for monitor in &old.monitors {
+        if new.monitors.iter().all(|other| other.id != monitor.id) {
+            lines.push(format!("monitor_remove {}", Id(monitor.id.0)));
+        }
+    }
+    lines
+}
+
+/// Names, layouts and sizes of monitors and desktops.
+fn changed_places(old: &Glance, new: &Glance) -> Vec<String> {
+    let mut lines = Vec::new();
+    for monitor in &new.monitors {
+        let Some(old) = old.find_monitor(monitor.id) else {
+            continue;
+        };
+        let id = Id(monitor.id.0);
+        if monitor.name != old.name {
+            lines.push(format!("monitor_rename {id} {} {}", old.name, monitor.name));
+        }
+        if monitor.area != old.area {
+            lines.push(format!("monitor_geometry {id} {}", Geometry(monitor.area)));
+        }
+    }
+    for desktop in &new.desktops {
+        let Some(old) = old.find_desktop(desktop.id) else {
+            continue;
+        };
+        let path = format!("{} {}", Id(desktop.monitor.0), Id(desktop.id.0));
+        if desktop.name != old.name {
+            lines.push(format!(
+                "desktop_rename {path} {} {}",
+                old.name, desktop.name
+            ));
+        }
+        if desktop.layout != old.layout {
+            let layout = match desktop.layout {
+                Layout::Tiled => "tiled",
+                Layout::Monocle => "monocle",
+            };
+            lines.push(format!("desktop_layout {path} {layout}"));
+        }
+    }
+    lines
+}
+
+/// What is special about a node.
+fn changed_nodes(old: &Glance, new: &Glance, usual_ratio: f64) -> Vec<String> {
+    let mut lines = Vec::new();
+    for (&id, seen) in &new.nodes {
+        let path = new.path(id, seen);
+        // A new one starts without anything special.
+        let before = old.nodes.get(&id).copied();
+        let was = before.unwrap_or(Seen {
+            mode: Mode::default(),
+            layer: Layer::default(),
+            flags: Flags::default(),
+            presel: None,
+            geometry: Rect::default(),
+            ..*seen
+        });
+        if seen.mode != was.mode {
+            lines.push(format!("node_state {path} {} off", state_name(was.mode)));
+            lines.push(format!("node_state {path} {} on", state_name(seen.mode)));
+        }
+        if seen.layer != was.layer {
+            let layer = match seen.layer {
+                Layer::Below => "below",
+                Layer::Normal => "normal",
+                Layer::Above => "above",
+            };
+            lines.push(format!("node_layer {path} {layer}"));
+        }
+        for (flag, name) in [
+            (Flag::Hidden, "hidden"),
+            (Flag::Sticky, "sticky"),
+            (Flag::Private, "private"),
+            (Flag::Locked, "locked"),
+            (Flag::Marked, "marked"),
+            (Flag::Tabbed, "tabbed"),
+        ] {
+            let value = seen.flags.has(flag);
+            if value != was.flags.has(flag) {
+                let value = if value { "on" } else { "off" };
+                lines.push(format!("node_flag {path} {name} {value}"));
+            }
+        }
+        match (was.presel, seen.presel) {
+            (Some(_), None) => lines.push(format!("node_presel {path} cancel")),
+            (was, Some(presel)) => {
+                if was.is_none_or(|was| was.dir != presel.dir) {
+                    let dir = match presel.dir {
+                        Direction::West => "west",
+                        Direction::South => "south",
+                        Direction::North => "north",
+                        Direction::East => "east",
+                    };
+                    lines.push(format!("node_presel {path} dir {dir}"));
+                }
+                if was.map_or(usual_ratio, |was| was.ratio) != presel.ratio {
+                    lines.push(format!("node_presel {path} ratio {:.6}", presel.ratio));
+                }
+            }
+            (None, None) => {}
+        }
+    }
+    lines
+}
+
+/// What has the focus, here and elsewhere.
+fn changed_focus(old: &Glance, new: &Glance) -> Vec<String> {
+    let mut lines = Vec::new();
+    if new.monitor != old.monitor {
+        lines.push(format!("monitor_focus {}", Id(new.monitor.0)));
+    }
+    let has_other_desktop = (new.monitor, new.desktop) != (old.monitor, old.desktop);
+    if has_other_desktop {
+        let (monitor, desktop) = (Id(new.monitor.0), Id(new.desktop.0));
+        lines.push(format!("desktop_focus {monitor} {desktop}"));
+    }
+    let node = |id: Option<NodeId>| {
+        let id = id?;
+        Some(new.path(id, new.nodes.get(&id)?))
+    };
+    if has_other_desktop || new.node != old.node {
+        node(new.node)
+            .into_iter()
+            .for_each(|path| lines.push(format!("node_focus {path}")));
+    }
+    for monitor in new.monitors.iter().filter(|m| m.id != new.monitor) {
+        if old
+            .find_monitor(monitor.id)
+            .is_none_or(|old| old.shown != monitor.shown)
+        {
+            let (id, desktop) = (Id(monitor.id.0), Id(monitor.shown.0));
+            lines.push(format!("desktop_activate {id} {desktop}"));
+        }
+    }
+    for desktop in new.desktops.iter().filter(|d| d.id != new.desktop) {
+        if old.find_desktop(desktop.id).and_then(|old| old.focus) != desktop.focus {
+            let path = node(desktop.focus).into_iter();
+            path.for_each(|path| lines.push(format!("node_activate {path}")));
+        }
+    }
+    lines
+}
+
+/// Where windows are.
+fn changed_geometry(old: &Glance, new: &Glance) -> Vec<String> {
+    let mut lines = Vec::new();
+    for (&id, seen) in new.nodes.iter().filter(|(_, seen)| seen.is_window) {
+        let was = old.nodes.get(&id).map(|old| old.geometry);
+        let place = seen.geometry;
+        // A floating window may still have to choose its size.
+        if was != Some(place) && place.width > 0 && place.height > 0 {
+            let path = new.path(id, seen);
+            lines.push(format!("node_geometry {path} {}", Geometry(place)));
+        }
+    }
+    lines
 }
