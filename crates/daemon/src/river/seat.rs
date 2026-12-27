@@ -1,9 +1,10 @@
 //! Hotkeys, the mouse, and which window has the keyboard.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
-use zbspwm_core::{Drag, NodeId, PointerAction};
+use wayland_client::QueueHandle;
+use zbspwm_core::{Config, Drag, NodeId, PointerAction};
 use zbspwm_hotkeys::Key;
 
 use super::River;
@@ -13,6 +14,7 @@ use crate::protocol::window_management::river_seat_v1::{Modifiers, RiverSeatV1};
 use crate::protocol::window_management::river_window_v1::RiverWindowV1;
 use crate::protocol::xkb_bindings::river_xkb_binding_v1::RiverXkbBindingV1;
 use crate::protocol::xkb_bindings::river_xkb_bindings_seat_v1::RiverXkbBindingsSeatV1;
+use crate::protocol::xkb_bindings::river_xkb_bindings_v1::RiverXkbBindingsV1;
 use crate::spawn;
 
 /// How long to wait for the next key of a chain, as in sxhkd.
@@ -114,24 +116,102 @@ pub(super) struct Seat {
     pub(super) removed: bool,
 }
 
+impl Seat {
+    fn destroy(&self) {
+        for (binding, _) in self.bindings.values() {
+            binding.destroy();
+        }
+        for (button, _) in &self.pointer.buttons {
+            button.destroy();
+        }
+        if let Some(keys) = &self.keys {
+            keys.destroy();
+        }
+        if let Some(layers) = &self.layers {
+            layers.destroy();
+        }
+        self.proxy.destroy();
+    }
+
+    /// Has exactly the wanted hotkeys enabled.
+    fn bind_hotkeys(
+        &mut self,
+        wanted: &BTreeSet<Key>,
+        bindings: &RiverXkbBindingsV1,
+        queue: &QueueHandle<River>,
+    ) {
+        for &key in wanted {
+            self.bindings.entry(key).or_insert_with(|| {
+                let modifiers = Modifiers::from_bits_retain(key.modifiers);
+                if let Some(button) = key.button() {
+                    let binding = self
+                        .proxy
+                        .get_pointer_binding(button, modifiers, queue, key);
+                    return (Binding::Button(binding), false);
+                }
+                let binding =
+                    bindings.get_xkb_binding(&self.proxy, key.keysym, modifiers, queue, key);
+                // As in sxhkd, a hotkey does not depend on the keyboard
+                // layout that is active.
+                binding.set_layout_override(0);
+                (Binding::Key(binding), false)
+            });
+        }
+        for (key, (binding, enabled)) in &mut self.bindings {
+            let want = wanted.contains(key);
+            if want && !*enabled {
+                binding.enable();
+            } else if !want && *enabled {
+                binding.disable();
+            }
+            *enabled = want;
+        }
+    }
+
+    /// Has the buttons enabled that do something with the modifier.
+    fn bind_buttons(&mut self, config: &Config, locked: bool, queue: &QueueHandle<River>) {
+        let (modifiers, actions) = (config.pointer_modifier as u32, config.pointer_actions);
+        let pointer = &mut self.pointer;
+        if pointer.modifiers != modifiers {
+            for (button, _) in pointer.buttons.drain(..) {
+                button.destroy();
+            }
+            let held = Modifiers::from_bits_retain(modifiers);
+            pointer.modifiers = modifiers;
+            pointer.buttons = (0..BUTTONS.len())
+                .map(|at| {
+                    let data = (self.proxy.clone(), at);
+                    let binding = self
+                        .proxy
+                        .get_pointer_binding(BUTTONS[at], held, queue, data);
+                    (binding, false)
+                })
+                .collect();
+        }
+        let hotkeys = || self.bindings.iter().filter(|(_, (_, enabled))| *enabled);
+        for (at, (button, enabled)) in pointer.buttons.iter_mut().enumerate() {
+            // Only one of the two can have the button, and somebody asked for
+            // the hotkey, while the action may be the default.
+            let is_hotkey = hotkeys()
+                .any(|(key, _)| key.modifiers == modifiers && key.button() == Some(BUTTONS[at]));
+            // River leaves them active on the lock screen too.
+            let want = !locked && actions[at] != PointerAction::None && !is_hotkey;
+            if want && !*enabled {
+                button.enable();
+            } else if !want && *enabled {
+                button.disable();
+            }
+            *enabled = want;
+        }
+    }
+}
+
 impl River {
     pub(super) fn update_seats(&mut self) {
         let repeats = &mut self.repeats;
         self.seats.retain(|seat| {
             if seat.removed {
-                for (binding, _) in seat.bindings.values() {
-                    binding.destroy();
-                }
-                for (button, _) in &seat.pointer.buttons {
-                    button.destroy();
-                }
-                if let Some(keys) = &seat.keys {
-                    keys.destroy();
-                }
-                if let Some(layers) = &seat.layers {
-                    layers.destroy();
-                }
-                seat.proxy.destroy();
+                seat.destroy();
                 // Its keys never go up.
                 repeats.take();
             }
@@ -149,33 +229,7 @@ impl River {
         // A wrong key ends a chain, and should not reach the window.
         let eats_next = self.hotkeys.in_chain() && !self.hotkeys.is_locked();
         for seat in &mut self.seats {
-            for &key in &wanted {
-                seat.bindings.entry(key).or_insert_with(|| {
-                    let modifiers = Modifiers::from_bits_retain(key.modifiers);
-                    let queue = &self.queue;
-                    if let Some(button) = key.button() {
-                        let binding = seat
-                            .proxy
-                            .get_pointer_binding(button, modifiers, queue, key);
-                        return (Binding::Button(binding), false);
-                    }
-                    let binding =
-                        bindings.get_xkb_binding(&seat.proxy, key.keysym, modifiers, queue, key);
-                    // As in sxhkd, a hotkey does not depend on the keyboard
-                    // layout that is active.
-                    binding.set_layout_override(0);
-                    (Binding::Key(binding), false)
-                });
-            }
-            for (key, (binding, enabled)) in &mut seat.bindings {
-                let want = wanted.contains(key);
-                if want && !*enabled {
-                    binding.enable();
-                } else if !want && *enabled {
-                    binding.disable();
-                }
-                *enabled = want;
-            }
+            seat.bind_hotkeys(&wanted, bindings, &self.queue);
             let keys = seat
                 .keys
                 .get_or_insert_with(|| bindings.get_seat(&seat.proxy, &self.queue, ()));
@@ -189,42 +243,10 @@ impl River {
     }
 
     pub(super) fn update_pointers(&mut self) {
-        let config = self.state.config();
-        let (modifiers, actions) = (config.pointer_modifier as u32, config.pointer_actions);
+        let actions = self.state.config().pointer_actions;
         for seat in &mut self.seats {
+            seat.bind_buttons(self.state.config(), self.locked, &self.queue);
             let pointer = &mut seat.pointer;
-            if pointer.modifiers != modifiers {
-                for (button, _) in pointer.buttons.drain(..) {
-                    button.destroy();
-                }
-                let held = Modifiers::from_bits_retain(modifiers);
-                pointer.modifiers = modifiers;
-                pointer.buttons = (0..BUTTONS.len())
-                    .map(|at| {
-                        let data = (seat.proxy.clone(), at);
-                        let binding =
-                            seat.proxy
-                                .get_pointer_binding(BUTTONS[at], held, &self.queue, data);
-                        (binding, false)
-                    })
-                    .collect();
-            }
-            let hotkeys = || seat.bindings.iter().filter(|(_, (_, enabled))| *enabled);
-            for (at, (button, enabled)) in pointer.buttons.iter_mut().enumerate() {
-                // Only one of the two can have the button, and somebody asked for
-                // the hotkey, while the action may be the default.
-                let is_hotkey = hotkeys().any(|(key, _)| {
-                    key.modifiers == modifiers && key.button() == Some(BUTTONS[at])
-                });
-                // River leaves them active on the lock screen too.
-                let want = !self.locked && actions[at] != PointerAction::None && !is_hotkey;
-                if want && !*enabled {
-                    button.enable();
-                } else if !want && *enabled {
-                    button.disable();
-                }
-                *enabled = want;
-            }
             let entered = std::mem::take(&mut pointer.entered);
             let moved = std::mem::take(&mut pointer.moved);
             let awaited = pointer.awaited.take();

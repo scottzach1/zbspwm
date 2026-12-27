@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use zbspwm_core::{Mode, NodeId, Placement, Window, Wishes};
+use zbspwm_core::{Color, Mode, NodeId, Placement, Rect, Window, Wishes};
 
 use super::{Output, River};
 use crate::motion::Place;
@@ -45,6 +45,28 @@ impl ManagedWindow {
     fn prepare(&self) {
         self.proxy.use_ssd();
         self.proxy.set_capabilities(Capabilities::Fullscreen);
+    }
+
+    /// Puts it in its place, which may be on the way to where it belongs.
+    pub(super) fn draw(&self, placement: &Placement, place: Rect) {
+        let Color { r, g, b } = placement.color;
+        let full = |channel: u8| u32::from_ne_bytes([channel; 4]);
+        self.render.set_position(place.x, place.y);
+        // An application may draw more than it was given. Zeros end the
+        // clipping, for a window that decides itself.
+        let (width, height) = match placement.mode {
+            Mode::Floating => (0, 0),
+            _ => (place.width, place.height),
+        };
+        self.proxy.set_content_clip_box(0, 0, width, height);
+        self.proxy.set_borders(
+            Edges::all(),
+            placement.border,
+            full(r),
+            full(g),
+            full(b),
+            u32::MAX,
+        );
     }
 
     /// Tells the window how it is shown, and proposes a size. River shows nothing

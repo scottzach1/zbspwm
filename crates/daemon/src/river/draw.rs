@@ -2,12 +2,11 @@
 
 use std::time::{Duration, Instant};
 
-use zbspwm_core::{Color, Layer, Mode, Placement, Rect};
+use zbspwm_core::{Layer, Mode, Placement, Rect};
 
 use super::River;
 use crate::motion::Place;
 use crate::protocol::window_management::river_node_v1::RiverNodeV1;
-use crate::protocol::window_management::river_window_v1::Edges;
 
 /// How often monitors show a new picture, in thousandths of a hertz.
 const USUAL_REFRESH: i32 = 60_000;
@@ -76,7 +75,9 @@ impl River {
     }
 
     pub(super) fn render(&mut self) {
-        let Some(manager) = &self.manager else { return };
+        let Some(manager) = self.manager.clone() else {
+            return;
+        };
         if self.is_waiting() {
             manager.render_finish();
             (self.next_frame, self.frame_is_due) = (None, false);
@@ -103,7 +104,45 @@ impl River {
         let places = self.colored_places.iter_mut().map(&mut draw);
         let colors = self.colored.iter().map(|(_, color)| *color);
         let colored: Vec<_> = places.zip(colors).collect();
-        self.painter.paint(&colored, manager, &self.queue);
+        self.painter.paint(&colored, &manager, &self.queue);
+        self.stack();
+        for window in &mut self.windows {
+            let mut shown = self.shown.iter();
+            let placement = shown.find(|p| window.node == Some(p.node));
+            let was_visible = window.visible.replace(placement.is_some());
+            if was_visible != window.visible {
+                match placement {
+                    Some(_) => window.proxy.show(),
+                    None => window.proxy.hide(),
+                }
+            }
+            // The others are on another desktop, or without a place yet.
+            let Some(placement) = placement else { continue };
+            let place = window.place.get_or_insert(Place::at(placement.content));
+            // The window has just chosen its size.
+            if place.target() != placement.content {
+                *place = Place::at(placement.content);
+            }
+            let rect = draw(place);
+            window.draw(placement, rect);
+        }
+        manager.render_finish();
+        // Windows that get smaller are only told now.
+        if has_arrived {
+            manager.manage_dirty();
+        }
+        // An early picture, because something else happened, leaves the plan as it is.
+        let is_planned = self.next_frame.is_some() && !self.frame_is_due;
+        if !is_moving {
+            self.next_frame = None;
+        } else if !is_planned {
+            self.plan_frame(now);
+        }
+        self.frame_is_due = false;
+    }
+
+    /// Puts windows and coloured places above each other in the right order.
+    fn stack(&mut self) {
         let nodes = |shown: &[Placement]| shown.iter().map(|p| Some(p.node)).collect();
         let is_tiled = |p: &Placement| matches!(p.mode, Mode::Tiled | Mode::PseudoTiled);
         // Those in the highest layer are above everything else.
@@ -124,60 +163,5 @@ impl River {
             }
             self.stacked = stacked;
         }
-        for window in &mut self.windows {
-            let mut shown = self.shown.iter();
-            let placement = shown.find(|p| window.node == Some(p.node));
-            let was_visible = window.visible.replace(placement.is_some());
-            if was_visible != window.visible {
-                match placement {
-                    Some(_) => window.proxy.show(),
-                    None => window.proxy.hide(),
-                }
-            }
-            // The others are on another desktop, or without a place yet.
-            let Some(placement) = placement else { continue };
-            let place = window.place.get_or_insert(Place::at(placement.content));
-            // The window has just chosen its size.
-            if place.target() != placement.content {
-                *place = Place::at(placement.content);
-            }
-            let Rect {
-                x,
-                y,
-                width,
-                height,
-            } = draw(place);
-            let Color { r, g, b } = placement.color;
-            let full = |channel: u8| u32::from_ne_bytes([channel; 4]);
-            window.render.set_position(x, y);
-            // An application may draw more than it was given. Zeros end the
-            // clipping, for a window that decides itself.
-            let (width, height) = match placement.mode {
-                Mode::Floating => (0, 0),
-                _ => (width, height),
-            };
-            window.proxy.set_content_clip_box(0, 0, width, height);
-            window.proxy.set_borders(
-                Edges::all(),
-                placement.border,
-                full(r),
-                full(g),
-                full(b),
-                u32::MAX,
-            );
-        }
-        manager.render_finish();
-        // Windows that get smaller are only told now.
-        if has_arrived {
-            manager.manage_dirty();
-        }
-        // An early picture, because something else happened, leaves the plan as it is.
-        let is_planned = self.next_frame.is_some() && !self.frame_is_due;
-        if !is_moving {
-            self.next_frame = None;
-        } else if !is_planned {
-            self.plan_frame(now);
-        }
-        self.frame_is_due = false;
     }
 }
