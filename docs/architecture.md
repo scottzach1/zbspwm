@@ -26,8 +26,8 @@ where windows go. If zbspwm dies, river and every application keep running.
 
 In `core`, `State` in `state.rs` is what everything works on. The files next to it
 add to it by topic, such as `focus.rs`, `relocate.rs` and `query.rs`. In the daemon,
-`river.rs` and the files in `river/` are the only ones that talk to river's window
-management.
+`river.rs` and the files in `river/` talk to river, and `paint.rs` draws the colours
+of preselections and tabs.
 
 ## Rules
 

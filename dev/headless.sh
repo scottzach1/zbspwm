@@ -691,7 +691,10 @@ test_windows() {
 	old=$(place)
 	saved=$(<"$state")
 	end=$((x + 30)),$((y - 20))
-	hold "$x,$y" +left "$((x + 10)),$((y - 5))" "$end" "$end" "$end" "$end" "$end" "$end" "$end" "$end" -left "$((x + 90)),$y" &
+	# Long enough for a slow machine to look at the file before the button goes up.
+	rest=()
+	for _ in {1..14}; do rest+=("$end"); done
+	hold "$x,$y" +left "$((x + 10)),$((y - 5))" "${rest[@]}" -left "$((x + 90)),$y" &
 	holding=$!
 	eventually "the mouse does not move a floating window" dragged
 	[[ $(<"$state") == "$saved" ]] || fail "the state is saved during a drag"
