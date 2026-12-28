@@ -92,7 +92,8 @@ zbspwm has its own, which does the same. The one from bspwm works too. Without
 | `quit` | 🟡 | `quit STATUS` is an error |
 | `bspc --print-socket-path`, `$BSPWM_SOCKET` | ✅ | |
 | `bspwm -c FILE` | ✅ | As `zbspwm -c FILE` |
-| `bspwm -h`, `-v` | ❌ | |
+| `bspwm -v` | ✅ | Also as `zbspwm --version`, and with the commit |
+| `bspwm -h` | ❌ | |
 
 ## Settings
 
@@ -149,6 +150,7 @@ zbspwm reads it itself, so sxhkd doesn't run.
 - `node --emphasis 2`, which balances with one window counting for two
 - `query --placements`, which tells where the windows on screen are, and which is above
 - `scratchpad NAME`, to show and hide a window
+- `bspc wm --log debug`, to [find problems](../README.md#when-something-goes-wrong)
 - `animation_duration 150`, to move windows smoothly, in milliseconds
 - `desktop_animation_duration 300`, to slide from one desktop to the next
 - `lone_window_max_width`, so that one window doesn't fill a very wide monitor

@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 use zbspwm_core::{Mode, NodeId, Placement, Rect, Window, Wishes};
 
 use super::{Output, River};
+use crate::log;
 use crate::motion::Glide;
 use crate::paint::channels;
 use crate::process::Process;
@@ -22,6 +23,12 @@ pub(super) struct ManagedWindow {
     pub(super) proposed: Option<(i32, i32)>,
     /// The largest size it was told to choose, or zeros for any.
     pub(super) bounds: Option<(i32, i32)>,
+    /// The size it had last.
+    pub(super) size: Option<(i32, i32)>,
+    /// How often river may have waited for it in vain.
+    pub(super) late: u32,
+    /// The log already says that it has another size than the proposed one.
+    pub(super) odd_size: bool,
     /// Whether the window has reported a size since that proposal.
     pub(super) answered: bool,
     /// What the window was last told. Unknown at first, like `visible`.
@@ -77,8 +84,14 @@ impl ManagedWindow {
 
     /// Tells the window how it is shown, and proposes a size. River shows nothing
     /// else on an output that it fills, so one with others above it only gets the
-    /// same place and size.
-    fn inform(&mut self, placement: &Placement, output: &Output, is_top: bool) {
+    /// same place and size. Returns what is new to the window.
+    fn inform(
+        &mut self,
+        placement: &Placement,
+        output: &Output,
+        is_top: bool,
+    ) -> Vec<&'static str> {
+        let mut told = Vec::new();
         let area = output.area;
         let old = self.mode.replace(placement.mode);
         let is_filling = placement.mode == Mode::Fullscreen && is_top;
@@ -91,9 +104,13 @@ impl ManagedWindow {
                 self.proxy.exit_fullscreen();
                 self.proposed = None;
             }
+            if filled != self.filled {
+                told.push("fullscreen");
+            }
             self.filled = filled;
         }
         if old != Some(placement.mode) {
+            told.push("mode");
             let is_floating = placement.mode == Mode::Floating;
             let edges = if is_floating {
                 Edges::empty()
@@ -115,6 +132,7 @@ impl ManagedWindow {
         };
         if self.bounds.replace(bounds) != Some(bounds) {
             self.proxy.set_dimension_bounds(bounds.0, bounds.1);
+            told.push("largest size");
         }
         // River chooses the size of one that fills an output.
         let mut size = (placement.content.width, placement.content.height);
@@ -129,11 +147,17 @@ impl ManagedWindow {
             self.proxy.propose_dimensions(size.0, size.1);
             self.proposed = Some(size);
             self.answered = false;
+            told.push("size");
         }
+        told
     }
 }
 
 impl River {
+    pub(super) fn window(&self, proxy: &RiverWindowV1) -> Option<&ManagedWindow> {
+        self.windows.iter().find(|w| w.proxy == *proxy)
+    }
+
     pub(super) fn window_mut(&mut self, proxy: &RiverWindowV1) -> Option<&mut ManagedWindow> {
         self.windows.iter_mut().find(|w| w.proxy == *proxy)
     }
@@ -162,6 +186,7 @@ impl River {
         };
         // From the top, to know which have others above them.
         let mut used = BTreeSet::new();
+        let mut told = Vec::new();
         for placement in self.shown.iter().rev() {
             let monitor = self.state.monitor_of(placement.node);
             let is_top = used.insert(monitor);
@@ -169,7 +194,8 @@ impl River {
             let mut windows = self.windows.iter_mut();
             let window = windows.find(|w| w.node == Some(placement.node));
             if let Some((window, output)) = window.zip(output) {
-                window.inform(placement, output, is_top);
+                let new = window.inform(placement, output, is_top);
+                told.extend(new.into_iter().map(|change| (placement.node, change)));
             }
         }
         if let Some(output) = output_of(self.state.focused_monitor())
@@ -179,6 +205,9 @@ impl River {
             layers.set_default();
             self.default_output = Some(output.proxy.clone());
         }
+        for (node, change) in told {
+            self.note_told(node, change);
+        }
     }
 
     /// Notes the size of a window, which chooses it itself when it starts to
@@ -187,6 +216,7 @@ impl River {
         let Some(window) = self.windows.iter_mut().find(|w| w.proxy == *proxy) else {
             return;
         };
+        window.size = Some((width, height));
         let is_answer = !std::mem::replace(&mut window.answered, true);
         let chooses = window.proposed == Some((0, 0));
         // Some only take sizes such as whole lines, which is no choice.
@@ -235,7 +265,9 @@ impl River {
         let is_new = |window: &&mut ManagedWindow| window.node.is_none() && !window.refused;
         for window in self.windows.iter_mut().filter(is_new) {
             if state.is_full() {
-                eprintln!("zbspwm: there are too many windows, so a new one has to close");
+                log::warning(format_args!(
+                    "there are too many windows, so a new one has to close"
+                ));
                 window.refused = true;
                 // River keeps the request to itself until the window has a size.
                 window.proxy.propose_dimensions(0, 0);
@@ -250,6 +282,11 @@ impl River {
                 floating: window.has_parent || is_fixed,
                 fullscreen: window.wants_fullscreen.take() == Some(true),
             };
+            log::debug(|| {
+                let rules = state.rules_for(&window.info).map(|(_, rule)| rule.effect());
+                let (app_id, rules) = (&window.info.app_id, rules.collect::<Vec<_>>());
+                format!("{app_id:?} opens, with {wishes:?} and rules {rules:?}")
+            });
             window.node = Some(state.open_window(window.info.clone(), wishes));
             window.prepare();
         }

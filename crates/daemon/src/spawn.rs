@@ -7,6 +7,8 @@ use std::process::{Command, Stdio};
 
 use rustix::process::{WaitOptions, wait};
 
+use crate::log;
+
 /// Runs a command from `sxhkdrc` in the shell that sxhkd would use.
 pub fn run(command: &str, socket: &Path) {
     let variable = |name| std::env::var_os(name).filter(|value| !value.is_empty());
@@ -34,7 +36,7 @@ fn detach(mut command: Command, socket: &Path, name: &str) -> bool {
         .stdin(Stdio::null())
         .spawn();
     if let Err(error) = &child {
-        eprintln!("zbspwm: cannot run '{name}': {error}");
+        log::error(format_args!("cannot run '{name}': {error}"));
     }
     child.is_ok()
 }

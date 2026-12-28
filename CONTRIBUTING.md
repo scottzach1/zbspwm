@@ -8,9 +8,10 @@ Open an [issue](https://github.com/scottzach1/zbspwm/issues). Do not report it t
 bspwm or sxhkd, even if it looks like theirs. Include:
 
 - what you did, what you expected and what happened
-- the commit of zbspwm (`git rev-parse --short HEAD`) and `river -version`
+- `zbspwm --version` and `river -version`
 - your distribution and graphics card, and whether you have several monitors
-- what zbspwm printed, which is in the output of river
+- what zbspwm printed, which is in the output of river, best after
+  `bspc wm --log debug`
 - the output of `bspc query -T -d`, if a window is in the wrong place
 - the lines of your `sxhkdrc` or `bspwmrc` that matter
 

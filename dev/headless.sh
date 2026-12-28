@@ -11,7 +11,7 @@ window=$PWD/target/debug/examples/window
 # With the bspc from here, not one that is installed.
 export PATH=$PWD/target/debug:$PATH
 if (($# == 0)); then
-	parts=(keys windows restarts monitors)
+	parts=(keys windows restarts monitors log)
 	pids=()
 	# In the background they do not hear Ctrl+C themselves.
 	trap 'kill "${pids[@]}" 2>/dev/null; wait; exit 130' INT TERM
@@ -24,7 +24,7 @@ if (($# == 0)); then
 	exit "$status"
 fi
 part=$1
-[[ $part == @(keys|windows|restarts|monitors) ]] || {
+[[ $part == @(keys|windows|restarts|monitors|log) ]] || {
 	echo "headless: there is no part '$part'" >&2
 	exit 1
 }
@@ -217,6 +217,69 @@ press() { wtype -s 100 "$@"; }
 # A restart in a chain must not leave the next key to the old zbspwm. Without a
 # monitor, the windows are still found.
 classes() { [[ $(tree | jq -c '[.. | .className? // empty]') == "$before" ]]; }
+
+logged() { grep -Eq "^zbspwm: [0-9T:.-]+Z $1" "$dir/log"; }
+# How often the log has something.
+times_logged() { grep -Ec "^zbspwm: [0-9T:.-]+Z $1" "$dir/log" || true; }
+
+# What the log says about windows that make trouble.
+test_log() {
+	[[ $("$zbspwm" --version) =~ ^zbspwm\ [0-9.]+ ]] || fail "there is no version"
+	logged "info: version .* starts for a new session" || fail "the log does not say what started"
+	open_three
+	# Each change of the focus waits for this one.
+	"$window" --app-id lazy --lazy 2>>"$dir/log" &
+	eventually "the lazy window did not open" windows 4
+	lazy=$(id_of lazy)
+	for count in {0..11}; do
+		bspc node "$(id_of "w$((count % 3 + 1))")" -f
+		sleep 0.15
+		bspc node "$lazy" -f
+		sleep 0.15
+	done
+	eventually "the log does not name a window that does not answer" logged 'warning: river waited [0-9]+ ms .*"lazy" 0x[0-9A-F]{8} \(new .*focus'
+	eventually "the log does not count" logged 'warning: river waited .*"lazy" 0x[0-9A-F]{8} \(new .*focus, 10 times\)'
+	(($(times_logged 'warning: river waited .*"lazy"') <= 2)) || fail "the log repeats itself"
+	logged debug && fail "there are details that nobody wanted"
+	# River takes the focus from it for the lock screen. It answers a new size, so river
+	# does not wait for anything from before.
+	bspc wm --log debug
+	bspc node @/ -r 0.4
+	sleep 0.5
+	lock
+	eventually "the lock screen is not a reason" logged 'debug: sequence: .*for "lazy" 0x[0-9A-F]{8} \(focus\)$'
+	unlock
+	bspc node "$lazy" -c
+	eventually "the lazy window did not close" windows 3
+	# River refuses a second one, which has nothing to do with a crash.
+	"$zbspwm" 2>>"$dir/log" && fail "there are two window managers"
+	logged "error: another window manager" || fail "the log does not tell about the second one"
+	logged "info: .* after a crash" && fail "the log tells of a crash"
+
+	bspc rule -a rigid state=tiled
+	"$window" --app-id rigid --rigid 2>>"$dir/log" &
+	eventually "the rigid window did not open" windows 4
+	# It gets a moment to take the size.
+	for other in w1 w2 w3; do
+		bspc node "$(id_of "$other")" -f
+		sleep 0.2
+	done
+	eventually "the log does not name a window that keeps its size" logged 'warning: "rigid" 0x[0-9A-F]{8} stays at 696x493 instead of [0-9]+x[0-9]+ \(minimum 16x17, no maximum\)'
+	logged 'debug: "rigid" opens, .*state=tiled' || fail "the log does not tell the rules"
+	logged 'debug: sequence: .*"w1" 0x[0-9A-F]{8} \(.*focus' || fail "the log does not tell the sequences"
+	bspc wm --log normal
+	sleep 0.3
+	count=$(times_logged debug)
+	bspc node last -f
+	sleep 0.3
+	[[ $(times_logged debug) == "$count" ]] || fail "the details do not stop"
+	[[ $(times_logged 'warning: "rigid"') == 1 ]] || fail "the log repeats the size"
+	refused wm --log loud || fail "an unknown level was accepted"
+	old=$(socket_id)
+	bspc wm -r
+	eventually "zbspwm did not restart" replaced
+	logged "info: version .* starts again after a restart" || fail "the log does not tell the restart"
+}
 
 # Hotkeys, the lock screen and where the keyboard goes.
 test_keys() {

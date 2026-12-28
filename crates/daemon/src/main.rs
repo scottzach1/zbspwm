@@ -1,5 +1,6 @@
 //! zbspwm, a window manager for the river compositor.
 
+mod log;
 mod motion;
 mod paint;
 mod process;
@@ -44,7 +45,7 @@ fn save(river: &mut River, saved: &mut Saved) {
         && let Err(error) = state.and_then(|s| saved.save(s).map_err(|e| e.to_string()))
     {
         // Losing the layout later is better than losing the session now.
-        eprintln!("zbspwm: cannot save the layout: {error}");
+        log::error(format_args!("cannot save the layout: {error}"));
     }
 }
 
@@ -60,7 +61,12 @@ const ANY_TERMINAL: &str = "sh -c 'for name in xdg-terminal-exec foot ghostty ki
     konsole gnome-terminal; do command -v $name >/dev/null && exec $name; done; \
     echo zbspwm: there is no terminal >&2'";
 
-const MISSING: &str = "zbspwm: a file is missing";
+const MISSING: &str = "a file is missing";
+
+const USAGE: &str = "usage: zbspwm [-c BSPWMRC] [--sxhkdrc FILE], or zbspwm --version";
+
+/// With the commit, if it is known.
+const VERSION: &str = env!("ZBSPWM_VERSION");
 
 /// The files given as arguments, or nothing for the usual ones.
 fn arguments() -> Result<Files, String> {
@@ -71,13 +77,12 @@ fn arguments() -> Result<Files, String> {
             // Not to be searched in PATH.
             Some("-c") => {
                 let file = args.next().ok_or(MISSING)?;
-                let file =
-                    std::path::absolute(file).map_err(|error| format!("zbspwm: -c: {error}"))?;
+                let file = std::path::absolute(file).map_err(|error| format!("-c: {error}"))?;
                 files.bspwmrc = Some(file);
                 continue;
             }
             Some("--sxhkdrc") => &mut files.sxhkdrc,
-            _ => return Err("usage: zbspwm [-c BSPWMRC] [--sxhkdrc FILE]".into()),
+            _ => return Err(USAGE.into()),
         };
         *file = Some(args.next().ok_or(MISSING)?.into());
     }
@@ -118,15 +123,17 @@ fn hotkeys(file: Option<&Path>) -> Hotkeys {
             Ok(text) => {
                 let (found, warnings) = zbspwm_hotkeys::parse(&text);
                 for warning in warnings {
-                    eprintln!("zbspwm: {name}: {warning}");
+                    log::warning(format_args!("{name}: {warning}"));
                 }
                 hotkeys = found;
             }
-            Err(error) => eprintln!("zbspwm: cannot read {name}: {error}"),
+            Err(error) => log::error(format_args!("cannot read {name}: {error}")),
         }
     }
     if hotkeys.is_empty() {
-        eprintln!("zbspwm: there are no hotkeys, so Alt+Return opens a terminal");
+        log::warning(format_args!(
+            "there are no hotkeys, so Alt+Return opens a terminal"
+        ));
         let terminal = std::env::var("TERMINAL").ok().filter(|t| !t.is_empty());
         let terminal = terminal.unwrap_or_else(|| ANY_TERMINAL.into());
         hotkeys = zbspwm_hotkeys::parse(&format!("alt + Return\n\t{terminal}\n")).0;
@@ -136,9 +143,8 @@ fn hotkeys(file: Option<&Path>) -> Hotkeys {
 
 /// Returns when a new zbspwm should replace this one, and whether the session may be
 /// locked.
-fn run() -> Result<bool, Box<dyn Error>> {
+fn run(files: Files) -> Result<bool, Box<dyn Error>> {
     let variable = |name: &str| std::env::var_os(name);
-    let files = arguments()?;
     let usual = |file: &str| config_home().map(|home| home.join(file));
     let sxhkdrc = files.sxhkdrc.or_else(|| usual("sxhkd/sxhkdrc"));
     // Not bspwm's own, which may start programs for X11.
@@ -151,10 +157,10 @@ fn run() -> Result<bool, Box<dyn Error>> {
     let earlier = saved.load();
     let maybe_locked = spawn::was_locked().unwrap_or(!matches!(earlier, Earlier::None));
     // As bspwm tells its start script.
-    let run_level = match (spawn::was_locked(), &earlier) {
-        (Some(_), _) => "3",
-        (None, Earlier::Saved(_) | Earlier::Damaged) => "1",
-        (None, Earlier::None) => "0",
+    let (run_level, reason) = match (spawn::was_locked(), &earlier) {
+        (Some(_), _) => ("3", "again after a restart"),
+        (None, Earlier::Saved(_) | Earlier::Damaged) => ("1", "again after a crash"),
+        (None, Earlier::None) => ("0", "for a new session"),
     };
     let connection = Connection::connect_to_env()?;
     let mut queue = connection.new_event_queue();
@@ -183,6 +189,8 @@ fn run() -> Result<bool, Box<dyn Error>> {
             }
             Status::Running if socket.is_none() => {
                 socket = Some(Socket::bind(path.clone())?);
+                // Not earlier, since river may refuse a second one.
+                log::info(format_args!("version {VERSION} starts {reason}"));
                 if let Some(script) = bspwmrc.take()
                     && spawn::start(&script, run_level, &path)
                 {
@@ -250,7 +258,23 @@ fn run() -> Result<bool, Box<dyn Error>> {
 }
 
 fn main() -> ExitCode {
-    let error = run().map_or_else(|error| error, |locked| spawn::restart(locked).into());
-    eprintln!("zbspwm: {error}");
+    let mut args = std::env::args_os().skip(1);
+    if args
+        .next()
+        .is_some_and(|arg| arg == "--version" || arg == "-v")
+    {
+        println!("zbspwm {VERSION}");
+        return ExitCode::SUCCESS;
+    }
+    let files = match arguments() {
+        Ok(files) => files,
+        // For whoever has just typed them.
+        Err(error) => {
+            eprintln!("zbspwm: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let error = run(files).map_or_else(|error| error, |locked| spawn::restart(locked).into());
+    log::error(format_args!("{error}"));
     ExitCode::FAILURE
 }

@@ -58,6 +58,11 @@ pub enum RuleChoice {
 }
 
 impl Rule {
+    /// What it does, as it was written.
+    pub fn effect(&self) -> &str {
+        &self.effect
+    }
+
     fn is_valid(&self) -> bool {
         let Pattern {
             class,
@@ -272,7 +277,16 @@ impl State {
         Ok(String::new())
     }
 
-    /// Later rules win. One that only works once is the last to count.
+    /// The rules that a new window gets, with their index. One that only works once is
+    /// the last to count.
+    pub fn rules_for(&self, window: &Window) -> impl Iterator<Item = (usize, &Rule)> {
+        let mut is_over = false;
+        let rules = self.rules.iter().enumerate();
+        let matching = rules.filter(|(_, rule)| rule.pattern.matches(window));
+        matching.take_while(move |(_, rule)| !std::mem::replace(&mut is_over, rule.one_shot))
+    }
+
+    /// Later rules win.
     fn take_effects(&mut self, window: &Window, wishes: Wishes) -> Effects {
         let mode = match wishes {
             Wishes {
@@ -301,10 +315,7 @@ impl State {
             focus: true,
         };
         let mut used = None;
-        for (index, rule) in self.rules.iter().enumerate() {
-            if !rule.pattern.matches(window) {
-                continue;
-            }
+        for (index, rule) in self.rules_for(window) {
             let words = rule.effect.split([' ', '=', ',', '\n']);
             let mut words = words.filter(|word| !word.is_empty());
             while let (Some(key), Some(value)) = (words.next(), words.next()) {
@@ -312,7 +323,6 @@ impl State {
             }
             if rule.one_shot {
                 used = Some(index);
-                break;
             }
         }
         if let Some(index) = used {

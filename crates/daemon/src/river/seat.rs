@@ -100,6 +100,8 @@ pub(super) struct Seat {
     pub(super) proxy: RiverSeatV1,
     pub(super) layers: Option<RiverLayerShellSeatV1>,
     pub(super) layer_focus: LayerFocus,
+    /// Neither a bar or menu nor the lock screen had the keyboard in the last sequence.
+    pub(super) is_free: bool,
     /// What was last given the keyboard.
     pub(super) focused: Option<NodeId>,
     /// The user chose a window, which takes the keyboard back from a bar even if
@@ -342,18 +344,30 @@ impl River {
             .windows
             .iter()
             .find(|w| focused.is_some() && w.node == focused);
+        let mut told = Vec::new();
         for seat in &mut self.seats {
             let chosen = std::mem::take(&mut seat.chosen);
             let is_new = focused.is_some() && seat.focused != focused;
+            // River takes the focus from the window for these.
+            let is_free = !self.locked && seat.layer_focus == LayerFocus::None;
+            if std::mem::replace(&mut seat.is_free, is_free) != is_free {
+                told.extend(focused);
+            }
             // A bar or menu keeps it until there is a reason to take it back.
             if seat.layer_focus == LayerFocus::Shared && !is_new && !chosen {
                 continue;
             }
-            seat.focused = focused;
+            let old = std::mem::replace(&mut seat.focused, focused);
+            if old != focused {
+                told.extend(old.into_iter().chain(focused));
+            }
             match window {
                 Some(window) => seat.proxy.focus_window(&window.proxy),
                 None => seat.proxy.clear_focus(),
             }
+        }
+        for node in told {
+            self.note_told(node, "focus");
         }
     }
 }
