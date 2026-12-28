@@ -5,6 +5,7 @@ mod events;
 mod seat;
 mod slide;
 mod strip;
+mod watch;
 mod window;
 
 use std::collections::BTreeMap;
@@ -19,6 +20,7 @@ use zbspwm_core::{
 };
 use zbspwm_hotkeys::{Hotkeys, Key};
 
+use crate::log;
 use crate::motion::Glide;
 use crate::paint::Painter;
 use crate::protocol::layer_shell::river_layer_shell_output_v1::RiverLayerShellOutputV1;
@@ -32,6 +34,7 @@ use crate::socket::Answer;
 use seat::{REPEAT_INTERVAL, Seat};
 use slide::Slide;
 use strip::Mouse;
+use watch::Sequence;
 use window::ManagedWindow;
 
 /// How many events can wait until those who listen get them.
@@ -118,6 +121,15 @@ pub struct River {
     /// The windows as river stacks them, from the bottom to the top. The coloured
     /// places are where there is none.
     stacked: Vec<Option<NodeId>>,
+    /// Until river starts to render what it changed.
+    sequence: Option<Sequence>,
+    /// What windows were told in it, or in the first one that river gave up on, since it
+    /// goes on waiting for the same answer.
+    told: BTreeMap<NodeId, Vec<&'static str>>,
+    /// River gave up on a window in the last one.
+    was_late: bool,
+    /// How often it did that without any window that may be the reason.
+    late_alone: u32,
     /// The state may have changed since `take_unsaved`.
     unsaved: bool,
     /// A state that the next zbspwm should start with, instead of this one.
@@ -174,6 +186,10 @@ impl River {
             frame_is_due: false,
             painter: Painter::default(),
             stacked: Vec::new(),
+            sequence: None,
+            told: BTreeMap::new(),
+            was_late: false,
+            late_alone: 0,
             closing: Vec::new(),
             events: Vec::new(),
             socket,
@@ -275,6 +291,7 @@ impl River {
                 manager.stop();
                 self.status = Status::Stopping;
             }
+            Some(Effect::Log(detailed)) => log::set_detailed(detailed),
             // River only accepts the next zbspwm once it has let go of this one.
             Some(Effect::Restart) => {
                 manager.stop();
@@ -340,6 +357,10 @@ impl River {
         let Some(manager) = self.manager.clone() else {
             return;
         };
+        let started = Instant::now();
+        if !self.was_late {
+            self.told.clear();
+        }
         self.update_outputs();
         // The first commands should already find the area.
         if self.status == Status::Waiting && !self.is_waiting() {
@@ -366,6 +387,8 @@ impl River {
         }
         self.update_focus();
         manager.manage_finish();
+        let finished = Instant::now();
+        self.sequence = Some(Sequence { started, finished });
         self.unsaved = true;
     }
 

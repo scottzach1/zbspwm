@@ -254,3 +254,24 @@ fn rules_choose_a_layer_and_no_border() {
     assert_eq!(open("b", true), (Layer::Above, 1));
     assert_eq!(open("b", false), (Layer::Normal, 1));
 }
+
+#[test]
+fn tells_which_rules_a_window_gets() {
+    let (mut state, _) = state(0);
+    for rule in [
+        "rule -a other state=floating",
+        "rule -a app desktop=^1",
+        "rule -a app -o locked=on",
+        "rule -a app hidden=on",
+    ] {
+        run(&mut state, rule).unwrap();
+    }
+    let window = Window {
+        app_id: "app".into(),
+        ..Window::default()
+    };
+    // The one that goes away afterwards is the last.
+    let rules = state.rules_for(&window);
+    let rules: Vec<_> = rules.map(|(at, rule)| (at, rule.effect())).collect();
+    assert_eq!(rules, [(1, "desktop=^1"), (2, "locked=on")]);
+}

@@ -170,6 +170,9 @@ impl Dispatch<RiverWindowManagerV1, ()> for River {
                 process: None,
                 proposed: None,
                 bounds: None,
+                size: None,
+                late: 0,
+                odd_size: false,
                 answered: false,
                 mode: None,
                 filled: None,
@@ -196,6 +199,7 @@ impl Dispatch<RiverWindowManagerV1, ()> for River {
                 river.seats.push(Seat {
                     layers: shell.map(|shell| shell.get_seat(&id, queue, id.clone())),
                     layer_focus: LayerFocus::None,
+                    is_free: true,
                     focused: None,
                     chosen: false,
                     proxy: id,
@@ -259,6 +263,11 @@ impl Dispatch<RiverWindowV1, ()> for River {
                     w.min_size = (min_width, min_height);
                     w.max_size = (max_width, max_height);
                 });
+                if let Some(window) = river.window(proxy)
+                    && let Some(node) = window.node
+                {
+                    river.note_limits(&window.info, node);
+                }
             }
             Event::AppId { app_id } => {
                 river.describe(proxy, |w| w.app_id = app_id.unwrap_or_default());

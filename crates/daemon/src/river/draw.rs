@@ -85,6 +85,7 @@ impl River {
         let Some(manager) = self.manager.clone() else {
             return;
         };
+        self.check_answers();
         if self.is_waiting() {
             manager.render_finish();
             (self.next_frame, self.frame_is_due) = (None, false);

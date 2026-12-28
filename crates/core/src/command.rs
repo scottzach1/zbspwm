@@ -60,6 +60,8 @@ pub enum Command {
     /// The whole state, for `Load`.
     Dump,
     Load(String),
+    /// Whether the log should have details for finding problems.
+    Log(bool),
     Quit,
 }
 
@@ -331,6 +333,8 @@ pub enum Effect {
     Restart,
     /// The same, with the state in a file.
     Load(String),
+    /// Write details to the log from now on, or stop.
+    Log(bool),
     Quit,
 }
 
@@ -974,6 +978,7 @@ impl Command {
                 | Self::QueryMonitors { .. }
                 | Self::GetReport
                 | Self::Dump
+                | Self::Log(_)
                 | Self::GetConfig(..)
                 | Self::Subscribe { .. }
                 | Self::Rule(RuleAction::List)
@@ -1004,6 +1009,8 @@ impl Command {
             ["wm", "-g" | "--get-status"] => Ok(Self::GetReport),
             ["wm", "-d" | "--dump-state"] => Ok(Self::Dump),
             ["wm", "-l" | "--load-state", file] => Ok(Self::Load((*file).into())),
+            ["wm", "--log", "debug"] => Ok(Self::Log(true)),
+            ["wm", "--log", "normal"] => Ok(Self::Log(false)),
             ["wm", "-r" | "--restart"] => Ok(Self::Restart),
             ["quit"] => Ok(Self::Quit),
             [] => Err("No arguments given.\n".into()),

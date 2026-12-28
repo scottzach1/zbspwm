@@ -309,6 +309,7 @@ impl State {
             Command::GetReport => outcome.reply = self.report(),
             Command::Dump => outcome.reply = self.to_json()? + "\n",
             Command::Load(file) => outcome.effect = Some(Effect::Load(file)),
+            Command::Log(detailed) => outcome.effect = Some(Effect::Log(detailed)),
             Command::Restart => outcome.effect = Some(Effect::Restart),
             Command::Quit => outcome.effect = Some(Effect::Quit),
         }

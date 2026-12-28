@@ -248,6 +248,19 @@ These are new:
 | `lone_window_max_width` | `0` | Maximum width in pixels of a tiled window that is alone on its desktop. `0` is no limit |
 | `tab_height` | `6` | Height of the strip above tabs, up to 255. `0` is none |
 
+### When something goes wrong
+
+zbspwm writes to its stderr, which river passes on. To keep it, start zbspwm with
+`zbspwm 2>>"$HOME/.local/state/zbspwm.log"`. The first line of each start has the version.
+
+Warnings name windows that slow down the others because they do not answer river, the
+most likely one first. They come the first time, the 10th, the 100th and so on. Others
+name windows that keep another size than they were given.
+
+`bspc wm --log debug` adds what each window is told, how long it takes and which rules a
+new one gets. `bspc wm --log normal` stops that, and so does a restart. The log has app
+ids, but no window titles. Times are in UTC.
+
 ## Documentation
 
 - [Which bspwm features work](docs/bspwm-support.md)

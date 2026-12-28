@@ -1,8 +1,10 @@
 //! Opens a window of one colour until it is asked to close. F11 makes it fullscreen
 //! or not. Usage: window [--app-id ID] [--color RRGGBB] [--typed FILE] [--fullscreen]
+//! [--lazy] [--rigid]
 //!
 //! What is typed goes to FILE, one line for each Return. Like a terminal, the window
-//! only takes some sizes while it floats.
+//! only takes some sizes while it floats. A lazy one only answers river if its size is
+//! new, and a rigid one always keeps its own.
 
 use std::collections::HashMap;
 use std::error::Error;
@@ -39,6 +41,10 @@ struct Client {
     viewport: WpViewport,
     pixel: WlBuffer,
     size: (i32, i32),
+    /// The size it was last drawn with.
+    drawn: Option<(i32, i32)>,
+    is_lazy: bool,
+    is_rigid: bool,
     is_fullscreen: bool,
     closed: bool,
     keyboard: Option<WlKeyboard>,
@@ -158,10 +164,12 @@ impl Dispatch<XdgToplevel, ()> for Client {
                     size if floats => (size / cell * cell).max(cell),
                     size => size,
                 };
-                client.size = (
-                    choose(width, SIZE.0, CELL.0),
-                    choose(height, SIZE.1, CELL.1),
-                );
+                if !client.is_rigid {
+                    client.size = (
+                        choose(width, SIZE.0, CELL.0),
+                        choose(height, SIZE.1, CELL.1),
+                    );
+                }
             }
             xdg_toplevel::Event::Close => client.closed = true,
             _ => {}
@@ -180,6 +188,10 @@ impl Dispatch<XdgSurface, ()> for Client {
     ) {
         if let xdg_surface::Event::Configure { serial } = event {
             surface.ack_configure(serial);
+            let is_same = client.drawn.replace(client.size) == Some(client.size);
+            if client.is_lazy && is_same {
+                return;
+            }
             client
                 .viewport
                 .set_destination(client.size.0, client.size.1);
@@ -255,6 +267,7 @@ delegate_noop!(Client: ignore WlSurface);
 fn main() -> Result<(), Box<dyn Error>> {
     let (mut app_id, mut color) = ("plain".to_owned(), 0x40_40_40);
     let (mut typed, mut is_fullscreen) = (None, false);
+    let (mut is_lazy, mut is_rigid) = (false, false);
     let mut args = std::env::args().skip(1);
     while let Some(option) = args.next() {
         let mut value = || args.next().ok_or("window: a value is missing");
@@ -266,6 +279,8 @@ fn main() -> Result<(), Box<dyn Error>> {
                 typed = Some(file?);
             }
             "--fullscreen" => is_fullscreen = true,
+            "--lazy" => is_lazy = true,
+            "--rigid" => is_rigid = true,
             _ => return Err(format!("window: unknown option '{option}'").into()),
         }
     }
@@ -298,6 +313,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         surface,
         window,
         size: SIZE,
+        drawn: None,
+        is_lazy,
+        is_rigid,
         is_fullscreen: false,
         closed: false,
         keyboard: None,
