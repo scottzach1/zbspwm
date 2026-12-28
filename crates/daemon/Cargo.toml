@@ -13,8 +13,8 @@ wayland-backend = "0.3"
 wayland-client = "0.31"
 wayland-protocols = { version = "0.32", features = ["client", "staging", "unstable"] }
 wayland-scanner = "0.31"
-zbspwm-core = { path = "../core", version = "0.1.0" }
-zbspwm-hotkeys = { path = "../hotkeys", version = "0.1.0" }
+zbspwm-core = { path = "../core", version = "0.2.0" }
+zbspwm-hotkeys = { path = "../hotkeys", version = "0.2.0" }
 
 [dev-dependencies]
 wayland-protocols-wlr = { version = "0.3", features = ["client"] }

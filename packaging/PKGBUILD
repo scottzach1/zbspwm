@@ -1,7 +1,7 @@
 # Maintainer: Zac Scott <me@zaci.dev>
 
 pkgname=zbspwm
-pkgver=0.1.0
+pkgver=0.2.0
 pkgrel=1
 pkgdesc='Rewrite of the bspwm window manager for Wayland'
 arch=(x86_64)

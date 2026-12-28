@@ -277,7 +277,7 @@ ids, but no window titles. Times are in UTC.
 - [Scope](docs/scope.md) and [architecture](docs/architecture.md)
 - [Security model and limits](docs/security.md)
 - [Reporting security issues](SECURITY.md)
-- [Release notes](docs/release-notes/v0.1.0.md)
+- [Release notes](docs/release-notes/v0.2.0.md)
 
 ## Contributing
 
