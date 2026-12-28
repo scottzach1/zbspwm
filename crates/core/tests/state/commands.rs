@@ -147,6 +147,7 @@ fn rejects_bad_commands() {
         "config lone_window_max_width 65536",
         "config animation_duration -1",
         "config animation_duration 1001",
+        "config desktop_animation_duration 1001",
         "node -g marked=maybe",
         "rule",
         "rule -a",

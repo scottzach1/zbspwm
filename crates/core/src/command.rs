@@ -218,6 +218,7 @@ pub enum ConfigKey {
     LoneWindowMaxWidth(i32),
     TabHeight(i32),
     AnimationDuration(u32),
+    DesktopAnimationDuration(u32),
     BorderlessSingleton(bool),
     SingleMonocle(bool),
     CenterPseudoTiled(bool),
@@ -254,6 +255,7 @@ pub enum ConfigName {
     LoneWindowMaxWidth,
     TabHeight,
     AnimationDuration,
+    DesktopAnimationDuration,
     BorderlessSingleton,
     SingleMonocle,
     CenterPseudoTiled,
@@ -286,6 +288,7 @@ impl ConfigName {
             "lone_window_max_width" => Self::LoneWindowMaxWidth,
             "tab_height" => Self::TabHeight,
             "animation_duration" => Self::AnimationDuration,
+            "desktop_animation_duration" => Self::DesktopAnimationDuration,
             "borderless_singleton" => Self::BorderlessSingleton,
             "single_monocle" => Self::SingleMonocle,
             "center_pseudo_tiled" => Self::CenterPseudoTiled,
@@ -355,6 +358,11 @@ pub(crate) fn boolean(word: &str) -> Option<bool> {
 /// A number between 0 and 1, without either.
 pub(crate) fn fraction(word: &str) -> Option<f64> {
     word.parse().ok().filter(|&f| f > 0.0 && f < 1.0)
+}
+
+/// Of an animation, in milliseconds.
+fn duration(word: &str) -> Option<u32> {
+    word.parse().ok().filter(|ms| *ms <= MAX_ANIMATION)
 }
 
 /// Pixels, as many as bspwm allows.
@@ -917,9 +925,9 @@ fn config(rest: &[&str]) -> Result<Command, String> {
             let height = value.parse::<u8>().ok();
             height.map(|height| ConfigKey::TabHeight(height.into()))
         }
-        ConfigName::AnimationDuration => {
-            let duration = value.parse().ok().filter(|ms| *ms <= MAX_ANIMATION);
-            duration.map(ConfigKey::AnimationDuration)
+        ConfigName::AnimationDuration => duration(value).map(ConfigKey::AnimationDuration),
+        ConfigName::DesktopAnimationDuration => {
+            duration(value).map(ConfigKey::DesktopAnimationDuration)
         }
         ConfigName::PreselFeedback => boolean(value).map(ConfigKey::PreselFeedback),
         ConfigName::PreselFeedbackColor => Color::parse(value).map(ConfigKey::PreselFeedbackColor),

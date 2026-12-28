@@ -20,12 +20,18 @@ const TOO_LATE: Duration = Duration::from_millis(80);
 
 impl River {
     /// Sends the windows to their places, which they reach over several pictures.
-    pub(super) fn move_windows(&mut self, is_dragging: bool) {
+    /// `before` is what was on screen until now.
+    pub(super) fn move_windows(&mut self, is_dragging: bool, before: (&[Placement], &[Colored])) {
         let now = Instant::now();
         let monitors = self.state.monitors().iter();
-        let view: Vec<_> = monitors.map(|m| (m.shown, m.area)).collect();
+        let view: Vec<_> = monitors.map(|m| (m.id, m.shown, m.area)).collect();
         let is_same_view = view == self.view;
+        if !is_same_view {
+            let is_smooth = !is_dragging && self.state.config().desktop_animation_duration > 0;
+            self.start_slides(&view, before, is_smooth, now);
+        }
         self.view = view;
+        self.note_sliding();
         // What the pointer moves stays with it.
         let is_smooth = is_same_view && !is_dragging && self.state.config().animation_duration > 0;
         for window in &mut self.windows {
@@ -89,12 +95,10 @@ impl River {
         let is_late = self
             .next_frame
             .is_some_and(|planned| now.saturating_duration_since(planned) > TOO_LATE);
-        let duration = if is_late {
-            Duration::ZERO
-        } else {
-            Duration::from_millis(duration.into())
-        };
-        let (mut is_moving, mut has_arrived) = (false, false);
+        let time = |ms: u32| Duration::from_millis(if is_late { 0 } else { ms.into() });
+        let slide_duration = time(self.state.config().desktop_animation_duration);
+        let (mut is_moving, mut has_arrived) = self.go_on_sliding(now, slide_duration);
+        let duration = time(duration);
         let mut draw = |glide: &mut Glide| {
             let was_moving = glide.is_moving();
             let rect = glide.draw(now, duration);
@@ -107,11 +111,17 @@ impl River {
         let colored: Vec<_> = colored
             .map(|(colored, rect)| Colored { rect, ..*colored })
             .collect();
+        let colored = self.slide_colored(colored);
         self.painter.paint(&colored, &manager, &self.queue);
-        self.stack();
-        for window in &mut self.windows {
+        self.stack(colored.len());
+        for at in 0..self.windows.len() {
+            let node = self.windows[at].node;
             let mut shown = self.shown.iter();
-            let placement = shown.find(|p| window.node == Some(p.node));
+            let placement = shown.find(|p| node == Some(p.node)).copied();
+            let placement = placement.map(|p| (p, self.slide_of(p.node)));
+            let leaving = || self.leaving(node?).map(|(p, slide)| (p, Some(slide)));
+            let placement = placement.or_else(leaving);
+            let window = &mut self.windows[at];
             let was_visible = window.visible.replace(placement.is_some());
             if was_visible != window.visible {
                 match placement {
@@ -120,14 +130,16 @@ impl River {
                 }
             }
             // The others are on another desktop, or without a place yet.
-            let Some(placement) = placement else { continue };
+            let Some((placement, slide)) = placement else {
+                continue;
+            };
             let glide = window.glide.get_or_insert(Glide::at(placement.content));
             // The window has just chosen its size.
             if glide.target() != placement.content {
                 *glide = Glide::at(placement.content);
             }
             let rect = draw(glide);
-            window.draw(placement, rect);
+            window.draw(&placement, rect, slide);
         }
         manager.render_finish();
         // Windows that get smaller are only told now.
@@ -145,7 +157,7 @@ impl River {
     }
 
     /// Puts windows and coloured places above each other in the right order.
-    fn stack(&mut self) {
+    fn stack(&mut self, colored: usize) {
         let nodes = |shown: &[Placement]| shown.iter().map(|p| Some(p.node)).collect();
         let is_tiled = |p: &Placement| matches!(p.mode, Mode::Tiled | Mode::PseudoTiled);
         // Those in the highest layer are above everything else.
@@ -153,7 +165,7 @@ impl River {
         let tiled = self.shown.iter().rposition(is_low).map_or(0, |at| at + 1);
         let mut stacked: Vec<_> = nodes(&self.shown[..tiled]);
         // One for each, so that a new one counts as a change.
-        stacked.extend(self.colored.iter().map(|_| None));
+        stacked.extend(std::iter::repeat_n(None, colored));
         stacked.extend(nodes(&self.shown[tiled..]));
         if stacked != self.stacked {
             let mut places = self.painter.nodes();

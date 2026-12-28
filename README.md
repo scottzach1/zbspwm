@@ -244,6 +244,7 @@ These are new:
 | Setting | Default | What it does |
 |---|---|---|
 | `animation_duration` | `0` | Milliseconds that windows take to get to a new place, up to 1000. `0` is at once |
+| `desktop_animation_duration` | `0` | Milliseconds that a desktop takes to slide in from the side while the last one leaves, up to 1000. `0` is at once |
 | `lone_window_max_width` | `0` | Maximum width in pixels of a tiled window that is alone on its desktop. `0` is no limit |
 | `tab_height` | `6` | Height of the strip above tabs, up to 255. `0` is none |
 

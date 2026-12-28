@@ -48,10 +48,22 @@ impl ManagedWindow {
         self.proxy.set_capabilities(Capabilities::Fullscreen);
     }
 
-    /// Puts it in its place, which may be on the way to where it belongs.
-    pub(super) fn draw(&self, placement: &Placement, place: Rect) {
+    /// Puts it in its place, which may be on the way to where it belongs. While its
+    /// desktop slides, it is that much further to the right, and only on its monitor.
+    pub(super) fn draw(&self, placement: &Placement, place: Rect, slide: Option<(i32, Rect)>) {
+        let (offset, area) = slide.unwrap_or_default();
+        let place = Rect {
+            x: place.x + offset,
+            ..place
+        };
         let [r, g, b] = channels(placement.color);
         self.render.set_position(place.x, place.y);
+        // Zeros end this one too.
+        let (x, y) = match slide {
+            Some(_) => (area.x - place.x, area.y - place.y),
+            None => (0, 0),
+        };
+        self.proxy.set_clip_box(x, y, area.width, area.height);
         // An application may draw more than it was given. Zeros end the
         // clipping, for a window that decides itself.
         let (width, height) = match placement.mode {

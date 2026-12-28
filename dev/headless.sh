@@ -414,6 +414,18 @@ between() {
 	# All at once, to look again before it arrives.
 	[[ $(od -An -v -tx1 -w3 -j $((16 + 3 * (100 * 1280 + low))) -N $((3 * (high - low))) "$dir/screen") == *"00 ff 00"* ]]
 }
+# Whether the picture has a colour in a row of pixels, from one column to another. The
+# third argument is the width of all monitors together.
+has_colour() {
+	[[ $(od -An -v -tx1 -w3 -j $((${#3} + 12 + 3 * (300 * $3 + $4))) -N $((3 * ($5 - $4))) "$1") == *" ${2:0:2} ${2:2:2} ${2:4:2}"* ]]
+}
+# While the desktop with the blue window comes, the one before is still there.
+slides() {
+	bspc desktop -f "$1"
+	sleep 0.15
+	grim -t ppm "$dir/slide"
+	has_colour "$dir/slide" 0000ff "$2" "$3" "$4" && has_colour "$dir/slide" 404040 "$2" "$3" "$4"
+}
 # For the mouse, which focuses a window only when it moves there itself.
 corner_of() { tree | jq -r --argjson id "$1" --argjson at "$2" '.. | select(.id? == $id and .client?).rectangle | "\(.x + $at),\(.y + $at)"'; }
 # With the modifier held, the left button swaps tiled windows and the right one
@@ -779,6 +791,34 @@ test_windows() {
 	sleep 0.2
 	in_place 6 || fail "the windows are still on their way"
 
+	# Desktops slide next to each other. The mouse does not bring back the one that
+	# leaves.
+	bspc desktop -f II
+	"$window" --app-id blue --color 0000ff 2>>"$dir/log" &
+	eventually "the blue window did not open" windows 1
+	bspc desktop -f I
+	eventually "the first desktop is not on screen" in_place 6
+	bspc config desktop_animation_duration 1000
+	bspc config focus_follows_pointer true
+	for try in {1..5}; do
+		! slides II 1280 0 1280 || break
+		((try < 5)) || fail "the desktops do not slide"
+		sleep 1.2
+		bspc desktop -f I
+		sleep 1.2
+	done
+	mouse 60,300 90,300 120,300
+	on II || fail "the mouse brought the old desktop back"
+	eventually "the second desktop did not arrive" in_place 6 2
+	[[ $(class) == blue ]] || fail "the window that arrived does not have the focus"
+	bspc desktop -f I
+	bspc desktop -f II
+	bspc desktop -f I
+	eventually "the desktop did not come back after turning around" in_place 6
+	bspc config focus_follows_pointer false
+	bspc config desktop_animation_duration 0
+	bspc node "$(bspc query -N -n .window -d II)" -c
+
 	# Not all bspc commands change what a bar reads.
 	bspc desktop -f III
 	all="OI:fII:fIII:LT oI:FII:fIII:LT OI:fII:fIII:LT oI:OII:fIII:LT OI:fII:fIII:LT "
@@ -1019,6 +1059,28 @@ test_monitors() {
 	eventually "the window did not open on the second monitor" windows 1
 	on_monitor HEADLESS-2 1 || fail "the window is on the wrong monitor"
 	eventually "the window is not where the tree says on the second monitor" in_place 6 2
+	# What slides away from there does not cross the first monitor.
+	bspc desktop -f V
+	"$window" 2>>"$dir/log" &
+	eventually "the window on the other desktop did not open" windows 1
+	bspc config desktop_animation_duration 1000
+	for try in {1..5}; do
+		! slides IV 2280 1280 2280 || break
+		((try < 5)) || fail "the desktops of the second monitor do not slide"
+		sleep 1.2
+		bspc desktop -f V
+		sleep 1.2
+	done
+	sleep 1.2
+	bspc desktop -f V
+	sleep 0.15
+	grim -t ppm "$dir/slide"
+	if has_colour "$dir/slide" 0000ff 2280 0 1280; then fail "a window slides over the other monitor"; fi
+	bspc config desktop_animation_duration 0
+	bspc node -c
+	eventually "the window on the other desktop did not close" windows 0
+	bspc desktop -f IV
+	eventually "the window is not in its place after sliding" in_place 6 2
 	bspc node -t fullscreen
 	eventually "the window does not fill the second monitor" blue 2275 595
 	bspc node -m HEADLESS-1 --follow

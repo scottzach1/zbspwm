@@ -150,5 +150,6 @@ zbspwm reads it itself, so sxhkd doesn't run.
 - `query --placements`, which tells where the windows on screen are, and which is above
 - `scratchpad NAME`, to show and hide a window
 - `animation_duration 150`, to move windows smoothly, in milliseconds
+- `desktop_animation_duration 300`, to slide from one desktop to the next
 - `lone_window_max_width`, so that one window doesn't fill a very wide monitor
 - The layout survives when zbspwm crashes

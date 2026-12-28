@@ -377,6 +377,8 @@ impl Dispatch<RiverSeatV1, ()> for River {
             Event::WindowInteraction { window } => {
                 let mut windows = river.windows.iter();
                 let node = windows.find(|w| w.proxy == window).and_then(|w| w.node);
+                // Not one on a desktop that slides away, which would bring it back.
+                let node = node.filter(|node| river.state.is_on_screen(*node));
                 let can_focus = river.state.config().click_to_focus;
                 // A bar or launcher may have the keyboard instead of the focused window.
                 seat.chosen |= can_focus || node.is_some() && node == river.state.focused();

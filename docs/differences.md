@@ -218,6 +218,14 @@ What zbspwm does in another way than bspwm 0.9.12, and what it adds.
     wait. Tiled windows that the mouse swaps do
   - The focus follows the pointer only onto a window that has arrived
   - `query` and events have the new place from the start
+- `bspc config desktop_animation_duration 300` is not in bspwm. Desktops of a monitor
+  then slide sideways, from the right if the new one is later in `bspc query -D`, and
+  else from the left. The default is 0, for at once.
+  - Windows that are on both, such as sticky ones, stay where they are
+  - Another desktop on the way there goes on from where the windows are
+  - The focus follows the pointer only once the desktop has arrived
+  - A desktop with a fullscreen window does not slide, because river keeps it in place.
+    None does while the mouse drags a window
 - `bspc config lone_window_max_width 2000` is not in bspwm. The only tiled window
   on a desktop then gets no wider than that, with its borders, and stays in the
   middle. It takes its usual place once another one opens, and has the whole

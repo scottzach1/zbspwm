@@ -267,7 +267,8 @@ impl River {
             let Some(node) = window.and_then(|window| window.node) else {
                 continue;
             };
-            if self.locked {
+            // One on a desktop that slides away would bring it back.
+            if self.locked || !self.state.is_on_screen(node) {
                 continue;
             }
             if let Some(button) = pressed {
@@ -289,7 +290,9 @@ impl River {
                 }
             } else if (entered && moved) || awaited == Some(node) {
                 let glide = window.and_then(|window| window.glide);
-                if glide.is_some_and(|glide| glide.is_moving()) {
+                let monitor = self.state.monitor_of(node);
+                let slides = monitor.is_some_and(|id| self.slides.contains_key(&id));
+                if slides || glide.is_some_and(|glide| glide.is_moving()) {
                     // It may only pass below the pointer. There is another sequence
                     // when it arrives.
                     pointer.awaited = Some(node);

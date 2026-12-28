@@ -3,6 +3,7 @@
 mod draw;
 mod events;
 mod seat;
+mod slide;
 mod strip;
 mod window;
 
@@ -14,7 +15,7 @@ use wayland_client::QueueHandle;
 use wayland_client::protocol::wl_output::WlOutput;
 use wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_manager_v1::WpCursorShapeManagerV1;
 use zbspwm_core::{
-    Colored, Command, DesktopId, Effect, Event, NodeId, Placement, Rect, Screen, State,
+    Colored, Command, DesktopId, Effect, Event, MonitorId, NodeId, Placement, Rect, Screen, State,
 };
 use zbspwm_hotkeys::{Hotkeys, Key};
 
@@ -29,6 +30,7 @@ use crate::saved;
 use crate::socket::Answer;
 
 use seat::{REPEAT_INTERVAL, Seat};
+use slide::Slide;
 use strip::Mouse;
 use window::ManagedWindow;
 
@@ -67,6 +69,9 @@ struct Global {
     refresh: i32,
 }
 
+/// What a monitor shows, and where that is.
+type View = (MonitorId, DesktopId, Rect);
+
 pub struct River {
     queue: QueueHandle<Self>,
     manager: Option<RiverWindowManagerV1>,
@@ -99,9 +104,12 @@ pub struct River {
     /// The coloured places that belong to it.
     colored: Vec<Colored>,
     colored_glides: Vec<Glide>,
-    /// The desktop on each monitor, and where that is. Windows only move smoothly
-    /// while these stay the same.
-    view: Vec<(DesktopId, Rect)>,
+    /// Windows only move smoothly on their own while this stays the same.
+    view: Vec<View>,
+    /// The monitors that are on the way from one desktop to another.
+    slides: BTreeMap<MonitorId, Slide>,
+    /// The shown windows that slide with their desktop, on which monitor.
+    sliding: BTreeMap<NodeId, MonitorId>,
     /// When to draw moving windows again.
     next_frame: Option<Instant>,
     /// River was asked for a sequence to draw them in.
@@ -160,6 +168,8 @@ impl River {
             colored: Vec::new(),
             colored_glides: Vec::new(),
             view: Vec::new(),
+            slides: BTreeMap::new(),
+            sliding: BTreeMap::new(),
             next_frame: None,
             frame_is_due: false,
             painter: Painter::default(),
@@ -347,11 +357,11 @@ impl River {
             }
         }
         if !self.is_waiting() {
-            self.shown = self.state.placements();
-            self.colored = self.state.colored();
+            let shown = std::mem::replace(&mut self.shown, self.state.placements());
+            let colored = std::mem::replace(&mut self.colored, self.state.colored());
             // In this order, since the first needs to know how windows were shown, and
             // the second which ones are moving.
-            self.move_windows(is_dragging);
+            self.move_windows(is_dragging, (&shown, &colored));
             self.inform_windows();
         }
         self.update_focus();
