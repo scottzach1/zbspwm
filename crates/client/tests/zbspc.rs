@@ -1,4 +1,4 @@
-//! Runs `bspc` against a socket that this test answers.
+//! Runs `zbspc` against a socket that this test answers.
 #![allow(clippy::unwrap_used, reason = "a test may panic")]
 #![allow(clippy::disallowed_methods, reason = "a test may wait")]
 
@@ -18,14 +18,14 @@ struct Server {
 
 impl Server {
     fn new(test: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("bspc-{}-{test}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("zbspc-{}-{test}", std::process::id()));
         fs::create_dir(&dir).unwrap();
         let listener = UnixListener::bind(dir.join("zbspwm-wayland-7.sock")).unwrap();
         Self { dir, listener }
     }
 
-    fn bspc(&self) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_bspc"));
+    fn zbspc(&self) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_zbspc"));
         command
             .env_clear()
             .env("BSPWM_SOCKET", self.dir.join("zbspwm-wayland-7.sock"));
@@ -63,7 +63,7 @@ fn read(stream: &mut UnixStream) -> Vec<u8> {
 #[test]
 fn sends_the_arguments_and_prints_the_reply() {
     let server = Server::new("reply");
-    let mut command = server.bspc();
+    let mut command = server.zbspc();
     command.args(["config", "status_prefix", ""]);
     command.arg(OsStr::from_bytes(b"\xff"));
     let long = [b'x'; 20_000];
@@ -72,14 +72,14 @@ fn sends_the_arguments_and_prints_the_reply() {
     assert!(output.status.success());
     // Only the first byte of all tells about an error.
     assert_eq!(output.stdout, [b"one\n", &long[..], b"\x07\xfe"].concat());
-    let (_, output) = server.answer(server.bspc().arg("-x"), &[]);
+    let (_, output) = server.answer(server.zbspc().arg("-x"), &[]);
     assert!(output.status.success() && output.stdout.is_empty());
 }
 
 #[test]
 fn an_error_goes_to_stderr() {
     let server = Server::new("error");
-    let (_, output) = server.answer(server.bspc().arg("x"), &[b"\x07", b"no such ", b"thing\n"]);
+    let (_, output) = server.answer(server.zbspc().arg("x"), &[b"\x07", b"no such ", b"thing\n"]);
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(output.stderr, b"no such thing\n");
     assert!(output.stdout.is_empty());
@@ -88,7 +88,7 @@ fn an_error_goes_to_stderr() {
 #[test]
 fn finds_the_socket_and_says_why_it_cannot_work() {
     let server = Server::new("socket");
-    let mut command = server.bspc();
+    let mut command = server.zbspc();
     command
         .env("BSPWM_SOCKET", "")
         .env("XDG_RUNTIME_DIR", &server.dir)
@@ -98,12 +98,12 @@ fn finds_the_socket_and_says_why_it_cannot_work() {
     assert_eq!(command.output().unwrap().stdout, path.as_bytes());
     command.env_remove("WAYLAND_DISPLAY");
     let huge = "x".repeat(8192);
-    let mut missing = server.bspc();
+    let mut missing = server.zbspc();
     missing.env("BSPWM_SOCKET", "/nowhere").arg("x");
     for (command, reason) in [
         (&mut command, "not a Wayland session"),
-        (&mut server.bspc(), "No arguments given"),
-        (server.bspc().arg(huge), "too long"),
+        (&mut server.zbspc(), "No arguments given"),
+        (server.zbspc().arg(huge), "too long"),
         (&mut missing, "Failed to connect to /nowhere"),
     ] {
         let output = command.output().unwrap();
@@ -116,7 +116,7 @@ fn finds_the_socket_and_says_why_it_cannot_work() {
 #[test]
 fn prints_events_at_once_and_ends_with_their_reader() {
     let server = Server::new("events");
-    let mut command = server.bspc();
+    let mut command = server.zbspc();
     let mut child = command
         .args(["subscribe", "report"])
         .stdout(Stdio::piped())

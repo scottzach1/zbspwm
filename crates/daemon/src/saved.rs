@@ -96,9 +96,9 @@ impl Saved {
     }
 }
 
-/// Reads a file from `bspc wm -d`, and refuses one that the next zbspwm would not load.
+/// Reads a file from `zbspc wm -d`, and refuses one that the next zbspwm would not load.
 pub fn read(path: &Path) -> Result<String, String> {
-    // Nobody knows where zbspwm was started, and bspc does not tell where it is.
+    // Nobody knows where zbspwm was started, and zbspc does not tell where it is.
     if !path.is_absolute() {
         return Err("the path has to be absolute".into());
     }

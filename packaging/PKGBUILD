@@ -15,8 +15,6 @@ optdepends=(
 	'rofi: launcher'
 	'xdg-terminal-exec: choose the terminal that opens without hotkeys'
 )
-# Both have /usr/bin/bspc. That of zbspwm cannot control bspwm.
-conflicts=(bspwm)
 options=(!debug)
 source=("git+$url.git#tag=v$pkgver")
 sha256sums=(SKIP)
@@ -43,7 +41,10 @@ check() {
 package() {
 	cd "$pkgname"
 	export RUSTUP_TOOLCHAIN=stable
-	install -Dm755 -t "$pkgdir/usr/bin" target/release/zbspwm target/release/bspc
+	install -Dm755 -t "$pkgdir/usr/bin" target/release/zbspwm target/release/zbspc
+	# For scripts written for bspwm. Not in /usr/bin, where bspwm has its own.
+	install -d "$pkgdir/usr/lib/$pkgname/bin"
+	ln -s ../../../bin/zbspc "$pkgdir/usr/lib/$pkgname/bin/bspc"
 	# The notice has the licences of bspwm and sxhkd, and the files that of river.
 	install -Dm644 -t "$pkgdir/usr/share/licenses/$pkgname" LICENSE NOTICE protocol/*.xml
 

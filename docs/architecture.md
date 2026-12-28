@@ -5,7 +5,7 @@ How zbspwm is built, and why.
 ## Shape
 
 ```
- bspc ----socket----+                 +-- tree, focus history, desktops
+ zbspc ---socket----+                 +-- tree, focus history, desktops
  sxhkdrc bindings --+-> daemon -> core+-- selectors, rules
  river events ------+     ^        |  +-- layout
                           |        v
@@ -22,7 +22,7 @@ where windows go. If zbspwm dies, river and every application keep running.
 | `core` | Tree, layout, history, command parsing, state | Wayland, sockets, processes, time |
 | `hotkeys` | Reading `sxhkdrc`, and which command a key or chain runs | The same as `core` |
 | `daemon` | Event loop, river adapter, control socket, starting programs | Layout or focus policy |
-| `client` | The `bspc`-compatible command | Any logic beyond sending arguments |
+| `client` | The `zbspc` command, compatible with `bspc` | Any logic beyond sending arguments |
 
 In `core`, `State` in `state.rs` is what everything works on. The files next to it
 add to it by topic, such as `focus.rs`, `relocate.rs` and `query.rs`. In the daemon,
@@ -31,15 +31,15 @@ of preselections and tabs.
 
 ## Rules
 
-1. **One way in.** Every `bspc` command becomes a `Command`, handled by
-   `State::apply`. Hotkeys start a shell command, as in sxhkd, and any `bspc` in
+1. **One way in.** Every `zbspc` command becomes a `Command`, handled by
+   `State::apply`. Hotkeys start a shell command, as in sxhkd, and any `zbspc` in
    it comes back through the socket. River events call `State` methods directly.
 2. **Two ways out.** Lasting state, such as position, size, focus and
    visibility, is a snapshot that the daemon compares with what river already
    has. One-off actions, such as closing a window, are an `Effect` that the
    daemon queues until river allows it.
 3. **Never block.** River waits for zbspwm during a manage sequence and may hold
-   back input. Shell commands, saving state and slow `bspc` clients must not
+   back input. Shell commands, saving state and slow `zbspc` clients must not
    stop the event loop.
 4. **Proposed and actual size differ.** An application may ignore the size it is
    given. zbspwm proposes, river reports, and zbspwm clips or positions the result.
@@ -56,7 +56,7 @@ One or more render sequences follow each manage sequence, and a window that
 resizes itself causes more. They do not strictly alternate. Changing state
 outside the right sequence is a protocol error that disconnects zbspwm.
 
-A `bspc` command can arrive at any time. zbspwm updates `core`, replies at once, and
+A `zbspc` command can arrive at any time. zbspwm updates `core`, replies at once, and
 asks for a new manage sequence with `manage_dirty`. Until that starts, windows
 still have their old sizes, so **render sequences use the snapshot taken at the
 last manage sequence**, never the newer state in `core`.
@@ -73,7 +73,7 @@ last manage sequence**, never the newer state in `core`.
 
 River's development branch also has `river-workspace-v1`, which would publish
 desktops to any bar as `ext-workspace-v1`. No release includes it as of 0.5.2, so
-until one does, a bar reads `bspc subscribe report` through a small script.
+until one does, a bar reads `zbspc subscribe report` through a small script.
 
 ## Surviving a restart
 
@@ -101,9 +101,13 @@ earlier. [Security](security.md#what-we-defend-against) describes what zbspwm do
 
 ## Socket
 
-The wire format is bspwm's, so an existing `bspc` works when `BSPWM_SOCKET` names
+The wire format is bspwm's, so bspwm's `bspc` works when `BSPWM_SOCKET` names
 the socket. The path contains `$WAYLAND_DISPLAY`, so a nested zbspwm cannot control
 a running bspwm or another zbspwm. zbspwm opens it only after river accepts it.
+
+The package has a link named `bspc` to `zbspc` in `/usr/lib/zbspwm/bin`. zbspwm finds it
+from its own path, and puts that directory first in the `PATH` of what it starts. So
+scripts for bspwm work, and the package of bspwm keeps `/usr/bin/bspc`.
 
 ## Testing
 

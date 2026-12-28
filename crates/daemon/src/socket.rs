@@ -16,7 +16,7 @@ use rustix::process::getuid;
 use zbspwm_core::{Event, Topics};
 
 const FAILURE: u8 = 7;
-/// What bspc can send at most.
+/// What zbspc can send at most.
 const MAX_MESSAGE: usize = 8192;
 const MAX_CLIENTS: usize = 32;
 const PATIENCE: Duration = Duration::from_secs(2);

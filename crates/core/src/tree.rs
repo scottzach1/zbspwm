@@ -155,7 +155,7 @@ pub struct Presel {
 pub struct Flags {
     /// Only there to be selected.
     pub marked: bool,
-    /// `bspc node -c` leaves it open.
+    /// `zbspc node -c` leaves it open.
     pub locked: bool,
     /// New windows are not inserted here, if possible.
     pub private: bool,

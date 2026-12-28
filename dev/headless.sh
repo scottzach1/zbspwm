@@ -6,9 +6,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 [[ -n ${ZBSPWM_BUILT:-} ]] || cargo build --quiet --locked --bins --examples
-zbspwm=$PWD/target/debug/zbspwm
 window=$PWD/target/debug/examples/window
-# With the bspc from here, not one that is installed.
+# With the zbspc from here, not one that is installed.
 export PATH=$PWD/target/debug:$PATH
 if (($# == 0)); then
 	parts=(keys windows restarts monitors log)
@@ -50,7 +49,7 @@ eventually() {
 	fail "$what"
 }
 # On the shown desktop, where a tree of N windows has 2N - 1 nodes.
-windows() { [[ $(bspc query -N -d | wc -l) == $(($1 ? 2 * $1 - 1 : 0)) ]]; }
+windows() { [[ $(zbspc query -N -d | wc -l) == $(($1 ? 2 * $1 - 1 : 0)) ]]; }
 # Waits for a new zbspwm to take over the socket.
 socket_id() { stat -c '%i %y' "$BSPWM_SOCKET"; }
 replaced() {
@@ -70,7 +69,13 @@ unlock() {
 	eventually "the session did not unlock" grep -q unlocked "$dir/lock"
 }
 mouse() { target/debug/examples/pointer 1280 720 "$@"; }
-refused() { ! bspc "$@" 2>/dev/null; }
+refused() { ! zbspc "$@" 2>/dev/null; }
+
+# As in the package.
+mkdir -p "$dir/usr/bin" "$dir/usr/lib/zbspwm/bin"
+cp target/debug/{zbspwm,zbspc} "$dir/usr/bin"
+ln -s ../../../bin/zbspc "$dir/usr/lib/zbspwm/bin/bspc"
+zbspwm=$dir/usr/bin/zbspwm
 
 cat >"$dir/init" <<INIT
 #!/bin/sh
@@ -83,9 +88,11 @@ chmod +x "$dir/init"
 mkdir -p "$dir/config/sxhkd" "$dir/config/zbspwm"
 cat >"$dir/config/zbspwm/bspwmrc" <<BSPWMRC
 #!/bin/sh
+# As a script for bspwm would.
 bspc rule -a from-bspwmrc state=floating
 bspc config split_ratio 0.51
 bspc config split_ratio 0.5
+command -v bspc >"$dir/bspc"
 echo "\$1" >>"$dir/levels"
 BSPWMRC
 chmod +x "$dir/config/zbspwm/bspwmrc"
@@ -123,7 +130,7 @@ state=${BSPWM_SOCKET%.sock}.json
 eventually "zbspwm did not open its socket" test -S "$BSPWM_SOCKET"
 [[ $(stat -c %a "$BSPWM_SOCKET") == 600 ]] || fail "others can reach the socket"
 
-tree() { bspc query -T -d | jq 'del(.. | .title?)'; }
+tree() { zbspc query -T -d | jq 'del(.. | .title?)'; }
 # The colour of a place in the last picture, whose pixels follow a header with its size.
 at() {
 	local size
@@ -162,17 +169,17 @@ floats() {
 	local x y w h
 	read -r x y w h <<<"$(focused_window | jq -r '.client.floatingRectangle | "\(.x) \(.y) \(.width) \(.height)"')"
 	[[ $h != null && $((2 * (x - $1) + w + 3)) -ge 1281 && $((2 * (x - $1) + w + 3)) -le 1283 ]] || return 1
-	[[ $(bspc query --placements | jq -r '.[-1].rectangle | "\(.x) \(.y) \(.width) \(.height)"') == "$((x + 1)) $((y + 1)) $w $h" ]] || return 1
+	[[ $(zbspc query --placements | jq -r '.[-1].rectangle | "\(.x) \(.y) \(.width) \(.height)"') == "$((x + 1)) $((y + 1)) $w $h" ]] || return 1
 	grim -t ppm "$dir/screen"
 	[[ $(at "$x" "$y") == 00ff00 && $(at $((x + w + 1)) $((y + h + 1))) == 00ff00 ]]
 }
 focused() { [[ $(tree | jq .focusedNodeId) == "$1" ]]; }
 id_of() { tree | jq --arg name "$1" '.. | select(.client? != null and .client.className == $name).id'; }
-all() { bspc query -N -n .window | wc -l; }
+all() { zbspc query -N -n .window | wc -l; }
 all_windows() { [[ $(all) == "$1" ]]; }
 colours() {
-	bspc config focused_border_color "#00ff00"
-	bspc config normal_border_color "#ff0000"
+	zbspc config focused_border_color "#00ff00"
+	zbspc config normal_border_color "#ff0000"
 }
 open_three() {
 	for count in 1 2 3; do
@@ -189,23 +196,23 @@ open_five() {
 		eventually "window $count was not added" windows "$count"
 	done
 	colours
-	bspc monitor -d I II III
-	bspc node "$(id_of w2)" -f
+	zbspc monitor -d I II III
+	zbspc node "$(id_of w2)" -f
 	eventually "windows are not where the tree says" in_place 6
 }
 # One that has to stay as it is on a desktop that is not shown.
 open_floating() {
-	bspc desktop -f III
+	zbspc desktop -f III
 	"$window" 2>>"$dir/log" &
 	eventually "the window was not added to the third desktop" windows 1
-	bspc node -t floating
+	zbspc node -t floating
 	eventually "the window on the third desktop does not float" floats 0
 	floating=$(focused_window | jq .client)
-	bspc desktop -f I
+	zbspc desktop -f I
 	eventually "the third desktop is still on screen" in_place 6
 }
 still_floating() {
-	bspc desktop -f III
+	zbspc desktop -f III
 	eventually "the window on the third desktop is gone" windows 1
 	eventually "it does not float any more" floats 0
 	[[ $(focused_window | jq .client) == "$floating" ]] || fail "the floating window has changed"
@@ -232,9 +239,9 @@ test_log() {
 	eventually "the lazy window did not open" windows 4
 	lazy=$(id_of lazy)
 	for count in {0..11}; do
-		bspc node "$(id_of "w$((count % 3 + 1))")" -f
+		zbspc node "$(id_of "w$((count % 3 + 1))")" -f
 		sleep 0.15
-		bspc node "$lazy" -f
+		zbspc node "$lazy" -f
 		sleep 0.15
 	done
 	eventually "the log does not name a window that does not answer" logged 'warning: river waited [0-9]+ ms .*"lazy" 0x[0-9A-F]{8} \(new .*focus'
@@ -243,40 +250,40 @@ test_log() {
 	logged debug && fail "there are details that nobody wanted"
 	# River takes the focus from it for the lock screen. It answers a new size, so river
 	# does not wait for anything from before.
-	bspc wm --log debug
-	bspc node @/ -r 0.4
+	zbspc wm --log debug
+	zbspc node @/ -r 0.4
 	sleep 0.5
 	lock
 	eventually "the lock screen is not a reason" logged 'debug: sequence: .*for "lazy" 0x[0-9A-F]{8} \(focus\)$'
 	unlock
-	bspc node "$lazy" -c
+	zbspc node "$lazy" -c
 	eventually "the lazy window did not close" windows 3
 	# River refuses a second one, which has nothing to do with a crash.
 	"$zbspwm" 2>>"$dir/log" && fail "there are two window managers"
 	logged "error: another window manager" || fail "the log does not tell about the second one"
 	logged "info: .* after a crash" && fail "the log tells of a crash"
 
-	bspc rule -a rigid state=tiled
+	zbspc rule -a rigid state=tiled
 	"$window" --app-id rigid --rigid 2>>"$dir/log" &
 	eventually "the rigid window did not open" windows 4
 	# It gets a moment to take the size.
 	for other in w1 w2 w3; do
-		bspc node "$(id_of "$other")" -f
+		zbspc node "$(id_of "$other")" -f
 		sleep 0.2
 	done
 	eventually "the log does not name a window that keeps its size" logged 'warning: "rigid" 0x[0-9A-F]{8} stays at 696x493 instead of [0-9]+x[0-9]+ \(minimum 16x17, no maximum\)'
 	logged 'debug: "rigid" opens, .*state=tiled' || fail "the log does not tell the rules"
 	logged 'debug: sequence: .*"w1" 0x[0-9A-F]{8} \(.*focus' || fail "the log does not tell the sequences"
-	bspc wm --log normal
+	zbspc wm --log normal
 	sleep 0.3
 	count=$(times_logged debug)
-	bspc node last -f
+	zbspc node last -f
 	sleep 0.3
 	[[ $(times_logged debug) == "$count" ]] || fail "the details do not stop"
 	[[ $(times_logged 'warning: "rigid"') == 1 ]] || fail "the log repeats the size"
 	refused wm --log loud || fail "an unknown level was accepted"
 	old=$(socket_id)
-	bspc wm -r
+	zbspc wm -r
 	eventually "zbspwm did not restart" replaced
 	logged "info: version .* starts again after a restart" || fail "the log does not tell the restart"
 }
@@ -301,7 +308,7 @@ test_keys() {
 	# Even when the layout could not be saved. The windows come back in another order.
 	rm "$state"
 	old=$(socket_id)
-	bspc wm -r
+	zbspc wm -r
 	eventually "zbspwm did not restart" replaced
 	eventually "windows were lost on the lock screen" windows 4
 	wtype -M alt -k Return -m alt
@@ -317,7 +324,7 @@ test_keys() {
 	refused node -f nonsense || fail "a wrong command was accepted"
 	colours
 	eventually "windows are not where the tree says" in_place 6
-	bspc node -f west
+	zbspc node -f west
 	[[ $(class) == w* ]] || fail "the focus is on $(class)"
 	eventually "the borders do not show the focus" in_place 6
 	keyboard first
@@ -326,9 +333,9 @@ test_keys() {
 	refused node @/ -R 90 -f @/1/1/1/1/1 || fail "five windows are not that deep"
 	sleep 0.5
 	in_place 6 || fail "half of a command is not on screen"
-	bspc node @/ -R -90
+	zbspc node @/ -R -90
 	before=$(tree)
-	bspc node -s east
+	zbspc node -s east
 	[[ $(tree) != "$before" ]] || fail "the swap did nothing"
 	eventually "the swap is not on screen" in_place 6
 	keyboard second
@@ -379,7 +386,7 @@ test_keys() {
 	press -M logo -k z -m logo
 	old=$(socket_id)
 	wlr-randr --output HEADLESS-1 --off
-	bspc wm -r
+	zbspc wm -r
 	eventually "zbspwm did not restart in a chain" replaced
 	eventually "the windows were not found without a monitor" classes
 	wlr-randr --output HEADLESS-1 --on
@@ -392,7 +399,7 @@ black() {
 	grim -t ppm "$dir/screen"
 	[[ $(tail -c +17 "$dir/screen" | od -An -v -tx1 | tr -d ' \n0' | wc -c) == 0 ]]
 }
-on() { [[ $(bspc query -D -d --names) == "$1" ]]; }
+on() { [[ $(zbspc query -D -d --names) == "$1" ]]; }
 reports() { [[ $(cut -d: -f2-5 "$dir/reports" | tr '\n' ' ') == "$1" ]]; }
 in_place_alone() {
 	local x1 y1 x2 y2
@@ -450,7 +457,7 @@ to_place() {
 	read -r x y <<<"$(tree | jq -r --argjson id "$node" '.. | select(.id? == $id).rectangle | "\(.x + 30) \(.y + 30)"')"
 }
 is_empty() { grim -t ppm "$dir/screen" && [[ $(at "$x" "$y") != 00ff00 ]]; }
-padding() { [[ $(bspc query -T -m | jq -c .padding) == "{\"bottom\":0,\"left\":0,\"right\":0,\"top\":$1}" ]]; }
+padding() { [[ $(zbspc query -T -m | jq -c .padding) == "{\"bottom\":0,\"left\":0,\"right\":0,\"top\":$1}" ]]; }
 # One that shares the keyboard keeps it until another window gets the focus.
 open_bar() {
 	: >"$dir/bar"
@@ -467,7 +474,7 @@ moves() {
 	local before ratio
 	before=$(corner_right "$1")
 	ratio=$(tree | jq '.root.splitRatio')
-	bspc node @/ -r "$([[ $ratio == 0.3 ]] && echo 0.7 || echo 0.3)"
+	zbspc node @/ -r "$([[ $ratio == 0.3 ]] && echo 0.7 || echo 0.3)"
 	between "$before" "$(corner_right "$1")"
 }
 # Whether it ends somewhere between two such places.
@@ -484,7 +491,7 @@ has_colour() {
 }
 # While the desktop with the blue window comes, the one before is still there.
 slides() {
-	bspc desktop -f "$1"
+	zbspc desktop -f "$1"
 	sleep 0.15
 	grim -t ppm "$dir/slide"
 	has_colour "$dir/slide" 0000ff "$2" "$3" "$4" && has_colour "$dir/slide" 404040 "$2" "$3" "$4"
@@ -545,145 +552,145 @@ tabs_look() {
 # Desktops, states, rules, bars and the mouse.
 test_windows() {
 	open_five
-	[[ $(bspc query -D --names | tr '\n' ' ') == "I II III " ]] || fail "the desktops have the wrong names"
+	[[ $(zbspc query -D --names | tr '\n' ' ') == "I II III " ]] || fail "the desktops have the wrong names"
 	# What a bar reads. It ends by itself after the fifth report.
-	bspc subscribe report -c 5 >"$dir/reports" &
+	zbspc subscribe report -c 5 >"$dir/reports" &
 	bar=$!
 	eventually "there was no first report" reports "OI:fII:fIII:LT "
 	before=$(tree)
-	bspc desktop -f ^2
+	zbspc desktop -f ^2
 	eventually "the windows of the first desktop are still on screen" black
 	[[ $(tree | jq .root) == null ]] || fail "the second desktop has windows"
-	bspc desktop -f last
+	zbspc desktop -f last
 	[[ $(tree) == "$before" ]] || fail "the first desktop changed"
 	eventually "the windows of the first desktop did not come back" in_place 6
 	keyboard back
-	bspc node -d II --follow
+	zbspc node -d II --follow
 	on II || fail "the desktop did not follow the window"
 	eventually "the window is not alone on the second desktop" in_place_alone
 	keyboard alone
-	bspc node -d I --follow
+	zbspc node -d I --follow
 	eventually "the window did not come back" in_place 6
 
-	bspc node -t floating
+	zbspc node -t floating
 	eventually "the window does not float in the middle" floats 0
 	keyboard floating
-	bspc node -v 40 -30
+	zbspc node -v 40 -30
 	eventually "the floating window did not move" floats 40
 	fullscreen && fail "there is no gap to tell fullscreen by"
-	bspc node -t fullscreen
+	zbspc node -t fullscreen
 	eventually "the window is not fullscreen" fullscreen
-	bspc node -f last
+	zbspc node -f last
 	eventually "the window is still fullscreen without the focus" not_fullscreen
-	bspc node -f last
+	zbspc node -f last
 	eventually "the window does not float again" floats 40
 	# In its place in the layout, but not larger than it was.
-	bspc node -v 0 1 -z right -500 0 -z bottom 0 -350 -t pseudo_tiled
+	zbspc node -v 0 1 -z right -500 0 -z bottom 0 -350 -t pseudo_tiled
 	eventually "the window is not in the center of its place" pseudo_tiled
-	bspc node -t tiled
+	zbspc node -t tiled
 	eventually "the window is not back in the layout" in_place 6
 	"$window" --fullscreen 2>>"$dir/log" &
 	eventually "a window cannot open fullscreen" fullscreen
 	[[ $(focused_window | jq -r .client.state) == fullscreen ]] || fail "the tree does not say fullscreen"
 	press_until not_fullscreen || fail "a window cannot leave fullscreen"
 	press_until fullscreen || fail "a window cannot become fullscreen again"
-	bspc node -c
+	zbspc node -c
 	eventually "the fullscreen window did not close" in_place 6
-	bspc desktop -l monocle
+	zbspc desktop -l monocle
 	eventually "the window does not fill the desktop" monocle
-	bspc desktop -l next
+	zbspc desktop -l next
 	eventually "the windows are not next to each other again" in_place 6
 
 	# A hidden window leaves its room to the others.
 	count=$(tree | jq '[.. | select(.client? != null)] | length')
-	bspc node -g hidden
+	zbspc node -g hidden
 	hidden_one || fail "no window is hidden"
 	eventually "the others do not fill the room of the hidden window" in_place 6 8
-	bspc node any.hidden.window -g hidden=off
-	bspc node last -f
+	zbspc node any.hidden.window -g hidden=off
+	zbspc node last -f
 	eventually "the hidden window did not come back" in_place 6
 	windows "$count" || fail "hiding a window closed one"
 
 	# A preselection colours the place of the next window, below floating ones and
 	# without catching clicks. In the left half, a floating one does not cover it.
-	bspc node -s biggest.local.window
+	zbspc node -s biggest.local.window
 	read -r node other <<<"$(tree | jq -r '.focusedNodeId as $f
 		| "\($f) \(first(.. | select(.client? != null and .id != $f)).id)"')"
-	bspc config presel_feedback_color '#0000ff'
-	bspc node "$node" -p east -o 0.75
+	zbspc config presel_feedback_color '#0000ff'
+	zbspc node "$node" -p east -o 0.75
 	read -r x y <<<"$(focused_window | jq -r '.rectangle | "\(.x + .width - 30) \(.y + 30)"')"
 	eventually "the preselection has no colour" looks 0000ff
-	bspc node "$other" -f
+	zbspc node "$other" -f
 	mouse "$x,$y" +left -left
 	eventually "a click did not get through the preselection" focused "$node"
-	bspc node "$node" -p west
+	zbspc node "$node" -p west
 	eventually "the preselection did not move" looks_not 0000ff
 	to_place
 	eventually "the moved preselection has no colour" looks 0000ff
-	bspc node "$other" -t fullscreen -f
+	zbspc node "$other" -t fullscreen -f
 	to_place
 	sleep 0.3
 	eventually "the preselection is above a fullscreen window" looks_not 0000ff
-	bspc node "$other" -t floating
+	zbspc node "$other" -t floating
 	eventually "the preselection is not back" looks 0000ff
 	read -r left top <<<"$(tree | jq -r --argjson id "$other" '.. | select(.id? == $id and .client?).client.floatingRectangle | "\(.x) \(.y)"')"
-	bspc node "$other" -v $((x - left - 20)) $((y - top - 20))
+	zbspc node "$other" -v $((x - left - 20)) $((y - top - 20))
 	eventually "the preselection is above a floating window" looks_not 0000ff
-	bspc node "$other" -t tiled
+	zbspc node "$other" -t tiled
 	to_place
 	eventually "the preselection is not back in the layout" looks 0000ff
-	bspc node "$node" -f
-	bspc wm -r
+	zbspc node "$node" -f
+	zbspc wm -r
 	eventually "the preselection did not survive a restart" looks 0000ff
-	bspc node "$node" -p cancel
+	zbspc node "$node" -p cancel
 	eventually "a cancelled preselection is still there" looks_not 0000ff
 
 	# Rules, with a hidden window that is on whichever desktop is shown. The windows
 	# that follow have wishes instead.
-	bspc rule -a dropdown sticky=on state=floating hidden=on
-	[[ $(bspc rule -l | tail -n 1) == "dropdown:*:* => sticky=on state=floating hidden=on" ]] || fail "the rule is not listed"
+	zbspc rule -a dropdown sticky=on state=floating hidden=on
+	[[ $(zbspc rule -l | tail -n 1) == "dropdown:*:* => sticky=on state=floating hidden=on" ]] || fail "the rule is not listed"
 	before=$(tree | jq .focusedNodeId)
 	"$window" --app-id dropdown 2>>"$dir/log" &
 	eventually "the dropdown window did not open" windows $((count + 1))
 	[[ $(tree | jq .focusedNodeId) == "$before" ]] || fail "a hidden window took the focus"
-	bspc desktop -f II
-	bspc scratchpad dropdown
+	zbspc desktop -f II
+	zbspc scratchpad dropdown
 	eventually "the dropdown window does not float in the middle" floats 0
 	read -r x y <<<"$(focused_window | jq -r '.client.floatingRectangle | "\(.x) \(.y)"')"
-	bspc scratchpad dropdown
+	zbspc scratchpad dropdown
 	hidden_one || fail "the dropdown window is not hidden"
 	eventually "the dropdown window is still on screen" is_empty
 	# A tiled window can be above one that floats.
 	"$window" 2>>"$dir/log" &
 	eventually "a window did not open on the second desktop" windows 2
 	node=$(tree | jq .focusedNodeId)
-	bspc scratchpad dropdown
+	zbspc scratchpad dropdown
 	eventually "the dropdown window is not above the others" floats 0
-	bspc node "$node" -f
+	zbspc node "$node" -f
 	eventually "the dropdown window does not stay above the others" looks ff0000
-	bspc node "$node" -l above
+	zbspc node "$node" -l above
 	eventually "a window in the highest layer is below another" looks_not ff0000
 	# Nor does a fullscreen window cover it, as river would do by itself.
-	bspc node any.sticky -t fullscreen
-	bspc node "$node" -f
+	zbspc node any.sticky -t fullscreen
+	zbspc node "$node" -f
 	eventually "a fullscreen window covers one in a higher layer" on_top
-	bspc node any.sticky -f
+	zbspc node any.sticky -f
 	eventually "a window in the highest layer went away with the focus" on_top ff0000
-	bspc node any.sticky -t floating
-	bspc node "$node" -f
-	bspc node "$node" -l normal
+	zbspc node any.sticky -t floating
+	zbspc node "$node" -f
+	zbspc node "$node" -l normal
 	eventually "a window is still in the highest layer" looks ff0000
-	bspc node "$node" -c
+	zbspc node "$node" -c
 	eventually "the window on the second desktop did not close" windows 1
-	bspc scratchpad dropdown
+	zbspc scratchpad dropdown
 	hidden_one || fail "the dropdown window is not hidden again"
-	bspc scratchpad dropdown
+	zbspc scratchpad dropdown
 	eventually "the dropdown window did not come back" floats 0
-	! bspc scratchpad missing 2>/dev/null || fail "a missing scratchpad is no error"
-	bspc node -c
+	! zbspc scratchpad missing 2>/dev/null || fail "a missing scratchpad is no error"
+	zbspc node -c
 	eventually "the dropdown window did not close" windows 0
-	bspc desktop -f I
-	bspc rule -r dropdown
+	zbspc desktop -f I
+	zbspc rule -r dropdown
 	exec {windows}> >(target/debug/examples/windows)
 	eventually "the windows with wishes did not open" windows $((count + 3))
 	modes=$(tree | jq -r '.. | select(.client? != null) | "\(.client.className) \(.client.state)"' | grep -E '^(parent|dialog|fixed)' | sort | tr '\n' ' ')
@@ -692,19 +699,19 @@ test_windows() {
 	eventually "the windows with wishes did not close" in_place 6
 
 	before=$(tree | jq .focusedNodeId)
-	bspc node "$(id_of w1)" -f
+	zbspc node "$(id_of w1)" -f
 	open_bar shared
 	wtype -s 100 x
 	eventually "the bar did not get the keyboard" typed 1
 	# This starts a manage sequence, but does not move the focus.
-	bspc config split_ratio 0.5
+	zbspc config split_ratio 0.5
 	wtype -s 100 x
 	eventually "the bar lost the keyboard" typed 2
-	bspc node "$(id_of w2)" -f
+	zbspc node "$(id_of w2)" -f
 	keyboard after-bar
 	typed 2 || fail "the bar and a window got the same keys"
 	old=$(socket_id)
-	bspc wm -r
+	zbspc wm -r
 	eventually "zbspwm did not restart" replaced
 	padding 30 || fail "the bar has no space after a restart"
 	eventually "windows are below the bar after a restart" in_place 6
@@ -714,7 +721,7 @@ test_windows() {
 	open_bar shared
 	wtype -s 100 x
 	eventually "the bar did not get the keyboard again" typed 1
-	bspc node -f focused
+	zbspc node -f focused
 	keyboard same-window
 	exec {bar_input}>&-
 	eventually "the bar did not close" padding 0
@@ -726,30 +733,30 @@ test_windows() {
 	exec {bar_input}>&-
 	eventually "the bar did not close" padding 0
 	open_bar exclusive
-	bspc node "$(id_of w1)" -f
+	zbspc node "$(id_of w1)" -f
 	wtype -s 100 x
 	eventually "the bar lost the keyboard to a window" typed 1
 	exec {bar_input}>&-
 	eventually "the bar did not close" padding 0
 	keyboard without-bar
-	bspc node "$before" -f
+	zbspc node "$before" -f
 
 	before=$(tree | jq .focusedNodeId)
 	read -r w1 w2 w3 <<<"$(id_of w1) $(id_of w2) $(id_of w3)"
 	mouse "$(corner_of "$w1" 40)" "$(corner_of "$w2" 40)" "$(corner_of "$w1" 40)"
 	focused "$before" || fail "the pointer moved the focus without being asked to"
-	bspc config focus_follows_pointer true
+	zbspc config focus_follows_pointer true
 	mouse "$(corner_of "$w2" 40)" "$(corner_of "$w1" 40)"
 	eventually "the focus did not follow the pointer" focused "$w1"
 	keyboard pointed
 	# Now w2 comes to the pointer.
-	bspc node "$w1" -s "$w2"
-	bspc node "$w3" -f
+	zbspc node "$w1" -s "$w2"
+	zbspc node "$w3" -f
 	eventually "the windows were not swapped" in_place 6
 	sleep 0.3
 	focused "$w3" || fail "a window that came to the pointer took the focus"
 	old=$(socket_id)
-	bspc wm -r
+	zbspc wm -r
 	eventually "zbspwm did not restart" replaced
 	eventually "the windows are gone after a restart" in_place 6
 	sleep 0.3
@@ -760,7 +767,7 @@ test_windows() {
 	hold "$from" +left "$to" -left
 	eventually "the mouse did not swap two windows" swapped
 	eventually "the swapped windows are not in place" in_place 6
-	bspc node "$w3" -t floating -f -v 60 60 -z right -100 0 -z bottom 0 -50
+	zbspc node "$w3" -t floating -f -v 60 60 -z right -100 0 -z bottom 0 -50
 	IFS=, read -r x y <<<"$(jq -r '"\(.x + 50),\(.y + 50)"' <<<"$(place)")"
 	goal=$(place | jq -c '.x += 30 | .y -= 20')
 	old=$(place)
@@ -781,30 +788,30 @@ test_windows() {
 	eventually "the mouse did not resize a floating window" moved "$goal"
 	# A hotkey has the middle button instead of the action that is the default, and
 	# the button does not repeat.
-	bspc subscribe pointer_action >"$dir/actions" &
+	zbspc subscribe pointer_action >"$dir/actions" &
 	listener=$!
 	hold "$from" +middle "$to" -middle
 	eventually "a mouse button did not run its hotkey" clicked clicked
 	kill "$listener"
 	[[ ! -s $dir/actions ]] || fail "the middle button also resized a window"
-	bspc node "$w3" -t tiled
-	bspc config focus_follows_pointer false
-	bspc node "$before" -f
+	zbspc node "$w3" -t tiled
+	zbspc config focus_follows_pointer false
+	zbspc node "$before" -f
 	eventually "the windows are not back in the layout" in_place 6
 
 	# Tabs share a place, below a strip with a part for each. Only one is on screen
 	# and gets the keyboard.
-	bspc node "$w1" -f
-	bspc node --tab "$w2"
+	zbspc node "$w1" -f
+	zbspc node --tab "$w2"
 	eventually "the last tab is not the one on screen" tabs_look ff0000 00ff00
 	keyboard last-tab
-	bspc node -f next.same_tabs.window
+	zbspc node -f next.same_tabs.window
 	focused "$w2" || fail "the next tab does not have the focus"
 	eventually "the other tab is not on screen" tabs_look 00ff00 ff0000
 	keyboard first-tab
 	# The mouse chooses one on the strip, from another window too.
 	read -r y left right <<<"$(tree | jq -r '.. | select(.tabbed?).rectangle | "\(.y + 3) \(.x + 20) \(.x + .width - 27)"')"
-	bspc node "$w3" -f
+	zbspc node "$w3" -f
 	mouse "$right,$y" +left -left
 	eventually "a click did not choose a tab" focused "$w1"
 	eventually "the clicked tab is not on screen" tabs_look ff0000 00ff00
@@ -814,31 +821,31 @@ test_windows() {
 	"$window" --app-id third-tab 2>>"$dir/log" &
 	eventually "the window for a third tab did not open" windows 6
 	third=$(id_of third-tab)
-	bspc node "$third" --tab "$w1"
-	bspc node "$w2" -f
+	zbspc node "$third" --tab "$w1"
+	zbspc node "$w2" -f
 	mouse "$left,$y" wheel:2
 	eventually "two notches did not skip a tab" focused "$third"
 	mouse "$left,$y" wheel:1 wheel:1
 	eventually "the wheel did not go around" focused "$w1"
-	bspc node "$third" -c
+	zbspc node "$third" -c
 	eventually "the third tab did not close" windows 5
 	mouse "$left,$y" +left -left
 	eventually "the first tab is not on screen again" tabs_look 00ff00 ff0000
 	old=$(socket_id)
-	bspc wm -r
+	zbspc wm -r
 	eventually "zbspwm did not restart with tabs" replaced
 	eventually "the tabs did not survive a restart" tabs_look 00ff00 ff0000
 	keyboard same-tab
-	bspc node --untab
+	zbspc node --untab
 	eventually "the windows are not next to each other without tabs" in_place 6
 
 	# Smoothly, windows are on their way first. One that gets smaller is cut off
 	# until it arrives, and only then draws less.
-	bspc config animation_duration 1000
-	bspc node "$w1" -f
+	zbspc config animation_duration 1000
+	zbspc node "$w1" -f
 	eventually "no window is on its way" moves "$w1"
 	eventually "the windows did not arrive" in_place 6
-	bspc config focus_follows_pointer true
+	zbspc config focus_follows_pointer true
 	# Not for five seconds, since each takes two.
 	for try in {1..5}; do
 		! swaps || break
@@ -847,50 +854,50 @@ test_windows() {
 	done
 	eventually "the swapped windows did not arrive" in_place 6
 	focused "$w1" || fail "a window that passed below the pointer took the focus"
-	bspc config focus_follows_pointer false
+	zbspc config focus_follows_pointer false
 	# Without a duration they are there in the next picture.
-	bspc config animation_duration 0
-	bspc node @/ -r 0.5
+	zbspc config animation_duration 0
+	zbspc node @/ -r 0.5
 	sleep 0.2
 	in_place 6 || fail "the windows are still on their way"
 
 	# Desktops slide next to each other. The mouse does not bring back the one that
 	# leaves.
-	bspc desktop -f II
+	zbspc desktop -f II
 	"$window" --app-id blue --color 0000ff 2>>"$dir/log" &
 	eventually "the blue window did not open" windows 1
-	bspc desktop -f I
+	zbspc desktop -f I
 	eventually "the first desktop is not on screen" in_place 6
-	bspc config desktop_animation_duration 1000
-	bspc config focus_follows_pointer true
+	zbspc config desktop_animation_duration 1000
+	zbspc config focus_follows_pointer true
 	for try in {1..5}; do
 		! slides II 1280 0 1280 || break
 		((try < 5)) || fail "the desktops do not slide"
 		sleep 1.2
-		bspc desktop -f I
+		zbspc desktop -f I
 		sleep 1.2
 	done
 	mouse 60,300 90,300 120,300
 	on II || fail "the mouse brought the old desktop back"
 	eventually "the second desktop did not arrive" in_place 6 2
 	[[ $(class) == blue ]] || fail "the window that arrived does not have the focus"
-	bspc desktop -f I
-	bspc desktop -f II
-	bspc desktop -f I
+	zbspc desktop -f I
+	zbspc desktop -f II
+	zbspc desktop -f I
 	eventually "the desktop did not come back after turning around" in_place 6
-	bspc config focus_follows_pointer false
-	bspc config desktop_animation_duration 0
-	bspc node "$(bspc query -N -n .window -d II)" -c
+	zbspc config focus_follows_pointer false
+	zbspc config desktop_animation_duration 0
+	zbspc node "$(zbspc query -N -n .window -d II)" -c
 
-	# Not all bspc commands change what a bar reads.
-	bspc desktop -f III
+	# Not all zbspc commands change what a bar reads.
+	zbspc desktop -f III
 	all="OI:fII:fIII:LT oI:FII:fIII:LT OI:fII:fIII:LT oI:OII:fIII:LT OI:fII:fIII:LT "
 	eventually "the bar has the wrong reports" reports "$all"
 	wait "$bar" || fail "the bar did not end well"
 }
 
 # The start script learns what kind of start it is, and its rules are not doubled.
-levels() { [[ $(tr '\n' ' ' <"$dir/levels") == "$1" && $(bspc rule -l) == "from-bspwmrc:*:* => state=floating" ]]; }
+levels() { [[ $(tr '\n' ' ' <"$dir/levels") == "$1" && $(zbspc rule -l) == "from-bspwmrc:*:* => state=floating" ]]; }
 # A new zbspwm has to find the same tree, focus and settings.
 same_tree() { [[ $(tree) == "$before" ]]; }
 crash() {
@@ -912,18 +919,19 @@ test_restarts() {
 	open_five
 	open_floating
 	levels "0 " || fail "bspwmrc did not run at each start"
+	[[ $(cat "$dir/bspc") == "$dir/usr/lib/zbspwm/bin/bspc" ]] || fail "bspwmrc has another bspc"
 	: >"$dir/levels"
-	bspc config window_gap 20
-	bspc node -f west
+	zbspc config window_gap 20
+	zbspc node -f west
 	before=$(tree)
 	[[ $before == *'"identifier"'* ]] || fail "the tree has no identifiers"
 	old=$(socket_id)
 	# Both wait while zbspwm is frozen, so that the second comes before the restart.
 	kill -STOP "$(cat "$dir/pid")"
-	bspc wm -r &
+	zbspc wm -r &
 	restart=$!
 	sleep 0.2
-	bspc node -c 2>/dev/null &
+	zbspc node -c 2>/dev/null &
 	late=$!
 	sleep 0.2
 	kill -CONT "$(cat "$dir/pid")"
@@ -934,7 +942,7 @@ test_restarts() {
 	eventually "bspwmrc did not run after a restart" levels "3 "
 	wtype -M alt -k Return -m alt
 	eventually "the hotkey did not survive a restart" windows 6
-	bspc node -c
+	zbspc node -c
 	eventually "a window did not close after a restart" windows 5
 	before=$(tree)
 	meanwhile=(true)
@@ -995,7 +1003,7 @@ test_restarts() {
 	unlock
 	wtype -M alt -k Return -m alt
 	eventually "the hotkey did not come back after the lock screen" all_windows $((count + 1))
-	bspc node -c
+	zbspc node -c
 	eventually "the window from after the lock screen did not close" all_windows "$count"
 	meanwhile=(cp "$dir/kept" "$state")
 	crash
@@ -1006,8 +1014,8 @@ test_restarts() {
 
 	# A layout can be kept in a file.
 	before=$(tree)
-	bspc wm -d >"$dir/layout"
-	bspc node @/ -R 90
+	zbspc wm -d >"$dir/layout"
+	zbspc node @/ -R 90
 	[[ $(tree) != "$before" ]] || fail "the layout did not change"
 	mkfifo "$dir/pipe"
 	echo '{"name":"other"}' >"$dir/other"
@@ -1015,7 +1023,7 @@ test_restarts() {
 		refused wm -l "$file" || fail "$file was loaded"
 	done
 	old=$(socket_id)
-	bspc wm -l "$dir/layout"
+	zbspc wm -l "$dir/layout"
 	eventually "zbspwm did not load a layout" replaced
 	eventually "the layout from a file is another one" same_tree
 	still_floating
@@ -1032,9 +1040,9 @@ test_restarts() {
 
 refusals() { [[ $(wc -l <"$dir/crowd") == $((others + 20)) ]]; }
 # A second monitor, to the right of the first and smaller.
-monitors() { [[ $(bspc query -M --names | tr '\n' ' ') == "$1" ]]; }
-padding_on() { [[ $(bspc query -T -m "$1" | jq .padding.top) == "$2" ]]; }
-on_monitor() { [[ $(bspc query -N -n .window -m "$1" | wc -l) == "$2" ]]; }
+monitors() { [[ $(zbspc query -M --names | tr '\n' ' ') == "$1" ]]; }
+padding_on() { [[ $(zbspc query -T -m "$1" | jq .padding.top) == "$2" ]]; }
+on_monitor() { [[ $(zbspc query -N -n .window -m "$1" | wc -l) == "$2" ]]; }
 blue() { grim -t ppm "$dir/screen" && [[ $(at "$1" "$2") == 0000ff ]]; }
 gone() { ! kill -0 "$river"; }
 
@@ -1044,7 +1052,7 @@ test_monitors() {
 	open_floating
 	count=4
 	# More windows than fit. The rest have to close, and only they.
-	bspc desktop -f II
+	zbspc desktop -f II
 	exec {crowd}> >(target/debug/examples/crowd 520 >"$dir/crowd")
 	others=$(all)
 	eventually "there is not the most possible number of windows" all_windows 500
@@ -1052,19 +1060,19 @@ test_monitors() {
 	all_windows 500 || fail "a window with room has closed"
 	exec {crowd}>&-
 	eventually "the many windows did not close" all_windows "$others"
-	bspc desktop -f I
+	zbspc desktop -f I
 
 	# This one is stuck, and ignores being asked to close.
 	"$window" --app-id stubborn 2>>"$dir/log" &
 	stubborn=$!
 	eventually "the stubborn window did not open" windows $((count + 2))
 	kill -STOP "$stubborn"
-	bspc node -c
+	zbspc node -c
 	sleep 0.5
 	windows $((count + 2)) || fail "a stuck program closed its window"
-	bspc node -g locked=on
+	zbspc node -g locked=on
 	refused node -c || fail "a locked window was closed"
-	bspc node -k
+	zbspc node -k
 	status=0
 	wait "$stubborn" || status=$?
 	stubborn=
@@ -1076,42 +1084,42 @@ test_monitors() {
 	eventually "the launched window did not open" windows $((count + 2))
 	exec {launcher}>&-
 	while kill -0 "$launched" 2>/dev/null; do sleep 0.05; done
-	if bspc node -k 2>"$dir/error"; then fail "a program that has ended was killed"; fi
+	if zbspc node -k 2>"$dir/error"; then fail "a program that has ended was killed"; fi
 	grep -q "already ended" "$dir/error" || fail "it does not say that the program has ended"
 	windows $((count + 2)) || fail "the launched window is gone"
-	bspc node -c
+	zbspc node -c
 	eventually "the launched window did not close" windows $((count + 1))
 
 	for count in 4 3; do
-		bspc node -c
+		zbspc node -c
 		eventually "a window did not close" windows "$count"
 	done
-	bspc node @/ -c
+	zbspc node @/ -c
 	eventually "the windows below the root did not close" windows 0
 	[[ $(tree | jq .root) == null ]] || fail "the tree is not empty"
 
 	# Other events. The one who asked for two of them leaves by itself.
-	bspc subscribe -c 2 node_add node_remove pointer_action >"$dir/events" &
+	zbspc subscribe -c 2 node_add node_remove pointer_action >"$dir/events" &
 	listener=$!
-	bspc subscribe node_focus >"$dir/focus" &
-	bspc desktop -f I
+	zbspc subscribe node_focus >"$dir/focus" &
+	zbspc desktop -f I
 	sleep 0.2
 	"$window" --app-id heard 2>>"$dir/log" &
 	eventually "the window to hear of did not open" windows 1
 	id=$(printf '0x%08X' "$(id_of heard)")
 	eventually "nothing tells that a window has opened" grep -q "^node_add .* $id$" "$dir/events"
 	eventually "nothing tells that it has the focus" grep -q "^node_focus .* $id$" "$dir/focus"
-	bspc node -c
+	zbspc node -c
 	eventually "nothing tells that a window has closed" grep -q "^node_remove .* $id$" "$dir/events"
 	wait "$listener" || fail "the subscription did not end well"
 	[[ $(wc -l <"$dir/events") == 2 ]] || fail "there were other events than two"
 
 	monitors "HEADLESS-1 " || fail "the monitor has the wrong name"
-	bspc desktop -f I
+	zbspc desktop -f I
 	wlr-randr --output HEADLESS-2 --on --custom-mode 1000x600 --pos 1280,0
 	eventually "the second monitor was not added" monitors "HEADLESS-1 HEADLESS-2 "
-	bspc monitor -f HEADLESS-2
-	bspc monitor -d IV V
+	zbspc monitor -f HEADLESS-2
+	zbspc monitor -d IV V
 	# Bars without a wish go where the focus is.
 	exec {bar_input}> >(target/debug/examples/bar shared >"$dir/bar")
 	eventually "the bar is not on the focused monitor" padding_on HEADLESS-2 30
@@ -1123,53 +1131,53 @@ test_monitors() {
 	on_monitor HEADLESS-2 1 || fail "the window is on the wrong monitor"
 	eventually "the window is not where the tree says on the second monitor" in_place 6 2
 	# What slides away from there does not cross the first monitor.
-	bspc desktop -f V
+	zbspc desktop -f V
 	"$window" 2>>"$dir/log" &
 	eventually "the window on the other desktop did not open" windows 1
-	bspc config desktop_animation_duration 1000
+	zbspc config desktop_animation_duration 1000
 	for try in {1..5}; do
 		! slides IV 2280 1280 2280 || break
 		((try < 5)) || fail "the desktops of the second monitor do not slide"
 		sleep 1.2
-		bspc desktop -f V
+		zbspc desktop -f V
 		sleep 1.2
 	done
 	sleep 1.2
-	bspc desktop -f V
+	zbspc desktop -f V
 	sleep 0.15
 	grim -t ppm "$dir/slide"
 	if has_colour "$dir/slide" 0000ff 2280 0 1280; then fail "a window slides over the other monitor"; fi
-	bspc config desktop_animation_duration 0
-	bspc node -c
+	zbspc config desktop_animation_duration 0
+	zbspc node -c
 	eventually "the window on the other desktop did not close" windows 0
-	bspc desktop -f IV
+	zbspc desktop -f IV
 	eventually "the window is not in its place after sliding" in_place 6 2
-	bspc node -t fullscreen
+	zbspc node -t fullscreen
 	eventually "the window does not fill the second monitor" blue 2275 595
-	bspc node -m HEADLESS-1 --follow
+	zbspc node -m HEADLESS-1 --follow
 	eventually "the window does not fill the first monitor" blue 5 5
 	eventually "the window is still on the second monitor" on_monitor HEADLESS-2 0
-	bspc node -m HEADLESS-2 --follow
+	zbspc node -m HEADLESS-2 --follow
 	eventually "the window did not go back" blue 2275 595
-	bspc node -t tiled
+	zbspc node -t tiled
 	# Unplugged, its desktops wait on the other monitor. A restart does not forget.
 	before=$(tree)
 	wlr-randr --output HEADLESS-2 --off
 	eventually "the second monitor is still there" monitors "HEADLESS-1 "
 	eventually "the window did not come along" on_monitor HEADLESS-1 2
 	old=$(socket_id)
-	bspc wm -r
+	zbspc wm -r
 	eventually "zbspwm did not restart with fewer monitors" replaced
 	wlr-randr --output HEADLESS-2 --on --custom-mode 1000x600 --pos 1280,0
 	eventually "the desktops did not go home" on_monitor HEADLESS-2 1
-	bspc desktop -f IV
+	zbspc desktop -f IV
 	eventually "the window is not back in its place" same_tree
 	eventually "the window is not on the second monitor" in_place 6 2
 	old=$(socket_id)
-	bspc wm -r
+	zbspc wm -r
 	eventually "zbspwm did not restart with two monitors" replaced
 	eventually "the layout did not survive with two monitors" same_tree
-	bspc node -c
+	zbspc node -c
 	eventually "the window did not close" windows 0
 	wlr-randr --output HEADLESS-2 --off
 	eventually "the second monitor did not go" monitors "HEADLESS-1 "
@@ -1178,7 +1186,7 @@ test_monitors() {
 
 "test_$part"
 if [[ -n $screenshot ]]; then grim "$screenshot"; fi
-bspc quit
+zbspc quit
 eventually "river did not exit" gone
 eventually "the saved layout was not deleted" test ! -e "${BSPWM_SOCKET%.sock}.json"
 if grep -iE 'panic|protocol error|invalid' "$dir/log"; then fail "errors in the log"; fi

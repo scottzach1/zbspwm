@@ -1,4 +1,4 @@
-//! What `bspc subscribe` tells besides reports, in the words of bspwm.
+//! What `zbspc subscribe` tells besides reports, in the words of bspwm.
 //!
 //! Most events come from comparing the state with how it was before, so that none
 //! can be missing. Only what this cannot tell is noted when it happens, such as

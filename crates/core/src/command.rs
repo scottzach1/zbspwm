@@ -1,4 +1,4 @@
-//! Parsing of `bspc` commands.
+//! Parsing of `zbspc` commands.
 //!
 //! bspwm runs a command word by word and stops at the first mistake. Here nothing
 //! runs unless all of it can be understood.
@@ -985,7 +985,7 @@ impl Command {
         )
     }
 
-    /// Parses the arguments that follow `bspc`.
+    /// Parses the arguments that follow `zbspc`.
     pub fn parse(args: &[&str]) -> Result<Self, String> {
         match args {
             ["node", rest @ ..] => node(rest),

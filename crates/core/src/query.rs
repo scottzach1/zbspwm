@@ -1,4 +1,4 @@
-//! What `bspc query` answers, and the report for bars.
+//! What `zbspc query` answers, and the report for bars.
 
 use serde_json::{Value, json};
 
@@ -91,7 +91,7 @@ impl State {
     }
 
     /// One line about the monitors, their desktops and focused nodes, for bars, as
-    /// from `bspc subscribe report`.
+    /// from `zbspc subscribe report`.
     pub fn report(&self) -> String {
         let monitors = self.monitors.iter();
         let monitors: Vec<_> = monitors.map(|monitor| self.report_on(monitor)).collect();
@@ -135,7 +135,7 @@ impl State {
         report
     }
 
-    /// The first monitor, desktop or node that `bspc query -T` is about.
+    /// The first monitor, desktop or node that `zbspc query -T` is about.
     pub(crate) fn describe_target(&self, target: Target) -> Result<Value, String> {
         let is_monitor = matches!(target, Target::Everything | Target::Monitor(_));
         let query = Query::about(target);
@@ -151,7 +151,7 @@ impl State {
         })
     }
 
-    /// A monitor in the shape of `bspc query -T -m`.
+    /// A monitor in the shape of `zbspc query -T -m`.
     fn describe_monitor(&self, monitor: &Monitor) -> Value {
         let area = monitor.area;
         // As in bspwm, that of bars counts too.
@@ -174,7 +174,7 @@ impl State {
         })
     }
 
-    /// A desktop in the shape of `bspc query -T -d`.
+    /// A desktop in the shape of `zbspc query -T -d`.
     fn describe_desktop(&self, desktop: &Desktop) -> Value {
         let root = self.tree().root(desktop.id);
         json!({
@@ -210,7 +210,7 @@ impl State {
         placements.into_iter().filter_map(describe).collect()
     }
 
-    /// A node in the shape of `bspc query -T -n`.
+    /// A node in the shape of `zbspc query -T -n`.
     fn describe(&self, id: NodeId) -> Value {
         let Some(node) = self.tree.get(id) else {
             return Value::Null;

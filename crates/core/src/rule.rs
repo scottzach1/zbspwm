@@ -119,7 +119,7 @@ impl Pattern {
             && fits(&self.title, &window.title)
     }
 
-    /// Whether `bspc rule -r` with this pattern removes that of a rule.
+    /// Whether `zbspc rule -r` with this pattern removes that of a rule.
     fn covers(&self, rule: &Self) -> bool {
         let fits = |part: &str, other: &str| part == ANY || part == other;
         fits(&self.class, &rule.class)
@@ -128,7 +128,7 @@ impl Pattern {
     }
 }
 
-/// Parses what follows `bspc rule`.
+/// Parses what follows `zbspc rule`.
 pub(crate) fn parse(words: &[&str]) -> Result<Command, String> {
     let few = |option| Err(format!("rule {option}: Not enough arguments.\n"));
     let action = match words {

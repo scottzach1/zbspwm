@@ -27,12 +27,12 @@ against recordings of the real one. What "works" but not quite the same way is i
 | `pointed` | 🚫 | River doesn't always say where the pointer is |
 | `urgent` | 🚫 | Accepted, but river doesn't say when a window wants attention, so nothing ever is |
 
-## `bspc` itself
+## `zbspc` itself
 
-zbspwm has its own, which does the same. The one from bspwm works too. Without
-`$BSPWM_SOCKET`, only zbspwm's finds the session.
+It does what `bspc` does. In programs that zbspwm starts, `bspc` is another name for it.
+The one from bspwm works too, but without `$BSPWM_SOCKET` only `zbspc` finds the session.
 
-## `bspc node`
+## `zbspc node`
 
 | Command | | Notes |
 |---|---|---|
@@ -48,27 +48,27 @@ zbspwm has its own, which does the same. The one from bspwm works too. Without
 | `--close` | ✅ | |
 | `--kill` | 🟡 | River can't do it, so zbspwm kills the process |
 
-## `bspc desktop`
+## `zbspc desktop`
 
 | Command | | Notes |
 |---|---|---|
 | `--focus`, `--activate`, `--to-monitor`, `--swap`, `--layout`, `--rename`, `--bubble`, `--remove` | ✅ | |
 
-## `bspc monitor`
+## `zbspc monitor`
 
 | Command | | Notes |
 |---|---|---|
 | `--focus`, `--swap`, `--add-desktops`, `--reorder-desktops`, `--reset-desktops`, `--rename` | ✅ | |
 | `--rectangle`, `--remove` | 🚫 | Monitors belong to river. Use kanshi or `wlr-randr` |
 
-## `bspc query`
+## `zbspc query`
 
 | Command | | Notes |
 |---|---|---|
 | `--nodes`, `--desktops`, `--monitors`, with `--node`, `--desktop`, `--monitor`, `--names` | ✅ | |
 | `--tree` | ✅ | The same JSON |
 
-## `bspc rule`
+## `zbspc rule`
 
 | Feature | | Notes |
 |---|---|---|
@@ -79,7 +79,7 @@ zbspwm has its own, which does the same. The one from bspwm works too. Without
 | `manage` | ❌ | Accepted without an effect. Bars and launchers aren't windows on Wayland, which leaves little need for it |
 | `honor_size_hints` | ❌ | Accepted without an effect. River tells the smallest and largest size, which floating windows always respect |
 
-## `bspc wm` and others
+## `zbspc wm` and others
 
 | Command | | Notes |
 |---|---|---|
@@ -88,9 +88,9 @@ zbspwm has its own, which does the same. The one from bspwm works too. Without
 | `wm --add-monitor`, `--reorder-monitors`, `--adopt-orphans` | 🚫 | Monitors and windows come from river |
 | `config`, with `-m`, `-d` and `-n` | ✅ | |
 | `subscribe`, with `--count` | ✅ | |
-| `subscribe --fifo` | ❌ | `bspc subscribe >FILE` does the same |
+| `subscribe --fifo` | ❌ | `zbspc subscribe >FILE` does the same |
 | `quit` | 🟡 | `quit STATUS` is an error |
-| `bspc --print-socket-path`, `$BSPWM_SOCKET` | ✅ | |
+| `zbspc --print-socket-path`, `$BSPWM_SOCKET` | ✅ | |
 | `bspwm -c FILE` | ✅ | As `zbspwm -c FILE` |
 | `bspwm -v` | ✅ | Also as `zbspwm --version`, and with the commit |
 | `bspwm -h` | ❌ | |
@@ -111,7 +111,7 @@ message and goes on.
 | `pointer_modifier` | 🟡 | Not `lock` or `mod2` |
 | `pointer_action1` to `3` | ✅ | |
 | `click_to_focus` | 🟡 | `any` or `none`. River doesn't say which button it was |
-| `external_rules_command` | ❌ | A script that reads `bspc subscribe node_add` can move windows once they are open |
+| `external_rules_command` | ❌ | A script that reads `zbspc subscribe node_add` can move windows once they are open |
 | `pointer_follows_focus`, `pointer_follows_monitor` | ❌ | |
 | `ignore_ewmh_fullscreen` | ❌ | |
 | `honor_size_hints` | ❌ | See the rule above, which is not an error |
@@ -141,7 +141,7 @@ zbspwm reads it itself, so sxhkd doesn't run.
 | `any`, `lock`, `mod2` | 🚫 | |
 | `~key`, which the window gets too | 🟡 | The command runs, but the window gets nothing. `~button1` to `~button3` alone are refused |
 | `;command`, which sxhkd waits for | 🟡 | Runs without waiting |
-| Reloading | 🟡 | `bspc wm -r` instead of a signal |
+| Reloading | 🟡 | `zbspc wm -r` instead of a signal |
 
 ## Not in bspwm
 
@@ -150,7 +150,7 @@ zbspwm reads it itself, so sxhkd doesn't run.
 - `node --emphasis 2`, which balances with one window counting for two
 - `query --placements`, which tells where the windows on screen are, and which is above
 - `scratchpad NAME`, to show and hide a window
-- `bspc wm --log debug`, to [find problems](../README.md#when-something-goes-wrong)
+- `zbspc wm --log debug`, to [find problems](../README.md#when-something-goes-wrong)
 - `animation_duration 150`, to move windows smoothly, in milliseconds
 - `desktop_animation_duration 300`, to slide from one desktop to the next
 - `lone_window_max_width`, so that one window doesn't fill a very wide monitor

@@ -23,9 +23,12 @@ unset BSPWM_SOCKET
 # The desktop takes keys with super, so use alt instead of it, ctrl + alt for
 # super + alt, and ctrl + shift for super + ctrl. Nothing is left for the few with
 # super and two others.
-ZBSPWM_HOTKEYS=$(mktemp)
-trap 'rm "$ZBSPWM_HOTKEYS"' EXIT
-export ZBSPWM_HOTKEYS ZBSPWM=$PWD/target/debug/zbspwm PATH=$PWD/target/debug:$PATH
+dir=$(mktemp -d)
+trap 'rm -r "$dir"' EXIT
+ZBSPWM_HOTKEYS=$dir/sxhkdrc
+# Scripts for bspwm use that name.
+ln -s "$PWD/target/debug/zbspc" "$dir/bspc"
+export ZBSPWM_HOTKEYS ZBSPWM=$PWD/target/debug/zbspwm PATH=$dir:$PWD/target/debug:$PATH
 sed '/^[^#[:space:]]/ {
 	/super + ctrl + \(alt\|shift\)/b
 	s/super + alt/ctrl + alt/g

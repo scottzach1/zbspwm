@@ -12,7 +12,7 @@
 
 zbspwm is a tiling window manager for Wayland, written in Rust. It works like
 [bspwm](https://github.com/baskerville/bspwm): windows are the leaves of a binary tree,
-and you control everything with `bspc` commands and an `sxhkdrc`. It is for people who
+and you control everything with `zbspc` commands and an `sxhkdrc`. It is for people who
 use bspwm on X11 and want the same thing on Wayland.
 
 It needs the [river](https://codeberg.org/river/river) compositor, 0.5.2 or later. Since
@@ -28,8 +28,10 @@ pressed. Animations are turned on for the recording.*
 
 ## What it does
 
-- **Works like bspwm.** Nearly all `bspc` commands, settings and events work.
-  zbspwm comes with its own `bspc`, and the one from bspwm works too.
+- **Works like bspwm.** `zbspc` does what `bspc` does: nearly all commands, settings and
+  events work.
+- **Runs your old scripts, next to bspwm.** Whatever zbspwm starts can still call `bspc`.
+  You can keep bspwm installed, and choose one of them when you log in.
 - **Reads `sxhkdrc` itself**, including chains and `{a,b}` sequences. sxhkd does not run.
 - **Tested against bspwm and sxhkd.** The tests replay sessions recorded from the real
   programs, and the results have to match.
@@ -50,7 +52,7 @@ split gets the room. The tree on the right is how zbspwm keeps track.
   <img src="docs/gifs/split-light.gif" width="720" alt="Four windows open one after another. Each splits the focused window in half, and the tree of splits grows with them. Then they close, and their neighbours take the room.">
 </picture>
 
-`bspc node --emphasis 2` shares the desktop evenly, except that one window counts for
+`zbspc node --emphasis 2` shares the desktop evenly, except that one window counts for
 two. The next `--balance` makes them all equal again.
 
 <picture>
@@ -96,12 +98,10 @@ sudo pacman -U zbspwm-x86_64.pkg.tar.zst
 ```
 
 > [!NOTE]
-> pacman asks to remove bspwm if it is installed, because both packages have a `bspc`, and
-> that of zbspwm cannot control bspwm. Your settings stay. To keep bspwm for now, answer
-> no and [try zbspwm in a window](#trying-it-first).
+> bspwm can stay installed. You can also [try zbspwm in a window](#trying-it-first) first.
 
-If you installed zbspwm by hand before, remove `~/.local/bin/zbspwm` and
-`~/.local/bin/bspc`, which can come first in `PATH`. Then run `bspc wm -r`.
+If you installed zbspwm by hand before, remove `zbspwm`, `zbspc` and `bspc` from
+`~/.local/bin`, which can come first in `PATH`. Then run `zbspc wm -r`.
 
 If pacman cannot find or download river, update your system first with
 `sudo pacman -Syu`.
@@ -126,10 +126,10 @@ done
 
 ```sh
 #!/bin/sh
-bspc monitor -d 1 2 3 4 5
-bspc config border_width 2
-bspc config window_gap 12
-bspc config focus_follows_pointer true
+zbspc monitor -d 1 2 3 4 5
+zbspc config border_width 2
+zbspc config window_gap 12
+zbspc config focus_follows_pointer true
 ```
 
 3. Make both files executable:
@@ -145,16 +145,21 @@ chmod +x ~/.config/river/init ~/.config/zbspwm/bspwmrc
 super + Return
 	foot
 super + w
-	bspc node -c
+	zbspc node -c
 super + {_,shift + }{h,j,k,l}
-	bspc node -{f,s} {west,south,north,east}
+	zbspc node -{f,s} {west,south,north,east}
 super + {_,shift + }{1-5}
-	bspc {desktop -f,node -d} {1-5}
+	zbspc {desktop -f,node -d} {1-5}
 super + alt + r
-	bspc wm -r
+	zbspc wm -r
 super + alt + q
-	bspc quit
+	zbspc quit
 ```
+
+> [!TIP]
+> Scripts written for bspwm can keep calling `bspc`: in all that zbspwm starts, such as
+> `bspwmrc` and hotkeys, it is another name for `zbspc`. Programs that river or systemd
+> start, which can include a bar, need `zbspc`.
 
 5. Log out, and choose River on the login screen, or run `river` on a text console.
 
@@ -165,8 +170,12 @@ super + alt + q
 commands as above, then restart zbspwm. Your windows and layout stay:
 
 ```sh
-bspc wm -r
+zbspc wm -r
 ```
+
+`zbspc` was called `bspc` in v0.1.0. After updating from that, run this in a terminal,
+since hotkeys that call `bspc` only work again after the restart. Programs that were open
+already, such as a bar or terminals, find `bspc` once you start them again.
 
 If you use an AUR helper such as paru, add `IgnorePkg = zbspwm` below `[options]` in
 `/etc/pacman.conf`. zbspwm is not on the AUR, and if somebody else puts a package of that
@@ -199,7 +208,7 @@ dev/nested.sh
 It uses your `sxhkdrc` with alt in place of super, because your desktop takes the keys
 with super. Without a `sxhkdrc`, there is one hotkey, alt + Return, which opens a terminal.
 
-In that window, `bspc` controls this zbspwm and not your desktop. Other commands in your
+In that window, `zbspc` and `bspc` control this zbspwm and not your desktop. Other commands in your
 `sxhkdrc` still act on your real desktop: a hotkey that shuts down the computer does so.
 
 ### Building it yourself
@@ -218,13 +227,13 @@ package, also next to bspwm.
 ## Using it
 
 The [manual of bspwm](https://github.com/baskerville/bspwm/blob/master/doc/bspwm.1.asciidoc)
-explains the `bspc` commands, and that of
+explains the commands of `bspc`, which `zbspc` shares, and that of
 [sxhkd](https://github.com/baskerville/sxhkd/blob/master/doc/sxhkd.1.asciidoc) the format
 of `sxhkdrc`.
 
 | For | Programs that work with river |
 |---|---|
-| Bar | Waybar, with a small script that reads `bspc subscribe report` for the desktops |
+| Bar | Waybar, with a small script that reads `zbspc subscribe report` for the desktops |
 | Launcher | rofi, fuzzel |
 | Notifications | mako |
 | Wallpaper | swaybg, hyprpaper |
@@ -234,8 +243,8 @@ of `sxhkdrc`.
 
 ### Settings
 
-Settings are `bspc config` commands in `~/.config/zbspwm/bspwmrc`, and hotkeys are in
-`~/.config/sxhkd/sxhkdrc`. `bspc wm -r` reads both files again. `zbspwm -c FILE` and
+Settings are `zbspc config` commands in `~/.config/zbspwm/bspwmrc`, and hotkeys are in
+`~/.config/sxhkd/sxhkdrc`. `zbspc wm -r` reads both files again. `zbspwm -c FILE` and
 `zbspwm --sxhkdrc FILE` use other ones.
 
 [docs/bspwm-support.md](docs/bspwm-support.md#settings) says which settings of bspwm work.
@@ -257,8 +266,8 @@ Warnings name windows that slow down the others because they do not answer river
 most likely one first. They come the first time, the 10th, the 100th and so on. Others
 name windows that keep another size than they were given.
 
-`bspc wm --log debug` adds what each window is told, how long it takes and which rules a
-new one gets. `bspc wm --log normal` stops that, and so does a restart. The log has app
+`zbspc wm --log debug` adds what each window is told, how long it takes and which rules a
+new one gets. `zbspc wm --log normal` stops that, and so does a restart. The log has app
 ids, but no window titles. Times are in UTC.
 
 ## Documentation

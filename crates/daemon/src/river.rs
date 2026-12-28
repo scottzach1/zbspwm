@@ -253,7 +253,7 @@ impl River {
         self.quitting
     }
 
-    /// Runs a `bspc` command.
+    /// Runs a `zbspc` command.
     pub fn command(&mut self, args: &[&str]) -> Result<Answer, String> {
         // River ignores what comes after a stop, and so would the next zbspwm.
         if self.status != Status::Running {

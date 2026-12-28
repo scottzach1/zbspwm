@@ -2,7 +2,7 @@
 """Makes the animations in docs/gifs, which the README shows.
 
 The layouts come from zbspwm: each animation runs its commands in a private river
-without a screen, and draws what `bspc query -T` says after each one. The
+without a screen, and draws what `zbspc query -T` says after each one. The
 movement in between is drawn here, and is not what `animation_duration` does.
 Needs river, wlr-randr, and Python with cairo and Pillow.
 Usage: dev/make-gifs.py [NAME...]
@@ -23,19 +23,19 @@ OPEN = "a window opens"
 GIFS = {
     "split": {
         "monitor": (1280, 720), "picture": (400, 225), "hold": 0.95,
-        "before": ["bspc config window_gap 16", OPEN],
-        "steps": [OPEN, OPEN, OPEN, "bspc node north --close", "bspc node --close", "bspc node --close"],
+        "before": ["zbspc config window_gap 16", OPEN],
+        "steps": [OPEN, OPEN, OPEN, "zbspc node north --close", "zbspc node --close", "zbspc node --close"],
     },
     "emphasis": {
         "monitor": (2560, 720), "picture": (480, 135), "hold": 1.6, "shares": True,
-        "before": ["bspc config window_gap 26", OPEN, OPEN, OPEN, "bspc node -f west", "bspc node @/ --balance"],
-        "steps": ["bspc node --emphasis 2", "bspc node @/ --balance"],
+        "before": ["zbspc config window_gap 26", OPEN, OPEN, OPEN, "zbspc node -f west", "zbspc node @/ --balance"],
+        "steps": ["zbspc node --emphasis 2", "zbspc node @/ --balance"],
     },
     "more": {
         "monitor": (1280, 720), "picture": (400, 225), "hold": 0.95,
-        "before": ["bspc config window_gap 16", "bspc config tab_height 22", OPEN, OPEN, OPEN],
-        "steps": ["bspc node --presel-dir west", OPEN, "bspc node @/ --rotate 90", "bspc node --tab north",
-                  "bspc node --close", "bspc node @/ --rotate 270"],
+        "before": ["zbspc config window_gap 16", "zbspc config tab_height 22", OPEN, OPEN, OPEN],
+        "steps": ["zbspc node --presel-dir west", OPEN, "zbspc node @/ --rotate 90", "zbspc node --tab north",
+                  "zbspc node --close", "zbspc node @/ --rotate 270"],
     },
 }
 # The backgrounds are those of GitHub.
@@ -85,14 +85,14 @@ def record(gif):
             raise RuntimeError(f"timed out waiting for {what}")
 
         def desktop():
-            reply = subprocess.run([BIN / "bspc", "query", "-T", "-d"], env=env, capture_output=True, text=True)
+            reply = subprocess.run([BIN / "zbspc", "query", "-T", "-d"], env=env, capture_output=True, text=True)
             return json.loads(reply.stdout) if reply.returncode == 0 else None
 
         try:
             name = wait_for("river", lambda: display.exists() and display.read_text().strip())
             env |= {"WAYLAND_DISPLAY": name, "BSPWM_SOCKET": str(folder / f"zbspwm-{name}.sock")}
             wait_for("zbspwm", desktop)
-            monitor = [BIN / "bspc", "query", "-T", "-m"]
+            monitor = [BIN / "zbspc", "query", "-T", "-m"]
             wide = lambda: json.loads(subprocess.check_output(monitor, env=env))["rectangle"]["width"]
             wait_for("the monitor", lambda: wide() == gif["monitor"][0])
             states = []
@@ -103,7 +103,7 @@ def record(gif):
                 if command == OPEN:
                     subprocess.Popen([BIN / "examples/window"], env=env, **quiet)
                 else:
-                    subprocess.run([BIN / "bspc", *shlex.split(command)[1:]], env=env, check=True)
+                    subprocess.run([BIN / "zbspc", *shlex.split(command)[1:]], env=env, check=True)
                 if " config " not in command:
                     wait_for(command, lambda: desktop() != before)
                 if states:

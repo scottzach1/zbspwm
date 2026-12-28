@@ -1,5 +1,5 @@
-//! `bspc`, which sends its arguments to zbspwm and prints the reply. It works like
-//! the one of bspwm, and with bspwm too.
+//! `zbspc`, which sends its arguments to zbspwm and prints the reply. It works like the
+//! `bspc` of bspwm, and with bspwm too.
 
 use std::ffi::{OsStr, OsString};
 use std::io::{self, ErrorKind, Read, Write};
@@ -119,7 +119,7 @@ fn main() -> ExitCode {
         Ok(false) => ExitCode::FAILURE,
         Err(error) => {
             // Nobody is left to tell if this fails too.
-            let _ = writeln!(io::stderr(), "bspc: {error}");
+            let _ = writeln!(io::stderr(), "zbspc: {error}");
             ExitCode::FAILURE
         }
     }

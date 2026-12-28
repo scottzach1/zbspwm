@@ -13,8 +13,8 @@ reproduce it. One person maintains zbspwm, so an answer can take some days.
 - Hotkeys that work on the lock screen, other than plain brightness, volume and media keys.
 - Another user controlling zbspwm, or a sandboxed program doing so although its sandbox
   keeps it from the socket.
-- A window title, app id, `bspc` message or saved layout that runs a command.
-- `bspc node -k` ending a program that did not open the window.
+- A window title, app id, `zbspc` message or saved layout that runs a command.
+- `zbspc node -k` ending a program that did not open the window.
 
 [docs/security.md](docs/security.md) has the whole list, what zbspwm does not defend
 against, and the limits that are already known.

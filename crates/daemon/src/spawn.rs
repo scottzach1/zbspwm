@@ -1,6 +1,8 @@
 //! Starting programs without waiting for them.
 
+use std::ffi::OsString;
 use std::io;
+use std::iter::once;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -26,8 +28,23 @@ pub fn start(script: &Path, run_level: &str, socket: &Path) -> bool {
     detach(command, socket, &script.to_string_lossy())
 }
 
+/// `PATH` with the directory first where the package has a `bspc` that is ours, so that
+/// scripts written for bspwm work. Nothing if there is none, as in a build directory.
+fn path_with_bspc() -> Option<OsString> {
+    let program = std::env::current_exe().ok()?;
+    let dir = program.parent()?.parent()?.join("lib/zbspwm/bin");
+    if !dir.join("bspc").exists() {
+        return None;
+    }
+    let path = std::env::var_os("PATH")?;
+    std::env::join_paths(once(dir).chain(std::env::split_paths(&path))).ok()
+}
+
 #[allow(clippy::zombie_processes, reason = "reap() collects them")]
 fn detach(mut command: Command, socket: &Path, name: &str) -> bool {
+    if let Some(path) = path_with_bspc() {
+        command.env("PATH", path);
+    }
     let child = command
         // A signal to zbspwm's group, such as Ctrl+C in a terminal, is not for it.
         .process_group(0)

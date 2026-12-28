@@ -3,11 +3,13 @@
 What zbspwm does in another way than bspwm 0.9.12, and what it adds.
 [bspwm-support.md](bspwm-support.md) lists every feature and whether it works.
 
+The command is `zbspc`. In programs that zbspwm starts, `bspc` is another name for it.
+
 ## Windows and their ids
 
 - Node ids are zbspwm's own numbers, not X window ids. `xdotool` and `xprop`
   cannot see Wayland windows.
-- River has no request to kill a client, so `bspc node -k` kills the process that
+- River has no request to kill a client, so `zbspc node -k` kills the process that
   connected to river, or to XWayland, to open the window. Its other windows go
   too, as in bspwm. That can be a launcher or a proxy, such as for `ssh -X`,
   instead of the program itself. If it has already ended, the command fails.
@@ -25,7 +27,7 @@ What zbspwm does in another way than bspwm 0.9.12, and what it adds.
   a closed window can leave an old minimum behind, and tiny windows can still
   move by a pixel later.
 
-## `bspc node` and the tree
+## `zbspc node` and the tree
 
 - Nothing in a command runs unless all of it can be understood. bspwm runs the
   words before a mistake.
@@ -61,7 +63,7 @@ What zbspwm does in another way than bspwm 0.9.12, and what it adds.
   bspwm loses it with its desktop.
 - Monitors are called what river calls them, such as `HDMI-A-1`, and they come
   and go with river's outputs. Their place and size are not zbspwm's choice, so
-  `bspc monitor -r` and `-g` do not exist, nor do settings such as
+  `zbspc monitor -r` and `-g` do not exist, nor do settings such as
   `remove_unplugged_monitors`. kanshi or `wlr-randr` arranges monitors.
 - The desktops of a monitor that is unplugged wait on another one, and go home
   when it returns, although a name given with `monitor -n` is lost. By default,
@@ -75,7 +77,7 @@ What zbspwm does in another way than bspwm 0.9.12, and what it adds.
   primary one. The first one takes that role.
 - Swapping desktops between monitors never changes which place is on screen. In
   bspwm, an unfocused monitor can end up with another desktop than before.
-- `bspc monitor -o` succeeds when it gets more names than there are desktops.
+- `zbspc monitor -o` succeeds when it gets more names than there are desktops.
 
 ## Selectors and queries
 
@@ -92,18 +94,18 @@ What zbspwm does in another way than bspwm 0.9.12, and what it adds.
   `rectangle`, `center`, `follow`, `focus`, `border`, `monitor` and the flags. As in bspwm,
   anything else has no effect, which here includes `manage` and
   `honor_size_hints`.
-- `bspc rule -r foot` removes the rule that `bspc rule -a foot …` added. bspwm
+- `zbspc rule -r foot` removes the rule that `zbspc rule -a foot …` added. bspwm
   needs `foot:*:*`.
 - Rules survive a restart of zbspwm, unless there is a `bspwmrc` to add them
   again. There can be 500, with 500 bytes each, and a longer one is an
   error. bspwm cuts it.
 - The start script is `~/.config/zbspwm/bspwmrc`. It gets `0` at first, `3` after
-  `bspc wm -r` and `1` after a crash, as from bspwm.
+  `zbspc wm -r` and `1` after a crash, as from bspwm.
 - Environment settings for X11, such as `wmname`, have no equivalent.
 
 ## Settings
 
-- `bspc config -n` changes the borders of windows that exist. If it finds no
+- `zbspc config -n` changes the borders of windows that exist. If it finds no
   window, it fails, where bspwm can take a path for the whole desktop.
 - Bars reserve space by themselves. `top_padding` and the like are added to that,
   and `padding` in `query -T` has both for the monitor.
@@ -116,7 +118,7 @@ What zbspwm does in another way than bspwm 0.9.12, and what it adds.
   pointer moves. River only tells when the pointer enters. A window that gets the
   focus this way also takes the keyboard from a bar or launcher that shares it.
 - The pointer does not focus an empty monitor, because river only tells when it
-  enters a window. Use a hotkey, such as for `bspc monitor -f next`.
+  enters a window. Use a hotkey, such as for `zbspc monitor -f next`.
 - `click_to_focus` is `any` or `none`. `button1` and the like mean `any`, as river
   does not tell which button it was.
   The window always sees the click: `swallow_first_click` does not exist, and
@@ -128,7 +130,7 @@ What zbspwm does in another way than bspwm 0.9.12, and what it adds.
 
 - zbspwm reads `sxhkdrc` itself, so sxhkd does not run. Commands use the same
   shell, `$SXHKD_SHELL` or `$SHELL`. `pkill -USR1 sxhkd` has no effect: use
-  `bspc wm -r`, which keeps the layout.
+  `zbspc wm -r`, which keeps the layout.
 - In a chain of hotkeys, a key that does not belong to it ends the chain and
   does not reach the window.
 - `~key`, which also passes the key to the window, only runs the command. A
@@ -157,8 +159,8 @@ What zbspwm does in another way than bspwm 0.9.12, and what it adds.
   each step of a drag, not only the last. `node -C` tells of each swap, which bspwm
   does not, and a window that takes the place of a receptacle comes with a
   `node_remove` for that.
-- Instead of `--fifo`, run `bspc subscribe >FILE`.
-- `bspc subscribe` ends when zbspwm restarts, so a bar has to run it again.
+- Instead of `--fifo`, run `zbspc subscribe >FILE`.
+- `zbspc subscribe` ends when zbspwm restarts, so a bar has to run it again.
   bspwm keeps the connection.
 - A bar that shares the keyboard loses it to the focused window when zbspwm
   restarts, because river does not tell the new one about it.
@@ -167,11 +169,11 @@ What zbspwm does in another way than bspwm 0.9.12, and what it adds.
 
 ## Restarts and saved layouts
 
-- `bspc wm -d` prints the state that zbspwm saves, which differs from that of bspwm.
-  `bspc wm -l FILE` restarts with it, so the start script runs too. FILE has to be an
+- `zbspc wm -d` prints the state that zbspwm saves, which differs from that of bspwm.
+  `zbspc wm -l FILE` restarts with it, so the start script runs too. FILE has to be an
   absolute path. Windows are found again until river ends, and the place of one that
   is gone goes to the others.
-- `bspc wm -a`, `-O` and `-o` do not exist, since monitors and
+- `zbspc wm -a`, `-O` and `-o` do not exist, since monitors and
   windows come from river.
 
 ## Not in bspwm
@@ -180,28 +182,28 @@ What zbspwm does in another way than bspwm 0.9.12, and what it adds.
   screen, below a strip with a part for each tab and no titles. It is a tree like
   any other below a split with the flag `tabbed`, and counts as one window for
   balancing, resizing, preselections and new windows, which open beside it.
-  - `bspc node --tab west` makes the focused window a tab of the one in the west,
+  - `zbspc node --tab west` makes the focused window a tab of the one in the west,
     or adds it to the tabs there
-  - `bspc node --untab` takes it out again, and puts it beside them
-  - `bspc node -f next.same_tabs.window` goes to the next tab
+  - `zbspc node --untab` takes it out again, and puts it beside them
+  - `zbspc node -f next.same_tabs.window` goes to the next tab
   - A left click on the strip focuses that tab, and scrolling there goes through
     them, from the last to the first too. The middle and right button do nothing
-  - `bspc node @parent -g tabbed=on` makes tabs of everything below a split, and
-    `bspc node -g tabbed=off` on any of them ends that. Tabs cannot be inside others
-  - `bspc config tab_height 6` is the height of the strip, up to 255, where 0 is
+  - `zbspc node @parent -g tabbed=on` makes tabs of everything below a split, and
+    `zbspc node -g tabbed=off` on any of them ends that. Tabs cannot be inside others
+  - `zbspc config tab_height 6` is the height of the strip, up to 255, where 0 is
     none. The tab on screen has the colour of a focused border, or that of an
     active one while the focus is elsewhere
 - Tabs are in the normal layer until they leave the others.
-- `bspc scratchpad NAME` is not in bspwm. It brings the windows with that name to
+- `zbspc scratchpad NAME` is not in bspwm. It brings the windows with that name to
   the desktop on screen and focuses the top one, or hides them if one is there
   already. They leave their own desktops, so use a name of their own, as in
   `foot --app-id dropdown`. The name can also be `class:instance:title`, as for
-  `bspc rule -a`. There are two ways to open one:
-  - in `bspwmrc`, after `bspc rule -a dropdown state=floating sticky=on hidden=on`,
+  `zbspc rule -a`. There are two ways to open one:
+  - in `bspwmrc`, after `zbspc rule -a dropdown state=floating sticky=on hidden=on`,
     so that it waits out of sight
-  - on first use, with `bspc scratchpad dropdown || foot --app-id dropdown` as the
+  - on first use, with `zbspc scratchpad dropdown || foot --app-id dropdown` as the
     hotkey, and a rule without `hidden=on`
-- `bspc node --emphasis 2` balances the desktop as `bspc node @/ --balance` does,
+- `zbspc node --emphasis 2` balances the desktop as `zbspc node @/ --balance` does,
   but the window counts for two. It is not in bspwm. Nothing remembers that, so the
   next balance is an even one again, unless it says something else.
   - What it shares is the area. In a row of windows that is the width, but one
@@ -209,7 +211,7 @@ What zbspwm does in another way than bspwm 0.9.12, and what it adds.
   - It can be from 0.1 to 10
   - On a split it is for everything below. Tabs count as one, whichever has the
     focus
-- `bspc config animation_duration 150` is not in bspwm. Windows then take that many
+- `zbspc config animation_duration 150` is not in bspwm. Windows then take that many
   milliseconds to get to a new place, up to 1000. The default is 0, for at once.
   - A new tiled window opens from the side of its place away from its brother
   - River cannot stretch what a window draws, so it is cut off on the way. One that
@@ -218,21 +220,21 @@ What zbspwm does in another way than bspwm 0.9.12, and what it adds.
     wait. Tiled windows that the mouse swaps do
   - The focus follows the pointer only onto a window that has arrived
   - `query` and events have the new place from the start
-- `bspc config desktop_animation_duration 300` is not in bspwm. Desktops of a monitor
-  then slide sideways, from the right if the new one is later in `bspc query -D`, and
+- `zbspc config desktop_animation_duration 300` is not in bspwm. Desktops of a monitor
+  then slide sideways, from the right if the new one is later in `zbspc query -D`, and
   else from the left. The default is 0, for at once.
   - Windows that are on both, such as sticky ones, stay where they are
   - Another desktop on the way there goes on from where the windows are
   - The focus follows the pointer only once the desktop has arrived
   - A desktop with a fullscreen window does not slide, because river keeps it in place.
     None does while the mouse drags a window
-- `bspc config lone_window_max_width 2000` is not in bspwm. The only tiled window
+- `zbspc config lone_window_max_width 2000` is not in bspwm. The only tiled window
   on a desktop then gets no wider than that, with its borders, and stays in the
   middle. It takes its usual place once another one opens, and has the whole
   width in monocle and fullscreen. The layout ignores the limit, so
   `query -T` has the whole width as the `rectangle`, while a `node_geometry` event
   has what is on screen. The default is 0, for no limit.
-- `bspc query --placements` is not in bspwm. It lists the windows on screen as JSON,
+- `zbspc query --placements` is not in bspwm. It lists the windows on screen as JSON,
   from the bottom to the top, so that a program can find the one at a position. Each has
   `id`, `identifier`, `className`, `borderWidth`, and `rectangle` for its content, which
   the border goes around. Positions count from the same corner as in `query -T`.

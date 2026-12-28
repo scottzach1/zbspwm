@@ -1,4 +1,4 @@
-//! What `bspc node` does to a node, and `bspc scratchpad`.
+//! What `zbspc node` does to a node, and `zbspc scratchpad`.
 
 use crate::rule::Pattern;
 use crate::{
@@ -27,7 +27,7 @@ impl NodeAction {
     }
 }
 
-/// bspc reports what cannot be done with an empty failure.
+/// zbspc reports what cannot be done with an empty failure.
 fn require(is_possible: bool) -> Result<(), String> {
     is_possible.then_some(()).ok_or_else(String::new)
 }
@@ -175,7 +175,7 @@ impl State {
         }
     }
 
-    /// Runs the actions of `bspc node`, up to the first one that cannot be done.
+    /// Runs the actions of `zbspc node`, up to the first one that cannot be done.
     pub(crate) fn act_on_node(
         &mut self,
         target: Option<&Selector>,

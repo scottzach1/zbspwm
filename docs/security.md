@@ -12,14 +12,14 @@ River handles rendering, input devices and the lock screen.
 | A sandboxed app controlling zbspwm | The sandbox must not let it reach the socket. Flatpak does not by default. A bubblewrap or firejail profile that shares all of `$XDG_RUNTIME_DIR` does | |
 | A program that opens endless windows | At most 500. zbspwm hides any more and asks them to close. One that ignores this only gets another chance when zbspwm restarts | [#26](https://github.com/scottzach1/zbspwm/issues/26) |
 | A window title or app id that contains shell code | Never build shell code from them. Pass them as arguments or environment variables, and escape them in output. A program chooses both itself, so it can also choose which of your rules match it | [#10](https://github.com/scottzach1/zbspwm/issues/10), [#13](https://github.com/scottzach1/zbspwm/issues/13) |
-| `bspc node -k` hitting the wrong process, as river only gives an unreliable process id | Refuse ids below 2, zbspwm's and river's. Hold on to the process from when zbspwm first sees the window, so that a new one with the same id is safe. One gap remains: river notes the id when a program connects. If that program ends but leaves its window to another, a new process can get the id before the window opens or before a restart of zbspwm. It would have to belong to the same user, as zbspwm cannot kill others | [#28](https://github.com/scottzach1/zbspwm/issues/28) |
+| `zbspc node -k` hitting the wrong process, as river only gives an unreliable process id | Refuse ids below 2, zbspwm's and river's. Hold on to the process from when zbspwm first sees the window, so that a new one with the same id is safe. One gap remains: river notes the id when a program connects. If that program ends but leaves its window to another, a new process can get the id before the window opens or before a restart of zbspwm. It would have to belong to the same user, as zbspwm cannot kill others | [#28](https://github.com/scottzach1/zbspwm/issues/28) |
 | Files written outside the runtime directory | Accept `$WAYLAND_DISPLAY` only as a plain file name, and never fall back to `/tmp` when `$XDG_RUNTIME_DIR` is missing | [#3](https://github.com/scottzach1/zbspwm/issues/3), [#4](https://github.com/scottzach1/zbspwm/issues/4) |
 | Oversized, slow or damaged input | Limit message size, time out slow clients, and go on without the layout if the state file is damaged. Hotkeys then stay off as after a crash | [#3](https://github.com/scottzach1/zbspwm/issues/3), [#4](https://github.com/scottzach1/zbspwm/issues/4), [#25](https://github.com/scottzach1/zbspwm/issues/25) |
 | Memory errors | No `unsafe` in `core`. Elsewhere it needs an `allow` with a reason and a safety comment | |
 | Vulnerable or malicious dependencies | Few of them, locked, from crates.io only, and checked against published advisories | |
 
 No socket command may choose a program to start. Only hotkeys and the startup
-script do. `bspc wm -r` and `bspc wm -l FILE` start zbspwm again, which runs the
+script do. `zbspc wm -r` and `zbspc wm -l FILE` start zbspwm again, which runs the
 startup script. FILE is read like a saved layout, with the same limits and checks.
 
 **While locked:** river 0.5.2 reports that the session is locked, but keeps a window
@@ -32,7 +32,7 @@ manager's key and pointer bindings active. It leaves that to zbspwm, which must:
   connects one that does only that
 - not rely on that alone after a restart or crash, as river does not promise it.
   Bindings then stay off until river reports an unlock or a window is clicked,
-  which cannot happen on the lock screen. After `bspc wm -r` they stay on if the
+  which cannot happen on the lock screen. After `zbspc wm -r` they stay on if the
   old zbspwm knew that the session was unlocked. A lock in the few milliseconds
   between the two would be missed. After a crash without any window, there is
   nothing to click until some program opens one
@@ -50,8 +50,8 @@ Until then hotkeys still work.
 ## What we do not defend against
 
 - **Malware running as the same user.** It can already edit `sxhkdrc`. It can also
-  keep the socket busy, so that `bspc` waits.
-- **River, XWayland and the locker.** zbspwm trusts them. `bspc node -k` spares
+  keep the socket busy, so that `zbspc` waits.
+- **River, XWayland and the locker.** zbspwm trusts them. `zbspc node -k` spares
   river, but would kill a locker or XWayland that opened an ordinary window.
 - **Screen capture and fake input by ordinary programs.** River refuses these
   only to clients in a Wayland security context, which sandboxes set up.

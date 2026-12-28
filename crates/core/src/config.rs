@@ -1,4 +1,4 @@
-//! What `bspc config` sets.
+//! What `zbspc config` sets.
 
 use std::fmt;
 

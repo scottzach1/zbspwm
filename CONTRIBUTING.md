@@ -11,11 +11,11 @@ bspwm or sxhkd, even if it looks like theirs. Include:
 - `zbspwm --version` and `river -version`
 - your distribution and graphics card, and whether you have several monitors
 - what zbspwm printed, which is in the output of river, best after
-  `bspc wm --log debug`
-- the output of `bspc query -T -d`, if a window is in the wrong place
+  `zbspc wm --log debug`
+- the output of `zbspc query -T -d`, if a window is in the wrong place
 - the lines of your `sxhkdrc` or `bspwmrc` that matter
 
-What you post is public. The output of `bspc query` has the titles of your windows, so
+What you post is public. The output of `zbspc query` has the titles of your windows, so
 take out what is private.
 
 If something works differently from bspwm, look in
@@ -32,19 +32,18 @@ zbspwm needs river 0.5.2 or later, Git, a C compiler, and Rust. With
 cargo build --release --locked
 ```
 
-To use that build without a package, for example to keep the package of bspwm, copy the
-programs and put them first in `PATH` in `~/.config/river/init`, before zbspwm starts:
+To use that build without a package, copy the programs, link `bspc` for old scripts, and
+put `~/.local/bin` first in `PATH` in `~/.config/river/init`, before zbspwm starts:
 
 ```sh
-install -Dm755 -t ~/.local/bin target/release/zbspwm target/release/bspc
+install -Dm755 -t ~/.local/bin target/release/zbspwm target/release/zbspc
+install -d ~/.local/lib/zbspwm/bin
+ln -sf ../../../bin/zbspc ~/.local/lib/zbspwm/bin/bspc
 ```
 
 ```sh
 export PATH="$HOME/.local/bin:$PATH"
 ```
-
-The `bspc` of zbspwm cannot control bspwm, so in a session of bspwm its own `bspc` has to
-come first.
 
 Set up the hooks once per clone. They check commit messages, and look for secrets before
 each commit:
@@ -70,7 +69,7 @@ The checks run on GitHub for every pull request, on `main`, and weekly.
 
 `dev/nested.sh` opens river in a window on the current desktop, to try zbspwm by hand.
 It uses your `sxhkdrc` with alt in place of super, because the desktop takes keys
-with super. Inside it, `bspc` controls this zbspwm and not the desktop's own window
+with super. Inside it, `zbspc` and `bspc` control this zbspwm and not the desktop's own window
 manager, but other commands in `sxhkdrc` act on the desktop.
 
 The programs in `crates/daemon/examples` are not examples. They are the
@@ -120,7 +119,7 @@ River does not repeat the focused window to a new window manager, so zbspwm
 started with no focus. Focus the last window in the saved history instead.
 
 Testing: restarted zbspwm in headless river with three windows and compared
-`bspc query -T -d` before and after. Not tested on real hardware.
+`zbspc query -T -d` before and after. Not tested on real hardware.
 
 Refs #4
 ```
@@ -143,7 +142,7 @@ Refs #4
 | `core` | Tree, layout, selectors, rules, state |
 | `daemon` | Event loop, starting programs, restart |
 | `river` | River protocol adapter |
-| `ipc` | Control socket, `bspc` commands and replies |
+| `ipc` | Control socket, `zbspc` commands and replies |
 | `client` | The command-line client |
 | `hotkeys` | `sxhkdrc` parsing and bindings |
 | `dev` | Development scripts and hooks |

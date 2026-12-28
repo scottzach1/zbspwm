@@ -19,7 +19,7 @@ pub(crate) struct Place {
 pub(crate) struct History {
     /// Most recent last, and each only once.
     places: Vec<Place>,
-    /// Set by `bspc wm -h off`, to walk through the history without changing it.
+    /// Set by `zbspc wm -h off`, to walk through the history without changing it.
     pub(crate) paused: bool,
     /// Where that walk is.
     needle: Cell<Option<Place>>,

@@ -11,15 +11,15 @@ cd /zbspwm
 
 cat >"$XDG_CONFIG_HOME/zbspwm/bspwmrc" <<'BSPWMRC'
 #!/bin/sh
-bspc monitor -d 1 2 3
-bspc config window_gap 14
-bspc config border_width 3
-bspc config focused_border_color '#f0a35e'
-bspc config normal_border_color '#3a4160'
-bspc config active_border_color '#3a4160'
-bspc config presel_feedback_color '#5b6799'
-bspc config animation_duration 220
-bspc rule -a notes state=floating sticky=on
+zbspc monitor -d 1 2 3
+zbspc config window_gap 14
+zbspc config border_width 3
+zbspc config focused_border_color '#f0a35e'
+zbspc config normal_border_color '#3a4160'
+zbspc config active_border_color '#3a4160'
+zbspc config presel_feedback_color '#5b6799'
+zbspc config animation_duration 220
+zbspc rule -a notes state=floating sticky=on
 BSPWMRC
 chmod +x "$XDG_CONFIG_HOME/zbspwm/bspwmrc"
 
@@ -27,23 +27,23 @@ cat >"$XDG_CONFIG_HOME/sxhkd/sxhkdrc" <<'SXHKDRC'
 super + Return
 	/tmp/terminal
 super + {_,shift + }{h,j,k,l}
-	bspc node -{f,s} {west,south,north,east}
+	zbspc node -{f,s} {west,south,north,east}
 super + ctrl + {h,j,k,l}
-	bspc node -p {west,south,north,east}
+	zbspc node -p {west,south,north,east}
 super + e
-	bspc node --emphasis 2
+	zbspc node --emphasis 2
 super + b
-	bspc node @/ --balance
+	zbspc node @/ --balance
 super + r
-	bspc node @/ --rotate 90
+	zbspc node @/ --rotate 90
 super + m
-	bspc desktop -l next
+	zbspc desktop -l next
 super + u
-	bspc scratchpad notes || /tmp/notes
+	zbspc scratchpad notes || /tmp/notes
 super + w
-	bspc node -c
+	zbspc node -c
 super + {1-3}
-	bspc desktop -f {1-3}
+	zbspc desktop -f {1-3}
 SXHKDRC
 
 cat >"$XDG_CONFIG_HOME/foot/foot.ini" <<'FOOT'
@@ -72,7 +72,7 @@ CSS
 # The desktops as zbspwm reports them. The one on screen is in the colour of the focus.
 cat >/tmp/desktops <<'DESKTOPS'
 #!/bin/bash
-bspc subscribe report | while IFS=: read -ra parts; do
+zbspc subscribe report | while IFS=: read -ra parts; do
 	line=
 	for part in "${parts[@]}"; do
 		case $part in
@@ -99,9 +99,9 @@ echo >>/tmp/count
 case $(wc -l </tmp/count) in
 1) what='bat -pp --color=always --theme=Nord tree.rs | head -60' ;;
 2) what='tree -C --noreport crates' ;;
-3) what='bspc subscribe report' ;;
+3) what='zbspc subscribe report' ;;
 4) what='bat -pp --color=always --theme=Nord -l sh sxhkdrc' ;;
-*) what='bspc query -T -d | jq -C .root.splitType,.root.rectangle' ;;
+*) what='zbspc query -T -d | jq -C .root.splitType,.root.rectangle' ;;
 esac
 exec foot /tmp/show "$what"
 TERMINAL
@@ -162,7 +162,7 @@ press 'super + m' 1.2 -k m
 press 'super + m' 1.0 -k m
 press 'super + 2' 1.0 -k 2
 press 'super + 1' 1.0 -k 1
-while [[ -n $(bspc query -N -d -n .window.!hidden) ]]; do press 'super + w' 0.6 -k w; done
+while [[ -n $(zbspc query -N -d -n .window.!hidden) ]]; do press 'super + w' 0.6 -k w; done
 sleep 0.5
 kill -INT "$recorder"
 # It only ends with the next picture, and nothing moves any more.
